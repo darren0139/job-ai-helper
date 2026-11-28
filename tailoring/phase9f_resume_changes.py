@@ -136,7 +136,8 @@ def render_resume_changes(st, *, application_id, generation_id, projects, fit, a
         st.info('Résumé change counts are unavailable. ' + str(exc))
         return
 
-    from tailoring.phase9f_current_score_v312b216c import matching_fitted_projection
+    from tailoring.phase9f_current_score_v312b216c import matching_fitted_projection, render_base_to_fitted
+    from tailoring.phase9f_v37_bonus_view import render_native_bonus_summary
 
     current = matching_fitted_projection(native_score, application_id=application_id,
         generation_id=generation_id, decision=decision, raw_jd=raw_jd_text,
@@ -170,8 +171,10 @@ def render_resume_changes(st, *, application_id, generation_id, projects, fit, a
         ['Changes overview', 'Project ranking', 'Bullet ranking', 'Detailed decision trace'])
     with overview:
         if comparable:
-            key = 'deterministic_alignment_score'
-            st.caption(f"Job Match · Base {current['base'][key]} → Fitted {current['final'][key]}")
+            render_base_to_fitted(st, current)
+            bonus = current.get('native_bonus')
+            if bonus and bonus.get('status') == 'verified':
+                render_native_bonus_summary(st, bonus, 'Selected Base', 'Fitted résumé', compact=True)
         else:
             st.caption('Current Base and fitted Job Match are unavailable for this view. The ranking and decisions shown here are saved records.')
         _render_changes_overview(st, changes, catalog, prefix)
@@ -190,7 +193,9 @@ def _render_changes_overview(st, changes, catalog, prefix):
     after = sum(row['status'] != 'Removed' for row in changes)
     before_bullets = sum(row['base_count'] for row in changes)
     after_bullets = sum(row['final_count'] for row in changes)
-    st.write(f'Projects {before} → {after} · Project bullets {before_bullets} → {after_bullets}')
+    with st.container(horizontal=True, gap='medium'):
+        st.metric('Projects', f'{before} → {after}')
+        st.metric('Project bullets', f'{before_bullets} → {after_bullets}')
     items = [(row, bullet) for row in changes for bullet in row['bullets']]
     project = st.selectbox('Filter projects', [row['project'] for row in changes],
                            index=None, placeholder='All projects', key=prefix+'_project')

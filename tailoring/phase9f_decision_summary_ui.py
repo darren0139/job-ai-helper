@@ -24,7 +24,8 @@ _CSS = """
 .decision-summary .ds-row + .ds-row { border-top:1px solid color-mix(in srgb,currentColor 12%,transparent); }
 .decision-summary .ds-bar { height:.46rem; margin:.33rem 0 0; border-radius:.5rem; position:relative;
   background:color-mix(in srgb,currentColor 11%,transparent); overflow:hidden; }
-.decision-summary .ds-bar span { position:absolute; height:100%; border-radius:inherit; background:#5687bf; }
+.decision-summary .ds-fill { position:absolute; height:100%; border-radius:inherit; background:#5687bf; }
+.decision-summary .ds-zero { position:absolute; height:100%; border-left:1px solid currentColor; opacity:.55; }
 .decision-summary .ds-timeline { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));
   list-style:none; margin:.55rem 0 .1rem; padding:0; gap:.4rem .9rem; }
 .decision-summary .ds-timeline li { margin:0; display:flex; gap:.45rem; font-size:.9rem; }
@@ -42,7 +43,10 @@ _CSS = """
 
 
 def _num(value):
-    return type(value) in (int, float) and isfinite(value)
+    try:
+        return type(value) in (int, float) and isfinite(value)
+    except OverflowError:
+        return False
 
 
 def _points(value):
@@ -73,10 +77,29 @@ def _metrics(items):
 def _bar(value, ceiling, floor=0):
     if not _num(value) or not floor <= value <= ceiling or ceiling == floor:
         return ''
-    scale = ceiling - floor
-    start = (min(0, value) - floor) / scale
+    unit = max(abs(floor), abs(ceiling))
+    scale = ceiling / unit - floor / unit
+    start = (min(0, value) / unit - floor / unit) / scale
+    zero = f'<span class="ds-zero" style="left:{-floor / unit / scale:.3%}"></span>' if floor < 0 < ceiling else ''
     return ('<div class="ds-bar" aria-hidden="true">'
-            f'<span style="left:{start:.3%};width:{abs(value) / scale:.3%}"></span></div>')
+            f'<span class="ds-fill" style="left:{start:.3%};width:{abs(value) / unit / scale:.3%}"></span>{zero}</div>')
+
+
+def render_bullet_overview(st, ranked, *, score_field, floor, ceiling):
+    content = []
+    for row, score, rank in ranked:
+        heading = _line(row['Project'], _points(score))
+        order = _points(row.get('Allocation order'))
+        details = ' · '.join((
+            'Unranked' if rank is None else f'Rank {rank}',
+            f'Allocation order {order}',
+            row.get('Source') or 'Source unavailable',
+            f"Final DOCX {row['Final DOCX'].lower()}" if row.get('Final DOCX') else 'Final membership unavailable',
+        ))
+        content.append('<div class="ds-row">' + heading + f"<p>{escape(row['Wording'])}</p>"
+                       + _muted(details) + _bar(score, ceiling, floor) + '</div>')
+    if content:
+        _card(st, score_field, ''.join(content))
 
 
 def _project_status(row):

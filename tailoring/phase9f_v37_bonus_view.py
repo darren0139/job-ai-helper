@@ -144,10 +144,29 @@ def render_bonus_view(st, view, project, ranked):
                 st.caption('Outside the selected combination.')
 
 
-def render_native_bonus_summary(st, receipt, before_label, after_label):
+def native_bonus_label(receipt, lane, side):
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        return 'Unavailable'
+    result = (receipt.get('lanes') or {}).get(lane) or {}
+    if result.get('status') == 'not_applicable':
+        return 'N/A'
+    if result.get('status') != 'applicable':
+        return 'Unavailable'
+    return f"{result[side + '_units']:g}/{result['available_units']:g}"
+
+
+def native_bonus_line(receipt, side):
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        return None
+    return ' · '.join(f"{lane.capitalize()} Bonus {native_bonus_label(receipt, lane, side)}"
+                      for lane in ('preferred', 'supporting'))
+
+
+def render_native_bonus_summary(st, receipt, before_label, after_label, *, compact=False):
     """Present existing verified coverage units; never infer a score or authority."""
-    st.markdown('#### Bonus qualification coverage')
-    st.caption(f'{before_label} vs {after_label}. Coverage units, not extra Job Match points.')
+    if not compact:
+        st.markdown('#### Bonus qualification coverage')
+        st.caption(f'{before_label} vs {after_label}. Coverage units, not extra Job Match points.')
     if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
         reason = (receipt or {}).get('reason') if isinstance(receipt, dict) else None
         st.caption('Coverage unavailable. ' + (reason or 'No verified native comparison.'))
@@ -160,17 +179,23 @@ def render_native_bonus_summary(st, receipt, before_label, after_label):
         if status == 'applicable':
             available = result['available_units']
             before = result['before_units']
-            after = result['after_units']
             delta = result['delta_units']
-            col.metric(label, f'{after:g}/{available:g}', delta=f'{delta:+g} units')
-            col.caption(f'{before_label}: {before:g}/{available:g}')
+            value = native_bonus_label(receipt, lane, 'after')
+            col.metric(label, f'{before:g}/{available:g} → {value}' if compact else value, delta=f'{delta:+g} units')
+            if not compact:
+                col.caption(f'{before_label}: {before:g}/{available:g}')
         elif status == 'not_applicable':
             col.metric(label, 'N/A')
-            col.caption('No applicable requirements.')
+            if not compact:
+                col.caption('No applicable requirements.')
         else:
             col.metric(label, 'Unavailable')
-            col.caption('Native evidence could not be verified for this lane.')
-    st.caption('Verified actual-document coverage. Preferred is already represented in the existing Job Match formula; no additional points are added here.')
+            if not compact:
+                col.caption('Native evidence could not be verified for this lane.')
+    if compact:
+        st.caption(f'{before_label} to {after_label} · Verified Bonus coverage units')
+    else:
+        st.caption('Verified actual-document coverage. Preferred is already represented in the existing Job Match formula; no additional points are added here.')
 
 
 def render_native_bonus(st, receipt, before_label, after_label, *, key, show_summary=True):

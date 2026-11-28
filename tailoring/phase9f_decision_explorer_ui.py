@@ -225,7 +225,7 @@ def _presence(value):
     return None if value is None else ('Present' if value else 'Absent')
 
 
-def _filter(st, records, *, key, filters, sorts):
+def _filter(st, records, *, key, filters, sorts, return_sort=False):
     selected = {}
     with st.container(horizontal=True, gap='small'):
         for field in filters:
@@ -235,9 +235,11 @@ def _filter(st, records, *, key, filters, sorts):
                                                  key=key+'_filter_'+field, width=180)
         sort = st.selectbox('Sort by', sorts, key=key+'_sort', width=220)
     visible = [row for row in records if all(not choices or row[field] in choices for field, choices in selected.items())]
-    return sorted(visible, key=lambda row: (row[sort] is None,
-                  -row[sort] if isinstance(row[sort], (float,int)) and sort not in ('Rank','Allocation order')
-                  else row[sort] if row[sort] is not None else 0))
+    if sort != 'Score rank':
+        visible.sort(key=lambda row: (row[sort] is None,
+                     -row[sort] if isinstance(row[sort], (float,int)) and sort not in ('Rank','Allocation order')
+                     else row[sort] if row[sort] is not None else 0))
+    return (visible, sort) if return_sort else visible
 
 
 def _table(st, records, columns):
@@ -490,11 +492,73 @@ def _related_wording_pairs(row, bullets):
             yield pair
 
 
+_BULLET_SCORES = {
+    'Independent saved-link points': 'Evidence linked to the exact wording in this saved generation.',
+    'Allocation evidence': 'Evidence used during initial allocation.',
+    'Weak allocation evidence': 'Weak evidence recorded separately during initial allocation.',
+    'Pre-fit deduplication points': 'Evidence recorded when comparing similar wordings during preparation.',
+    'Optimizer marginal proxy': 'Incremental utility recorded for the optimizer proposal.',
+}
+
+
+def rank_bullets(records, score_field, *, show_zero=True, show_unavailable=True):
+    from tailoring.phase9f_decision_summary_ui import _num
+
+    scored, unavailable = [], []
+    for row in records:
+        value = row.get(score_field)
+        if _num(value):
+            if show_zero or value != 0:
+                scored.append((row, value))
+        elif show_unavailable:
+            unavailable.append((row, None, None))
+    scored.sort(key=lambda item: -item[1])
+    ranked = []
+    previous, rank = None, None
+    for position, (row, score) in enumerate(scored, 1):
+        if score != previous:
+            rank = position
+        ranked.append((row, score, rank))
+        previous = score
+    floor = min(0, scored[-1][1]) if scored else 0
+    ceiling = max(0, scored[0][1]) if scored else 0
+    return ranked + unavailable, floor, ceiling
+
+
 def render_bullet_ranking(st, explorer, catalog, *, key):
+    from tailoring.phase9f_decision_summary_ui import render_bullet_overview
+
     st.markdown('#### Bullet Allocation Explorer')
-    visible = _filter(st, explorer['bullets'], key=key, filters=('Project','Decision','Source','Final DOCX'),
-                      sorts=('Allocation order','Project','Allocation evidence','Weak allocation evidence',
-                             'Pre-fit deduplication points','Independent saved-link points','Optimizer marginal proxy','Words'))
+    with st.container(horizontal=True, gap='small'):
+        score_field = st.selectbox('Score shown in bars and rank', tuple(_BULLET_SCORES), key=key+'_score', width=290)
+        show_zero = st.checkbox('Show zero scores', value=True, key=key+'_zero')
+        show_unavailable = st.checkbox('Show unavailable scores', value=True, key=key+'_unavailable')
+    visible, sort = _filter(st, explorer['bullets'], key=key, filters=('Project','Decision','Source','Final DOCX'),
+                            sorts=('Score rank','Allocation order','Project','Words'), return_sort=True)
+    ranked, floor, ceiling = rank_bullets(visible, score_field, show_zero=show_zero,
+                                        show_unavailable=show_unavailable)
+    if sort != 'Score rank':
+        positions = {id(row): index for index, row in enumerate(visible)}
+        ranked.sort(key=lambda item: positions[id(item[0])])
+    visible = [row for row, _, _ in ranked]
+    st.caption(_BULLET_SCORES[score_field] + ' Bars share the filtered point scale across pages. '
+               'Allocation order records the original sequence. Native Job Match measures the whole document.')
+    if ranked:
+        from math import ceil
+
+        with st.container(horizontal=True, gap='small'):
+            size = st.selectbox('Rows per page', (5, 10, 20), key=key+'_page_size', width=150)
+            pages = ceil(len(ranked) / size)
+            page = (st.selectbox('Page', range(1, pages + 1), key=f'{key}_page_{size}_{pages}', width=115)
+                    if pages > 1 else 1)
+        page_rows = ranked[(page - 1) * size:page * size]
+        render_bullet_overview(st, page_rows, score_field=score_field, floor=floor, ceiling=ceiling)
+        with st.expander('Compact ranking table'):
+            st.dataframe([{'Rank': rank, 'Project': row['Project'], score_field: value,
+                           'Allocation order': row['Allocation order']}
+                          for row, value, rank in page_rows], hide_index=True)
+    else:
+        st.caption('No saved rows match this view.')
     if visible:
         row = _inspect(st, 'Inspect bullet decision', explorer['bullets'], visible, key+'_detail',
                        lambda item: item['Project'] + ' · ' + item['Wording'])

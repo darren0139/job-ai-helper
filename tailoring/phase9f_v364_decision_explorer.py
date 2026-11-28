@@ -42,7 +42,7 @@ def decision_summary(calc: dict, result: dict) -> dict:
     if not verified:
         verdict = 'Native résumé comparison unavailable'
     elif result.get('winner') == 'optimized_candidate':
-        verdict = 'Recommended résumé is the optimized alternative. Approval is a separate step.'
+        verdict = 'Recommend the further optimization candidate. Approval is a separate step.'
     elif result.get('hard_regressed_ids'):
         verdict = 'Keep the existing fitted résumé. Required/Core strength declined.'
     elif result.get('native_selection'):
@@ -50,9 +50,9 @@ def decision_summary(calc: dict, result: dict) -> dict:
     elif delta == 0:
         verdict = 'Keep the existing fitted résumé. Native Job Match scores tied.'
     elif delta < 0:
-        verdict = 'Keep the existing fitted résumé. The optimized alternative scored lower.'
+        verdict = 'Keep the existing fitted résumé. The further optimization candidate scored lower.'
     else:
-        verdict = 'Keep the existing fitted résumé. The optimized alternative did not clear the recommendation checks.'
+        verdict = 'Keep the existing fitted résumé. The further optimization candidate did not clear the recommendation checks.'
     changed = [row for row in calc.get('rows') or []
                if bool(row.get('in_actual_a')) != bool(row.get('in_proposed_b'))]
     return {'verdict': verdict, 'native_delta': delta, 'changed_count': len(changed),
@@ -167,14 +167,16 @@ def render_compact_decision_explorer(st: Any, *, calc: dict, result: dict, propo
                                      context: str, baseline_report: dict | None = None,
                                      raw_jd_text: str = '', offline_trial: dict | None = None,
                                      offline_bonus: dict | None = None, repo_root=None,
-                                     independent_scores: dict | None = None) -> None:
+                                     independent_scores: dict | None = None,
+                                     show_comparison: bool = True) -> None:
     st.markdown('### Decision Explorer')
     info = decision_summary(calc, result)
     catalog = requirement_catalog(baseline_report, projects)
     if info['native_delta'] is not None:
-        st.info(f"{info['verdict']} Existing fitted résumé {info['a_score']:g} · "
-                f"Optimized alternative {info['b_score']:g} ({info['native_delta']:+g} Job Match points). "
-                'Both documents passed the one-page check.')
+        if show_comparison:
+            st.info(f"{info['verdict']} Existing fitted résumé {info['a_score']:g} · "
+                    f"Further optimization candidate {info['b_score']:g} ({info['native_delta']:+g} Job Match points). "
+                    'Both documents passed the one-page check.')
         if result.get('base_floor_reason'):
             st.caption(resume_terms(result['base_floor_reason']))
         selection = result.get('native_selection') or {}
@@ -191,13 +193,13 @@ def render_compact_decision_explorer(st: Any, *, calc: dict, result: dict, propo
                 for entry in verified_changes:
                     st.write(f"{entry['text']} ({entry['importance'].replace('_', ' ').title()})")
                     st.caption(f"Recorded strength · {entry['before']} → {entry['after']}")
-    elif result.get('status') != 'not_run':
+    elif show_comparison and result.get('status') != 'not_run':
         st.info(info['verdict'] + '. ' + resume_terms(result.get('reason')))
-    if 'native_bonus' in result:
+    if 'native_bonus' in result and (show_comparison or info['native_delta'] is not None):
         from tailoring.phase9f_v37_bonus_view import render_native_bonus
-        render_native_bonus(st, result['native_bonus'], 'Existing fitted résumé', 'Optimized alternative',
-                            key=f'bestof_bonus_{application_id}_{context}')
-    elif result.get('status') == 'needs_review':
+        render_native_bonus(st, result['native_bonus'], 'Existing fitted résumé', 'Further optimization candidate',
+                            key=f'bestof_bonus_{application_id}_{context}', show_summary=show_comparison)
+    elif show_comparison and result.get('status') == 'needs_review':
         st.caption('Optimized alternative: native Bonus comparison is not yet verified. '
                    'Factual review is required before a new challenger comparison.')
 

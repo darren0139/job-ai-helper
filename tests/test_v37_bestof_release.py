@@ -212,19 +212,22 @@ class BestOfRelease(unittest.TestCase):
                 args.update(execution={'source_artifact': {'sha256': base_sha}},
                             decision={'decision_fingerprint': 'owner'}, native_score={
                     'application_id': 156, 'generation_id': 'gen156', 'decision_fingerprint': 'owner',
+                    'generation_status': 'draft',
                     'jd_sha256': sha256(b'Python').hexdigest(), 'base_docx_sha256': base_sha,
                     'final_docx_sha256': sha256(source.read_bytes()).hexdigest(),
                     'base': {'deterministic_alignment_score': 37}, 'final': {'deterministic_alignment_score': 45},
                     'delta': 8,
                 })
                 render_automatic_bestof(st, **args)
-                st.caption.assert_any_call('Selected Base résumé: **37 → 45** · Δ +8 · Current Phase 8 actual-document comparison.')
+                st.metric.assert_any_call('Selected Base Job Match', 37)
+                st.metric.assert_any_call('Fitted résumé Job Match', 45)
+                st.caption.assert_any_call('Current Phase 8 actual-document comparison.')
                 evaluate.assert_not_called()
                 get_generation.assert_not_called()
-                st.caption.reset_mock()
+                st.metric.reset_mock()
                 args['native_score']['final_docx_sha256'] = 'b' * 64
                 render_automatic_bestof(st, **args)
-                self.assertFalse(any('**37 → 45**' in call.args[0] for call in st.caption.call_args_list))
+                st.metric.assert_not_called()
                 st.button.side_effect = lambda label, **_: label.startswith('Compare the existing')
                 render_automatic_bestof(st, **args)
                 evaluate.assert_called_once()

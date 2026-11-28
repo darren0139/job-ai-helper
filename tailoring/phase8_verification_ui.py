@@ -663,6 +663,7 @@ def render_phase8_verification(
     required_phase9e_binding: dict[str, Any] | None = None,
     preferred_generation_id: str = "",
     historical_baseline_report: dict[str, Any] | None = None,
+    historical_source_decision: dict[str, Any] | None = None,
 ) -> None:
     st.divider()
     st.subheader("Phase 8 — Fitted Résumé Verification")
@@ -894,7 +895,8 @@ def render_phase8_verification(
             render_native_bonus(st, bonus, 'Selected Base', 'Final fitted résumé',
                                 key=f'phase8_bonus_{application_id}_{selected_id}', show_summary=False)
             from tailoring.phase9f_score_authority_v312b216a import render_diagnostic
-            render_diagnostic(st, historical_baseline_report, refreshed_latest, selected, raw_jd_text)
+            render_diagnostic(st, historical_baseline_report, refreshed_latest, selected, raw_jd_text,
+                              source_decision=historical_source_decision)
     else:
         st.caption(
             "No saved verification exists for this fitted version yet."

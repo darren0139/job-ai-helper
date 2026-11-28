@@ -77,7 +77,8 @@ def project_current_scores(*, application_id, historical_report, decision, gener
             'base': {k: receipt['before_stable_analysis'][k] for k in METRICS},
             'final': {k: receipt['after_stable_analysis'][k] for k in METRICS},
             'historical': deepcopy(diag['historical_to_current_base']['before_metrics']),
-            'delta': diag['native_score_delta'], 'scoring_version': runtime_identity['scoring_version']}
+            'delta': diag['native_score_delta'], 'scoring_version': runtime_identity['scoring_version'],
+            'starting_document_contract': deepcopy(receipt.get('starting_document_contract'))}
 
 
 def load_active_score(application_id, workspace, diagnostics=None):
@@ -114,18 +115,21 @@ def load_active_score(application_id, workspace, diagnostics=None):
         source = _resolve_prepared_source_artifact(decision=decision, confirmation=confirmation,
                                                   expected_identity=execution['source_artifact'])
         raw = exact['raw_text']
-        if ((receipt.get('starting_document_contract') or {}).get('mode') == 'selected_base_docx_only'
-                and not (report.get('meta') or {}).get('phase9e_starting_context')):
-            # The application report predates the source confirmation. Derive
-            # the historical report via the same immutable decision builder
-            # used for execution and transition previews.
-            require(report.get('raw_jd_text') == raw, 'Exact linked JD differs')
-            from tailoring.phase9e_blueprint_selection import build_effective_tailoring_report
-            report = build_effective_tailoring_report(report, decision)
-        return project_current_scores(application_id=application_id, historical_report=report,
+        from tailoring.phase9f_score_authority_v312b216a import bind_historical_source_report
+
+        report = bind_historical_source_report(report, decision, receipt, raw)
+        projection = project_current_scores(application_id=application_id, historical_report=report,
             decision=decision, generation=generation, receipt=receipt, exact_jd=exact,
-            runtime_identity=current_ab_identity(exact['raw_text']), source_sha256=source['sha256'],
+            runtime_identity=current_ab_identity(raw), source_sha256=source['sha256'],
             verification_current=True)
+        final_path = (generation.get('fit_result') or {}).get('docx_path')
+        if final_path:
+            from pathlib import Path
+            from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
+
+            projection['native_bonus'] = phase8_native_bonus(receipt, raw_jd=raw,
+                final_path=Path(final_path), selected_base_sha256=source['sha256'])
+        return projection
     except Exception as exc:
         # Presentation must never prevent application access or promote a partial receipt.
         # Show known validation errors, not raw traceback/database details.
@@ -153,11 +157,25 @@ def sidebar_score_label(saved_score, projection):
     return f'Saved score {saved_score}/100' if saved_score is not None else ''
 
 
+def render_base_to_fitted(st, projection):
+    score = METRICS[0]
+    with st.container(horizontal=True, gap='medium'):
+        st.metric('Selected Base Job Match', projection['base'][score])
+        st.metric('Fitted résumé Job Match', projection['final'][score])
+        st.metric('Job Match change', f"{projection['delta']:+g}")
+    st.caption('Current Phase 8 actual-document comparison.')
+
+
 def render_current_base(st, projection):
+    from tailoring.phase9f_v37_bonus_view import native_bonus_line
+
     st.markdown('**Current verified Selected Base DOCX**')
     cols = st.columns(4)
     for col, label, key in zip(cols, ('Base Job Match', 'Required/Core', 'Preferred', 'Evidence strength'), METRICS):
         col.metric(label, projection['base'][key])
+    bonus = native_bonus_line(projection.get('native_bonus'), 'before')
+    if bonus:
+        st.caption(bonus + ' · Verified coverage units')
     kind = 'working draft' if projection['generation_status'] == 'draft' else 'approved résumé'
     st.caption(f"Saved current native comparison for {kind} {projection['generation_id'][:8]}: "
                f"Base {projection['base'][METRICS[0]]} → Final {projection['final'][METRICS[0]]} "

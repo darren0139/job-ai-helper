@@ -76,6 +76,9 @@ class FakeStreamlit:
     def selectbox(self, label, choices, *, key, index=0, **kwargs):
         return None if index is None else choices[-1] if self.filtered else choices[0]
 
+    def checkbox(self, *args, value=False, **kwargs):
+        return value
+
     def caption(self, *args):
         pass
 

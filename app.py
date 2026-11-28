@@ -2592,6 +2592,12 @@ with st.sidebar:
         st.caption("The active session shows its verified fitted score when current; other sessions show saved scores. Draft verification is not approval.")
         if current_application_id is not None and not active_score_projection and score_display_diagnostics.get('reason'):
             st.caption('Active score: ' + score_display_diagnostics['reason'])
+        if active_score_projection:
+            from tailoring.phase9f_v37_bonus_view import native_bonus_line
+
+            active_bonus = native_bonus_line(active_score_projection.get('native_bonus'), 'after')
+            if active_bonus:
+                st.caption(active_bonus + ' · Verified coverage units')
 
         if show_all_application_sessions:
             st.caption(f"Showing all {len(recent_applications)} stored application sessions.")
@@ -8737,6 +8743,7 @@ elif page == "Application Sessions":
                     "baseline_report": report,
                     "raw_jd_text": score_phase8_raw_jd_text,
                     "historical_baseline_report": persisted_application_report,
+                    "historical_source_decision": (phase9e_context or {}).get("decision"),
                     "phase9f_execution": (
                         phase9f_f_execution
                         if phase9f_f_active
@@ -9126,6 +9133,7 @@ elif page == "Application Sessions":
                         "baseline_report": report,
                         "raw_jd_text": phase8_raw_jd_text,
                         "historical_baseline_report": persisted_application_report,
+                        "historical_source_decision": (phase9e_context or {}).get("decision"),
                         "phase9f_execution": (
                             phase9f_f_execution
                             if phase9f_f_active
