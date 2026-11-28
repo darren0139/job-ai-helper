@@ -99,7 +99,7 @@ def _render_document_comparison(analysis, label):
             st.json(analysis)
 
 
-def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initial") -> None:
+def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initial", native_bonus=None) -> None:
     if result.get('document_analysis'):
         selected_only = (result.get('starting_document_contract') or {}).get('mode') == 'selected_base_docx_only'
         st.markdown('### Step 6 — Final Résumé Analysis / Phase8')
@@ -114,6 +114,9 @@ def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initia
         for col, label, key in zip(cols, ('Job Match', 'Required/Core', 'Preferred', 'Evidence strength'),
                 ('deterministic_alignment_score', 'required_core_coverage_score', 'preferred_coverage_score', 'evidence_strength_score')):
             col.metric(label, native.get(key, 'Unavailable'))
+        if native_bonus is not None:
+            from tailoring.phase9f_v37_bonus_view import render_native_bonus_summary
+            render_native_bonus_summary(st, native_bonus, 'Selected Base', 'Final fitted résumé')
         render_phase8_rows(st, _snapshot_rows(final))
         # Initial explainability already appears in Step 1. Reuse the existing
         # native arithmetic formatter for Final alone, without a duplicate
@@ -421,7 +424,7 @@ def _phase8_score_banner(result: dict[str, Any]) -> tuple[str, str]:
         )
     return "warning", message or "Phase 8 evidence requires review before approval."
 
-def _render_result(result: dict[str, Any]) -> None:
+def _render_result(result: dict[str, Any], *, native_bonus=None) -> None:
     from tailoring.phase9f_explainer_stage_v2_1 import phase8_baseline_mode
     baseline_mode = phase8_baseline_mode(result)
     comparison = result.get("comparison", {}) or {}
@@ -459,7 +462,7 @@ def _render_result(result: dict[str, Any]) -> None:
         lineage.get("claim_review_required_count", 0),
     )
 
-    _render_job_match_ab(result, baseline_mode=baseline_mode)
+    _render_job_match_ab(result, baseline_mode=baseline_mode, native_bonus=native_bonus)
     # The Saved Selected Base comparison is already in the three Phase 8 tabs.
     # Avoid showing a second, duplicate wide comparison directly underneath.
     if not result.get('document_analysis'):
@@ -877,16 +880,19 @@ def render_phase8_verification(
                 result=refreshed_latest,
             )
             refreshed_latest.pop("cache_status", None)
-        _render_result(refreshed_latest)
-        if phase8_verification_is_current(refreshed_latest, selected):
+        current = phase8_verification_is_current(refreshed_latest, selected)
+        bonus = None
+        if current:
             from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
             from tailoring.phase9f_v37_bonus_view import render_native_bonus
             base_artifact = (phase9f_execution or {}).get('source_artifact') or {}
             bonus = phase8_native_bonus(refreshed_latest, raw_jd=raw_jd_text,
                 final_path=Path(str(selected['fit_result'].get('docx_path') or '')),
                 selected_base_sha256=base_artifact.get('sha256') if base_artifact.get('artifact_type') == 'docx' else None)
+        _render_result(refreshed_latest, native_bonus=bonus)
+        if current:
             render_native_bonus(st, bonus, 'Selected Base', 'Final fitted résumé',
-                                key=f'phase8_bonus_{application_id}_{selected_id}')
+                                key=f'phase8_bonus_{application_id}_{selected_id}', show_summary=False)
             from tailoring.phase9f_score_authority_v312b216a import render_diagnostic
             render_diagnostic(st, historical_baseline_report, refreshed_latest, selected, raw_jd_text)
     else:

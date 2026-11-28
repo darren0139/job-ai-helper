@@ -197,6 +197,9 @@ def render_compact_decision_explorer(st: Any, *, calc: dict, result: dict, propo
         from tailoring.phase9f_v37_bonus_view import render_native_bonus
         render_native_bonus(st, result['native_bonus'], 'Existing fitted résumé', 'Optimized alternative',
                             key=f'bestof_bonus_{application_id}_{context}')
+    elif result.get('status') == 'needs_review':
+        st.caption('Optimized alternative: native Bonus comparison is not yet verified. '
+                   'Factual review is required before a new challenger comparison.')
 
     basics = calc.get('summary') or {}
     counts = [basics.get(key) for key in (

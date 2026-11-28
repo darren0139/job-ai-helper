@@ -144,8 +144,39 @@ def render_bonus_view(st, view, project, ranked):
                 st.caption('Outside the selected combination.')
 
 
-def render_native_bonus(st, receipt, before_label, after_label, *, key):
+def render_native_bonus_summary(st, receipt, before_label, after_label):
+    """Present existing verified coverage units; never infer a score or authority."""
+    st.markdown('#### Bonus qualification coverage')
+    st.caption(f'{before_label} vs {after_label}. Coverage units, not extra Job Match points.')
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        reason = (receipt or {}).get('reason') if isinstance(receipt, dict) else None
+        st.caption('Coverage unavailable. ' + (reason or 'No verified native comparison.'))
+        return
+    cols = st.columns(2)
+    for col, lane in zip(cols, ('preferred', 'supporting')):
+        result = (receipt.get('lanes') or {}).get(lane) or {}
+        label = lane.capitalize() + ' Bonus'
+        status = result.get('status')
+        if status == 'applicable':
+            available = result['available_units']
+            before = result['before_units']
+            after = result['after_units']
+            delta = result['delta_units']
+            col.metric(label, f'{after:g}/{available:g}', delta=f'{delta:+g} units')
+            col.caption(f'{before_label}: {before:g}/{available:g}')
+        elif status == 'not_applicable':
+            col.metric(label, 'N/A')
+            col.caption('No applicable requirements.')
+        else:
+            col.metric(label, 'Unavailable')
+            col.caption('Native evidence could not be verified for this lane.')
+    st.caption('Verified actual-document coverage. Preferred is already represented in the existing Job Match formula; no additional points are added here.')
+
+
+def render_native_bonus(st, receipt, before_label, after_label, *, key, show_summary=True):
     """Display the current native receipt alongside the independent research view."""
+    if show_summary:
+        render_native_bonus_summary(st, receipt, before_label, after_label)
     with st.expander('Preferred and Supporting coverage', expanded=False):
         if receipt['status'] != 'verified':
             st.caption('Coverage unavailable. ' + receipt['reason'])
