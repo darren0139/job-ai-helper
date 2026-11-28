@@ -8828,6 +8828,7 @@ elif page == "Application Sessions":
                         execution=phase9f_f_execution if phase9f_f_active else None,
                         decision=(phase9e_context.get("decision")
                                   if isinstance(phase9e_context, dict) else None),
+                        native_score=active_score_projection,
                         repo_root=Path.cwd(),
                     )
 

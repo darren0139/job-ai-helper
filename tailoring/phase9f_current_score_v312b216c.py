@@ -37,6 +37,26 @@ def project_current_scores(*, application_id, historical_report, decision, gener
                            application_id=application_id, generation_id=gid, expected_decision=expected)
     require(diag['selected_base_docx_sha256'] == source_sha256, 'Base DOCX identity differs')
     doc = receipt['document_analysis']
+    accepted = decision.get('scoring_policy_transition')
+    if accepted:
+        transition = accepted.get('transition') or {}
+        base = accepted.get('current_base') or {}
+        require(accepted.get('source_sha256') == source_sha256
+                and transition.get('raw_jd_sha256') == exact_jd['raw_jd_sha256']
+                and transition.get('new_scorer') == (runtime_identity or {}).get('scoring_version'),
+                'Accepted scoring policy scope differs')
+        require(base.get('stable_analysis') == receipt.get('before_stable_analysis')
+                and base.get('document_analysis') == doc.get('initial'),
+                'Accepted Selected Base document authority differs')
+        if accepted.get('verification_id') == receipt.get('verification_id'):
+            require(accepted.get('generation_id') == gid
+                    and bool(accepted.get('verification_fingerprint'))
+                    and bool(accepted.get('verified_generation_snapshot_fingerprint'))
+                    and accepted.get('verification_fingerprint') == receipt.get('verification_fingerprint')
+                    and accepted.get('verified_generation_snapshot_fingerprint') ==
+                        receipt.get('verified_generation_snapshot_fingerprint')
+                    and accepted.get('final_docx_sha256') == doc.get('final_document_sha256'),
+                    'Accepted fitted verification identity differs')
     for key, stable_key in (('initial', 'before_stable_analysis'), ('final', 'after_stable_analysis')):
         authority = doc[key]
         stable = receipt[stable_key]
@@ -93,6 +113,15 @@ def load_active_score(application_id, workspace, diagnostics=None):
             return hold('The frozen confirmation or exact linked JD is unavailable.')
         source = _resolve_prepared_source_artifact(decision=decision, confirmation=confirmation,
                                                   expected_identity=execution['source_artifact'])
+        raw = exact['raw_text']
+        if ((receipt.get('starting_document_contract') or {}).get('mode') == 'selected_base_docx_only'
+                and not (report.get('meta') or {}).get('phase9e_starting_context')):
+            # The application report predates the source confirmation. Derive
+            # the historical report via the same immutable decision builder
+            # used for execution and transition previews.
+            require(report.get('raw_jd_text') == raw, 'Exact linked JD differs')
+            from tailoring.phase9e_blueprint_selection import build_effective_tailoring_report
+            report = build_effective_tailoring_report(report, decision)
         return project_current_scores(application_id=application_id, historical_report=report,
             decision=decision, generation=generation, receipt=receipt, exact_jd=exact,
             runtime_identity=current_ab_identity(exact['raw_text']), source_sha256=source['sha256'],
@@ -101,6 +130,20 @@ def load_active_score(application_id, workspace, diagnostics=None):
         # Presentation must never prevent application access or promote a partial receipt.
         # Show known validation errors, not raw traceback/database details.
         return hold(str(exc) if isinstance(exc, ValueError) else f'Score authority unavailable ({type(exc).__name__}).')
+
+
+def matching_fitted_projection(projection, *, application_id, generation_id, decision,
+                               raw_jd, base_sha256, final_sha256):
+    """Keep a current score view tied to the exact displayed fitted document."""
+    if not isinstance(projection, dict) or not decision or not base_sha256 or not final_sha256:
+        return None
+    expected = {
+        'application_id': application_id, 'generation_id': generation_id,
+        'decision_fingerprint': decision.get('decision_fingerprint'),
+        'jd_sha256': sha256(raw_jd.encode()).hexdigest(),
+        'base_docx_sha256': base_sha256, 'final_docx_sha256': final_sha256,
+    }
+    return projection if all(projection.get(key) == value for key, value in expected.items()) else None
 
 
 def sidebar_score_label(saved_score, projection):

@@ -1,7 +1,7 @@
 import unittest
 from copy import deepcopy
 from tailoring.phase9f_score_authority_v312b216a import fp, sha, METRICS
-from tailoring.phase9f_current_score_v312b216c import project_current_scores, sidebar_score_label, load_active_score
+from tailoring.phase9f_current_score_v312b216c import project_current_scores, sidebar_score_label, load_active_score, matching_fitted_projection
 
 
 def fixture():
@@ -18,6 +18,20 @@ def fixture():
     src='a'*64; final='b'*64
     receipt={'application_id':159,'generation_id':'gen','verification_id':'verification','comparison_valid':True,'starting_document_contract':{'mode':'selected_base_docx_only','selected_base_docx_sha256':src,'selected_base_document_analysis_fingerprint':ba['fingerprint'],'selected_base_resume_text_sha256':ba['resume_text_sha256']},'before_stable_analysis':before,'after_stable_analysis':after,'document_analysis':{'initial':ba,'final':fa,'final_document_sha256':final},'selected_base_analysis':{'document_analysis':deepcopy(ba),'stable_analysis':deepcopy(before),'starting_context':ctx},'comparison':{'before_score':30,'after_score':31,'score_delta':1,'required_core_coverage_delta':2}}
     return dict(application_id=159,historical_report={'raw_jd_text':raw,'stable_analysis':historical,'meta':{'phase9e_starting_context':ctx}},decision={'application_id':159,'scope_activation_status':'active','current_scope_status':'current','decision_fingerprint':'decision','starting_snapshot':{'starting_snapshot_fingerprint':'snapshot'}},generation={'application_id':159,'generation_id':'gen','status':'draft','generation_settings':{'phase9e_binding':deepcopy(ctx)}},receipt=receipt,exact_jd={'application_id':159,'raw_text':raw,'raw_jd_sha256':sha(raw),'canonical_requirement_fingerprint':scope,'canonical_requirement_ids':['r1']},runtime_identity=identity,source_sha256=src,verification_current=True)
+
+def accepted_fixture(x):
+    receipt = x['receipt']
+    receipt.update(verification_fingerprint='receipt-fingerprint', verified_generation_snapshot_fingerprint='fit-snapshot')
+    x['decision']['scoring_policy_transition'] = {
+        'acceptance_fingerprint': 'accepted',
+        'source_sha256': x['source_sha256'], 'generation_id': receipt['generation_id'],
+        'final_docx_sha256': receipt['document_analysis']['final_document_sha256'],
+        'transition': {'raw_jd_sha256': x['exact_jd']['raw_jd_sha256'], 'new_scorer': x['runtime_identity']['scoring_version']},
+        'current_base': {'stable_analysis': deepcopy(receipt['before_stable_analysis']),
+                         'document_analysis': deepcopy(receipt['document_analysis']['initial'])},
+        **{key: receipt[key] for key in ('verification_id', 'verification_fingerprint', 'verified_generation_snapshot_fingerprint')},
+    }
+
 
 class ProjectionTests(unittest.TestCase):
     def test_current_base_final_historical_distinct(self):
@@ -55,10 +69,35 @@ class ProjectionTests(unittest.TestCase):
         x=fixture();x['receipt'].pop('verification_id')
         with self.assertRaises(ValueError):project_current_scores(**x)
     def test_adopted_scope_and_negative_delta_not_approval(self):
-        x=fixture();x['decision']['scoring_policy_transition']={'acceptance_fingerprint':'accepted'};x['historical_report']['stable_analysis']['canonical_requirements'].append({'requirement_id':'removed'})
+        x=fixture();accepted_fixture(x);x['historical_report']['stable_analysis']['canonical_requirements'].append({'requirement_id':'removed'})
         p=project_current_scores(**x);self.assertEqual(p['base'][METRICS[0]],30)
         x=fixture();a=x['receipt']['after_stable_analysis'];a[METRICS[0]]=29;fa=x['receipt']['document_analysis']['final'];fa['stable_analysis_fingerprint']=fp(a);fa['fingerprint']=fp({k:v for k,v in fa.items() if k!='fingerprint'});x['receipt']['comparison'].update(after_score=29,score_delta=-1)
         p=project_current_scores(**x);self.assertEqual(p['delta'],-1);self.assertNotIn('approval_ready',p)
+    def test_accepted_scope_and_receipt_mismatch_rejected_even_with_matching_scores(self):
+        for field in ('final_docx_sha256', 'source_sha256', 'verification_fingerprint',
+                      'verified_generation_snapshot_fingerprint', 'generation_id'):
+            with self.subTest(field=field):
+                x = fixture()
+                accepted_fixture(x)
+                x['decision']['scoring_policy_transition'][field] = 'other'
+                with self.assertRaises(ValueError):
+                    project_current_scores(**x)
+        x = fixture()
+        accepted_fixture(x)
+        x['decision']['scoring_policy_transition']['current_base']['stable_analysis']['evidence_strength_score'] += 1
+        with self.assertRaisesRegex(ValueError, 'Accepted Selected Base'):
+            project_current_scores(**x)
+
+    def test_display_rejects_projection_from_other_generation_source_or_jd(self):
+        x = fixture()
+        projection = project_current_scores(**x)
+        scope = dict(application_id=159, generation_id='gen', decision=x['decision'],
+                     raw_jd=x['exact_jd']['raw_text'], base_sha256=x['source_sha256'], final_sha256='b'*64)
+        self.assertIs(matching_fitted_projection(projection, **scope), projection)
+        for key in ('application_id', 'generation_id', 'raw_jd', 'base_sha256', 'final_sha256'):
+            with self.subTest(key=key):
+                self.assertIsNone(matching_fitted_projection(projection, **{**scope, key: 'other'}))
+
     def test_no_active_generation_no_db_lookup(self):
         d={};self.assertIsNone(load_active_score(159,{},d));self.assertIn('binding',d['reason']);self.assertIsNone(load_active_score(159,{'phase9e_binding':fixture()['decision']}))
 
@@ -85,3 +124,15 @@ class ProductionLoaderTests(unittest.TestCase):
             gate.return_value=False
             self.assertIsNone(load_active_score(159,w))
             self.assertEqual(mocks['database.phase9f_tailoring_execution_manager._resolve_prepared_source_artifact'].call_count,1)
+            gate.return_value=True
+            raw_report={'raw_jd_text': x['exact_jd']['raw_text'], 'stable_analysis': x['historical_report']['stable_analysis']}
+            mocks['database.db_manager.get_application_by_id'].return_value={'report':raw_report}
+            with patch('tailoring.phase9e_blueprint_selection.build_effective_tailoring_report',
+                       return_value=x['historical_report']) as build:
+                self.assertIsNotNone(load_active_score(159,w))
+                build.assert_called_once_with(raw_report,x['decision'])
+                self.assertNotIn('meta',raw_report)
+                build.reset_mock()
+                raw_report['raw_jd_text']='different JD'
+                self.assertIsNone(load_active_score(159,w))
+                build.assert_not_called()

@@ -206,9 +206,25 @@ class BestOfRelease(unittest.TestCase):
             ):
                 args = dict(application_id=156, generation_id='gen156', projects=projects, fit=fit,
                             baseline_report={}, raw_jd_text='Python', execution={}, decision={}, repo_root=root)
+                # No optimizer result is needed to show a verified current fitted comparison.
+                base_sha = 'a' * 64
+                fit['fitting_input_snapshot']['source_artifact'] = {'sha256': base_sha}
+                args.update(execution={'source_artifact': {'sha256': base_sha}},
+                            decision={'decision_fingerprint': 'owner'}, native_score={
+                    'application_id': 156, 'generation_id': 'gen156', 'decision_fingerprint': 'owner',
+                    'jd_sha256': sha256(b'Python').hexdigest(), 'base_docx_sha256': base_sha,
+                    'final_docx_sha256': sha256(source.read_bytes()).hexdigest(),
+                    'base': {'deterministic_alignment_score': 37}, 'final': {'deterministic_alignment_score': 45},
+                    'delta': 8,
+                })
                 render_automatic_bestof(st, **args)
+                st.caption.assert_any_call('Selected Base résumé: **37 → 45** · Δ +8 · Current Phase 8 actual-document comparison.')
                 evaluate.assert_not_called()
                 get_generation.assert_not_called()
+                st.caption.reset_mock()
+                args['native_score']['final_docx_sha256'] = 'b' * 64
+                render_automatic_bestof(st, **args)
+                self.assertFalse(any('**37 → 45**' in call.args[0] for call in st.caption.call_args_list))
                 st.button.side_effect = lambda label, **_: label.startswith('Compare the existing')
                 render_automatic_bestof(st, **args)
                 evaluate.assert_called_once()

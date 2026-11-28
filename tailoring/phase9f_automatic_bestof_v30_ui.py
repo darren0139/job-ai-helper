@@ -185,7 +185,7 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
                             projects:dict|None, fit:dict|None, baseline_report:dict,
                             raw_jd_text:str, execution:dict|None, decision:dict|None,
                             repo_root:Path, trusted_offline_trial:dict|None=None,
-                            trusted_offline_bonus:dict|None=None) -> dict | None:
+                            trusted_offline_bonus:dict|None=None, native_score:dict|None=None) -> dict | None:
     """Render comparison plus explicitly supplied, read-only receipt bindings."""
     from tailoring.phase9f_automatic_bestof_v30 import evaluate_auto,hold,verify_fitted_a_against_baselines
     from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
@@ -195,6 +195,7 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
     from tailoring.phase9f_evidence_optimizer_v33 import build_evidence_aware_optimization
     from tailoring.phase9f_certified_selection_v36 import (
         build_certified_optimization, selected_base_floor_gate)
+    from tailoring.phase9f_current_score_v312b216c import matching_fitted_projection
     from database.tailoring_generation_control import get_tailoring_generation
     st.caption('Verified Best-of tests complete, one-page optimized alternatives after Build and Fit.')
     mode_receipt = st.session_state.get(f'phase9f_auto_bestof_run_mode_{int(application_id)}')
@@ -606,10 +607,21 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
 
     st.markdown('#### Did the existing fitted résumé improve over the starting résumé?')
     starting=result.get('a_vs_starting') if isinstance(result.get('a_vs_starting'),dict) else {}
+    execution_base = ((execution or {}).get('source_artifact') or {}).get('sha256')
+    fitter_base = ((fit.get('fitting_input_snapshot') or {}).get('source_artifact') or {}).get('sha256')
+    current = matching_fitted_projection(native_score, application_id=int(application_id),
+        generation_id=str(generation_id), decision=decision, raw_jd=raw_jd_text,
+        base_sha256=execution_base if execution_base == fitter_base else None, final_sha256=audit['docx_sha256'])
+    if current:
+        metric = 'deterministic_alignment_score'
+        st.caption(f"Selected Base résumé: **{current['base'][metric]} → {current['final'][metric]}** · "
+                   f"Δ {current['delta']:+g} · Current Phase 8 actual-document comparison.")
     if starting.get('status')=='verified':
         st.caption('Existing fitted résumé native Job Match score **'+str(starting.get('a_score'))+
                    '** · Scorer: '+str(starting.get('scoring_version'))+'.')
         for label,title in (('initial','Initial résumé'),('selected_base','Selected Base résumé')):
+            if label == 'selected_base' and current:
+                continue
             status=starting.get(label+'_comparison_status') or 'unavailable'
             if status=='unavailable':
                 st.caption(title+': **not independently comparable** — no verified same-JD, same-scorer starting document evidence.')
@@ -619,7 +631,7 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
                     f'{starting.get(label+"_delta",0):+g}'+
                     (' · Required/Core regressions: '+', '.join(starting.get(label+'_required_core_losses') or [])
                      if starting.get(label+'_required_core_losses') else ' · no Required/Core strength loss recorded'))
-    else:
+    elif not current:
         st.caption('Comparison with starting documents is unavailable. '+
                    resume_terms(starting.get('reason') or 'This generation has no independent native-document receipt.'))
     diagnostic_scope = {

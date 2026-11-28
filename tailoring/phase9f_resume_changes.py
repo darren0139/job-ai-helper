@@ -1,6 +1,5 @@
 """Read-only changes between the exact Selected Base and fitted DOCX."""
 from collections import Counter
-from hashlib import sha256
 from io import BytesIO
 
 from tailoring.phase9f_final_evidence_comparison_v2_4 import _read_exact_docx_bullets
@@ -137,12 +136,12 @@ def render_resume_changes(st, *, application_id, generation_id, projects, fit, a
         st.info('Résumé change counts are unavailable. ' + str(exc))
         return
 
-    current = native_score or {}
-    comparable = (current.get('application_id') == application_id and current.get('generation_id') == generation_id
-            and current.get('decision_fingerprint') == decision.get('decision_fingerprint')
-            and current.get('jd_sha256') == sha256(raw_jd_text.encode()).hexdigest()
-            and current.get('base_docx_sha256') == artifact['sha256']
-            and current.get('final_docx_sha256') == audit['docx_sha256'])
+    from tailoring.phase9f_current_score_v312b216c import matching_fitted_projection
+
+    current = matching_fitted_projection(native_score, application_id=application_id,
+        generation_id=generation_id, decision=decision, raw_jd=raw_jd_text,
+        base_sha256=artifact['sha256'], final_sha256=audit['docx_sha256'])
+    comparable = current is not None
     from tailoring.phase9f_optimizer_diagnostics_v312b214b4 import build_report
 
     context = optimizer_context or {}
