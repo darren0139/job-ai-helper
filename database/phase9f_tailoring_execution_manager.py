@@ -3632,6 +3632,8 @@ def run_phase9f_normal_fit(
         if v312b11_normal_portfolio_fit_active
         else PHASE9F_F_NORMAL_FIT_RENDER_POLICY_VERSION
     )
+    if (skills.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version"):
+        from resume_builder.adaptive_skill_restoration import VERSION as adaptive_restoration_version
     lifecycle = _normal_lifecycle_state(generation)
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,

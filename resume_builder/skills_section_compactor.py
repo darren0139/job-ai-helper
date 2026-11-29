@@ -21,7 +21,7 @@ def _normalise_key(value: Any) -> str:
     return "".join(
         character.lower()
         for character in _clean_text(value)
-        if character.isalnum()
+        if character.isalnum() or character in "+#"
     )
 
 
@@ -263,11 +263,15 @@ def restore_skill_change(
     )
 
     if target_row is None:
-        return restored, False, {
-            "section": "skills",
-            "change_type": "restore_unavailable",
-            "reason": "The original Skills category is unavailable.",
-        }
+        if not change.get("initially_deferred"):
+            return restored, False, {
+                "section": "skills",
+                "change_type": "restore_unavailable",
+                "reason": "The original Skills category is unavailable.",
+            }
+        target_row = {"category": category, "items": []}
+        rows = restored.setdefault("skill_lines", [])
+        rows.append(target_row)
 
     items = [
         _clean_text(item)
@@ -293,6 +297,7 @@ def restore_skill_change(
         "restored_change_type": "remove_skill",
         "category": category,
         "restored_skill": removed_skill,
+        "initially_deferred": bool(change.get("initially_deferred")),
     }
 
     restored.setdefault("notes", []).append(
