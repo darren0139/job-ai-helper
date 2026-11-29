@@ -56,7 +56,8 @@ def _project_bullet_text(paragraph: Any) -> str:
 
 
 def _project_bullet_paragraphs(document: Any, titles: list[str], *,
-                               strict_layout: bool = False) -> tuple[dict[str, list[Any]], str]:
+                               strict_layout: bool = False,
+                               require_all_titles: bool = True) -> tuple[dict[str, list[Any]], str]:
     """Resolve project heading ownership and bullet paragraphs for audit and writing."""
     name_map = {_key(title): title for title in titles}
     if len(name_map) != len(titles) or not all(name_map):
@@ -117,30 +118,33 @@ def _project_bullet_paragraphs(document: Any, titles: list[str], *,
         allow_metadata = True
     if section_count != 1 or not found:
         return {}, "Fitted DOCX has no unique, recognizable PROJECTS section."
-    if strict_layout and set(found) != set(titles):
+    if strict_layout and require_all_titles and set(found) != set(titles):
         return {}, "The Base project headings differ from the frozen source profile."
     return found, ""
 
 
 def _read_exact_docx_bullets(path: Path | BytesIO, titles: list[str], *, present_only: bool = False,
-                            strict_layout: bool = False) -> tuple[dict[str, list[str]], str]:
+                            strict_layout: bool = False,
+                            require_all_titles: bool = True) -> tuple[dict[str, list[str]], str]:
     """Extract exact rendered project wording while preserving project order."""
     try:
         from docx import Document
 
         document = Document(str(path) if isinstance(path, Path) else path)
-        locations, error = _project_bullet_paragraphs(document, titles, strict_layout=strict_layout)
+        locations, error = _project_bullet_paragraphs(document, titles, strict_layout=strict_layout,
+                                                     require_all_titles=require_all_titles)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, BadZipFile) as exc:
         return {}, f"DOCX could not be opened: {exc}"
     if error:
         return {}, error
     return {
         name: [_project_bullet_text(paragraph) for paragraph in locations.get(name, ())]
-        for name in titles if name in locations or not present_only
+        for name in (locations if present_only else titles)
     }, ""
 
 
-def _expected_final_counts(fit: dict[str, Any], titles: list[str]) -> tuple[dict[str, int] | None, dict[str, list[dict]], str]:
+def _expected_final_counts(fit: dict[str, Any], titles: list[str], *,
+                           verify_heading_absence: bool = False) -> tuple[dict[str, int] | None, dict[str, list[dict]], str]:
     prepared = (((fit.get("fitting_input_snapshot") or {}).get("prepared_initial_state") or {}).get("projects") or {}).get("recommended_projects")
     reductions = fit.get("remaining_active_reductions")
     if not isinstance(prepared, list) or not isinstance(reductions, list):
@@ -198,7 +202,9 @@ def _expected_final_counts(fit: dict[str, Any], titles: list[str]) -> tuple[dict
         if kind in {"remove_bullet", "bullet_fusion"}:
             counts[title] -= 1
         if kind == "remove_project":
-            return None, {}, "Project-removal evidence requires a separately verified heading-absence audit."
+            if not verify_heading_absence:
+                return None, {}, "Project-removal evidence requires a separately verified heading-absence audit."
+            counts[title] = 0
         if counts[title] < 0:
             return None, {}, "Saved active fitting reductions remove more bullets than available."
     return counts, events, ""
@@ -335,12 +341,22 @@ def render_final_evidence_audit(
     decision: dict[str, Any] | None, generation_id: str, repo_root: Path,
     baseline_report: dict[str, Any] | None = None, raw_jd_text: str = "",
     native_score: dict[str, Any] | None = None, optimizer_context: dict[str, Any] | None = None,
+    saved_generation: dict[str, Any] | None = None, exact_jd_text: str = "",
 ) -> bool:
     """Render the after-fit changes and the supporting source audit."""
     from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
 
     if baseline_report is not None:
         st.markdown("### Résumé Changes & Selection Decisions")
+        if saved_generation is not None:
+            from tailoring.phase9f_base_final_aggregate_ui import render_saved_comparison
+
+            render_saved_comparison(
+                st, application_id=application_id, generation_id=generation_id,
+                generation=saved_generation, execution=execution, decision=decision,
+                baseline_report=baseline_report, raw_jd=exact_jd_text,
+                native_score=native_score, repo_root=repo_root,
+            )
     candidates, msg = _bound_candidate_sources(execution, decision)
     if candidates is None:
         st.caption("Saved source comparison withheld: " + msg)

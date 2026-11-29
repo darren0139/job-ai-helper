@@ -1,13 +1,14 @@
 """Read-only changes between the exact Selected Base and fitted DOCX."""
 from collections import Counter
 from io import BytesIO
+from pathlib import Path
 
 from tailoring.phase9f_final_evidence_comparison_v2_4 import _read_exact_docx_bullets
 from tailoring.phase9f_v39_final_bullet_review import scored_wording
 from tailoring.project_title_resolution_v1 import mutually_resolve_project
 
 
-def read_selected_base_artifact(application_id, generation_id, execution, decision):
+def read_selected_base_artifact(application_id, generation_id, execution, decision, *, read_only=False):
     """Resolve the immutable bytes through the existing Phase 9F execution binding."""
     from database.phase9f_tailoring_execution_manager import (
         _resolve_prepared_source_artifact, get_phase9f_application_confirmation,
@@ -21,6 +22,26 @@ def read_selected_base_artifact(application_id, generation_id, execution, decisi
     expected = owner.get('source_artifact')
     if not expected or not expected.get('sha256'):
         raise ValueError('The generation has no frozen Base DOCX identity.')
+    if read_only:
+        # The immutable execution already pins these bytes. The general source
+        # resolver can initialize Blueprint tables, so inspection uses the pin.
+        from database.phase9f_tailoring_execution_manager import _exact_docx_artifact
+
+        if (owner.get('phase9e_decision_fingerprint') != decision.get('decision_fingerprint')
+                or owner.get('starting_snapshot_fingerprint') !=
+                (decision.get('starting_snapshot') or {}).get('starting_snapshot_fingerprint')):
+            raise ValueError('The frozen Base belongs to a different selected-source binding.')
+        source_path = expected.get('source_path')
+        if source_path:
+            path = Path(source_path)
+            if not path.is_file() or path.stat().st_size != expected.get('byte_size'):
+                raise ValueError('The immutable Base DOCX is missing or its saved byte size differs.')
+            return _exact_docx_artifact({'artifacts': [{**expected, 'artifact_bytes': path.read_bytes()}]},
+                                        expected_identity=expected)
+        if (decision.get('starting_snapshot') or {}).get('source_type') != 'base_resume':
+            raise ValueError('The execution has no saved path for the immutable Blueprint DOCX.')
+        # Master versions can store the original DOCX as a SQLite blob. Their
+        # existing resolver only reads persisted rows and bytes.
     confirmation = get_phase9f_application_confirmation(application_id, confirmation_id=owner['confirmation_id'])
     if not confirmation:
         raise ValueError('The frozen Base confirmation is unavailable.')
@@ -43,7 +64,7 @@ def read_base_projects(artifact, decision):
                 raise ValueError('The frozen Base has competing project identities.')
             records[title] = identity
     bullets, error = _read_exact_docx_bullets(BytesIO(artifact['artifact_bytes']), list(records),
-                                            strict_layout=True)
+                                            present_only=True, strict_layout=True)
     if error:
         raise ValueError(error)
     return [{'project': title, 'project_id': records[title], 'bullets': texts}

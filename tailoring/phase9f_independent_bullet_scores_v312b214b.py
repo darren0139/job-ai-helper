@@ -26,6 +26,44 @@ def _digest(value):
                              separators=(',', ':'), allow_nan=False).encode('utf-8')).hexdigest()
 
 
+def validated_catalog(baseline_report, raw_jd_text):
+    if (not isinstance(baseline_report, dict) or not isinstance(raw_jd_text, str)
+            or not raw_jd_text.strip() or baseline_report.get('raw_jd_text') != raw_jd_text):
+        raise ValueError('Current JD is missing or differs from the saved exact JD.')
+    stable = baseline_report.get('stable_analysis')
+    canonical = stable.get('canonical_requirements') if isinstance(stable, dict) else None
+    if not isinstance(canonical, list) or not canonical:
+        raise ValueError('Saved canonical JD requirements unavailable.')
+    catalog = {}
+    for req in canonical:
+        if not isinstance(req, dict):
+            raise ValueError('Malformed canonical JD requirement.')
+        rid = req.get('requirement_id')
+        text = req.get('text')
+        kind = req.get('importance')
+        if (not isinstance(rid, str) or not rid or rid in catalog or not isinstance(text, str)
+                or not text.strip() or not isinstance(kind, str) or not kind.strip()):
+            raise ValueError('Missing or ambiguous canonical JD identity, text or importance.')
+        catalog[rid] = req
+    return catalog
+
+
+def validated_rank_weights(rank, catalog):
+    local, error = _rank_weights(rank)
+    if error:
+        raise ValueError(error)
+    seen = set()
+    for match in rank['requirement_matches']:
+        rid = match.get('requirement_id')
+        req = catalog.get(rid) if isinstance(rid, str) else None
+        if (not req or rid in seen or req.get('score_eligible') is False
+                or _key(match.get('requirement_text') or match.get('text')) != _key(req['text'])
+                or _key(match.get('importance')) != _key(req['importance'])):
+            raise ValueError('saved ranking does not match canonical JD identity/text/importance (requirement ' + str(rid or 'missing') + ').')
+        seen.add(rid)
+    return local
+
+
 def build_independent_bullet_scores(audit, projects, baseline_report, raw_jd_text, *, evaluator=None):
     """Compute V3.8-compatible standalone points without requiring a slate.
 
@@ -44,24 +82,11 @@ def build_independent_bullet_scores(audit, projects, baseline_report, raw_jd_tex
     docx_hash = audit.get('docx_sha256')
     if not isinstance(generation_id, str) or not generation_id or not isinstance(docx_hash, str) or not re.fullmatch(r'[0-9a-f]{64}', docx_hash):
         return unavailable('Generation identity or fitted DOCX digest missing.')
-    if (not isinstance(baseline_report, dict) or not isinstance(raw_jd_text, str)
-            or not raw_jd_text.strip() or baseline_report.get('raw_jd_text') != raw_jd_text):
-        return unavailable('Current JD is missing or differs from the saved exact JD.')
-    stable = baseline_report.get('stable_analysis')
-    canonical = stable.get('canonical_requirements') if isinstance(stable, dict) else None
-    if not isinstance(canonical, list) or not canonical:
-        return unavailable('Saved canonical JD requirements unavailable.')
-    catalog = {}
-    for req in canonical:
-        if not isinstance(req, dict):
-            return unavailable('Malformed canonical JD requirement.')
-        rid = req.get('requirement_id')
-        text = req.get('text')
-        kind = req.get('importance')
-        if (not isinstance(rid, str) or not rid or rid in catalog or not isinstance(text, str)
-                or not text.strip() or not isinstance(kind, str) or not kind.strip()):
-            return unavailable('Missing or ambiguous canonical JD identity, text or importance.')
-        catalog[rid] = req
+    try:
+        catalog = validated_catalog(baseline_report, raw_jd_text)
+    except ValueError as exc:
+        return unavailable(str(exc))
+    canonical = list(catalog.values())
     sections = audit.get('projects')
     ranks = projects.get('candidate_project_ranking') if isinstance(projects, dict) else None
     if not isinstance(sections, list) or not 1 <= len(sections) <= MAX_INSPECTION_PROJECTS or not isinstance(ranks, list):
@@ -80,18 +105,10 @@ def build_independent_bullet_scores(audit, projects, baseline_report, raw_jd_tex
         rank, method = mutually_resolve_project(section, sections, ranks)
         if rank is None:
             return unavailable(name + ': saved project ranking missing or ambiguous (' + method + ').')
-        local, error = _rank_weights(rank)
-        if error:
-            return unavailable(name + ': ' + error)
-        seen = set()
-        for match in rank['requirement_matches']:
-            rid = match.get('requirement_id')
-            req = catalog.get(rid) if isinstance(rid, str) else None
-            if (not req or rid in seen or req.get('score_eligible') is False
-                    or _key(match.get('requirement_text') or match.get('text')) != _key(req['text'])
-                    or _key(match.get('importance')) != _key(req['importance'])):
-                return unavailable(name + ': saved ranking does not match canonical JD identity/text/importance (requirement ' + str(rid or 'missing') + ').')
-            seen.add(rid)
+        try:
+            local = validated_rank_weights(rank, catalog)
+        except ValueError as exc:
+            return unavailable(name + ': ' + str(exc))
         for rid, value in local.items():
             # V3.8 uses the maximum saved weight for the same identity across
             # the audited project set, not the pre-fit evidence_value metric.

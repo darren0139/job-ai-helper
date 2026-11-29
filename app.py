@@ -8911,6 +8911,10 @@ elif page == "Application Sessions":
                     raw_jd_text=score_phase8_raw_jd_text,
                     native_score=active_score_projection,
                     optimizer_context=score_optimizer_context,
+                    saved_generation=(score_workspace_generation if score_workspace_is_draft
+                                      else score_approved_for_phase8 if score_approved_is_current_scope
+                                      else None),
+                    exact_jd_text=str(score_phase8_jd_record.get("raw_text") or ""),
                 )
 
 

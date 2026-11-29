@@ -254,6 +254,15 @@ def _show_shared_saved_links(st: Any, relation: dict, proposal: dict, project: s
             st.caption(f'{label} wording does not establish these requested test types · {missing}.')
 
 
+def render_strengths_limits(st, strengths, limits):
+    st.markdown('**:green[Strengths]**')
+    for strength in strengths:
+        st.write('＋ ' + strength)
+    st.markdown('**:red[Weaknesses / limits]**')
+    for limit in limits:
+        st.write('− ' + limit)
+
+
 def _show_panel(st: Any, *, title: str, row: dict | None, proposal: dict,
                 project: str, catalog: dict, optimizer_proposal: dict | None = None,
                 final_wordings: set[str] | None = None) -> None:
@@ -304,12 +313,8 @@ def _show_panel(st: Any, *, title: str, row: dict | None, proposal: dict,
         from tailoring.phase9f_wording_explanation_ui import wording_facts
         facts = wording_facts(row, catalog)
         st.caption(str(facts['words'])+' words · source: '+', '.join(row.get('sources') or []))
-        st.markdown('**:green[Strengths]**')
-        for strength in facts.get('strengths') or []:
-            st.write('＋ '+strength)
-        st.markdown('**:red[Weaknesses / limits]**')
-        for limit in facts.get('limits') or ['This wording alone does not verify a native score gain.']:
-            st.write('− '+limit)
+        render_strengths_limits(st, facts.get('strengths') or (),
+                                facts.get('limits') or ['This wording alone does not verify a native score gain.'])
 
 
 def _verified_prefit_pair(*, selected: dict, chosen: dict, receipt: dict | None) -> dict | None:

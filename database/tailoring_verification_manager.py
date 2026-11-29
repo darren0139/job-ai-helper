@@ -6,6 +6,7 @@ import json
 import sqlite3
 import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from database import tailoring_version_manager as base_manager
@@ -235,24 +236,37 @@ def save_tailoring_verification(
 def get_latest_tailoring_verification(
     application_id: int,
     generation_id: str,
+    *,
+    read_only: bool = False,
 ) -> dict[str, Any] | None:
-    init_tailoring_verifications()
-    connection = _connect()
-    cursor = connection.cursor()
-    cursor.execute(
-        """
-        SELECT *
-        FROM application_tailoring_verifications
-        WHERE application_id = ?
-          AND generation_id = ?
-        ORDER BY created_at DESC, id DESC
-        LIMIT 1
-        """,
-        (int(application_id), str(generation_id)),
-    )
-    row = cursor.fetchone()
-    connection.close()
-    return _row_to_result(row) if row is not None else None
+    if read_only:
+        path = Path(base_manager.DB_PATH)
+        if not path.is_file():
+            return None
+        connection = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+    else:
+        init_tailoring_verifications()
+        connection = _connect()
+    try:
+        if read_only and connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'application_tailoring_verifications'"
+        ).fetchone() is None:
+            return None
+        row = connection.execute(
+            """
+            SELECT *
+            FROM application_tailoring_verifications
+            WHERE application_id = ?
+              AND generation_id = ?
+            ORDER BY created_at DESC, id DESC
+            LIMIT 1
+            """,
+            (int(application_id), str(generation_id)),
+        ).fetchone()
+        return _row_to_result(row) if row is not None else None
+    finally:
+        connection.close()
 
 
 def get_tailoring_verification_approval_gate(
