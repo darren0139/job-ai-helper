@@ -84,10 +84,28 @@ def capture(args):
                     if group.count() and group.get_by_role("radio").first.is_enabled():
                         expected_counts = dict(zip(("Preserve all supported", "JD-focused", "Balanced (recommended)"),
                                                    args.expected_counts or [], strict=False))
-                        for label in ("Preserve all supported", "JD-focused", "Balanced (recommended)", "Manual"):
+                        mode_labels = () if args.fit_only else (
+                            "Preserve all supported", "JD-focused", "Balanced (recommended)", "Manual",
+                        )
+                        if args.fit_only:
+                            result["manual_reopened_checked"] = group.get_by_role("radio", name="Manual").is_checked()
+                            result["manual_skill_reopened_visible"] = page.get_by_text(
+                                "Python (Programming)", exact=True,
+                            ).count() > 0
+                        for label in mode_labels:
                             group.get_by_text(label, exact=True).click()
                             if label == "Manual":
-                                page.get_by_text("Include these supported skills", exact=True).wait_for(timeout=35000)
+                                manual = page.locator('[data-testid="stMultiSelect"]').filter(
+                                    has_text="Include these supported skills",
+                                )
+                                manual.wait_for(timeout=35000)
+                                warning = page.get_by_text("Select at least one supported Skill in Manual mode", exact=True)
+                                if warning.count():
+                                    manual.get_by_role("combobox").click()
+                                    choice = page.get_by_role("option", name=re.compile(r"^Python\s*\(")).first
+                                    choice.click()
+                                    page.keyboard.press("Escape")
+                                    result["manual_selected"] = "Python"
                             count = str(expected_counts[label]) if label in expected_counts else r"\d+"
                             caption = page.get_by_text(re.compile(rf"{count} skills selected from \d+ previously ranked candidates")).first
                             caption.wait_for(timeout=35000)
@@ -100,7 +118,7 @@ def capture(args):
                         group = open_session()
                         result["balanced_reopened_checked"] = group.get_by_role(
                             "radio", name="Balanced (recommended)",
-                        ).get_attribute("aria-checked")
+                        ).is_checked()
                         if args.build_fit:
                             fit_button = page.get_by_role("button", name="Generate and Fit Tailored Resume DOCX")
                             if fit_button.is_enabled():
@@ -140,6 +158,8 @@ def main():
     parser.add_argument("--browser", type=Path)
     parser.add_argument("--expected-counts", type=int, nargs=3, metavar=("PRESERVE", "JD_FOCUSED", "BALANCED"))
     parser.add_argument("--build-fit", action="store_true")
+    parser.add_argument("--fit-only", action="store_true",
+                        help="Check the saved mode, switch to Balanced and run the fitting workflow")
     capture(parser.parse_args())
 
 

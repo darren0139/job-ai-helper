@@ -78,10 +78,13 @@ def replay(bundle, output, database, historical_docx, modes, *, joint_review=Fal
     exact_source = snapshot["source_artifact"]
     projects = deepcopy(bundle["tailored_projects_result"])
     selected = {row["title"]: row for row in projects.get("recommended_projects", [])}
-    projects.update(snapshot["caller_input"]["projects"])
+    caller_projects = snapshot["caller_input"]["projects"]
+    # The canonical snapshot carries rendering fields only. Keep archived
+    # allocation IDs and source receipts for Phase 8 lineage verification.
+    projects.setdefault("deterministic_rule_debug", caller_projects.get("deterministic_rule_debug") or {})
     projects["recommended_projects"] = [
         {**selected.get(row["title"], {}), **row}
-        for row in projects["recommended_projects"]
+        for row in caller_projects["recommended_projects"]
     ]
     saved = bundle["tailored_skills_result"]
     recomputed = build_deterministic_skills_result(
