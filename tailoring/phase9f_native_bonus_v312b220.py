@@ -44,6 +44,38 @@ def _observation(native, weight):
             'earned_units': round(weight * MATCH_VALUES[label], 6)}
 
 
+def _bonus_lanes_from_bound_rows(left, right, raw_jd):
+    catalog = bonus_catalog(left, raw_jd, expected_jd=raw_jd)
+    right_rows = {r['requirement_id']: r for r in right}
+    requirements = []
+    for native in left:
+        rid = native['requirement_id']
+        req = catalog[rid]
+        if req['importance'] not in BONUS:
+            continue
+        excluded = not requirement_is_score_eligible(native) or native.get('evidence_eligible') is False
+        row = {**req, 'requirement_id': rid, 'status': 'excluded' if excluded else 'unavailable'}
+        if req['eligible']:
+            a, b = (_observation(r, req['weight']) for r in (native, right_rows[rid]))
+            if a is not None and b is not None:
+                row.update(status='verified', before=a, after=b,
+                           delta_units=round(b['earned_units'] - a['earned_units'], 6))
+        requirements.append(row)
+    lanes = {}
+    for lane in BONUS:
+        rows = [r for r in requirements if r['importance'] == lane and r['status'] != 'excluded']
+        if any(r['status'] == 'unavailable' for r in rows):
+            lanes[lane] = {'status': 'unavailable'}
+        elif not rows:
+            lanes[lane] = {'status': 'not_applicable'}
+        else:
+            available = round(sum(r['weight'] for r in rows), 6)
+            a, b = (round(sum(r[side]['earned_units'] for r in rows), 6) for side in ('before', 'after'))
+            lanes[lane] = {'status': 'applicable', 'available_units': available,
+                           'before_units': a, 'after_units': b, 'delta_units': round(b - a, 6)}
+    return lanes, requirements
+
+
 def compare_native_bonus(before, after, *, raw_jd, before_document, after_document, identity):
     """Project current native document rows onto their original JD allocations."""
     try:
@@ -55,34 +87,7 @@ def compare_native_bonus(before, after, *, raw_jd, before_document, after_docume
         geometry = _geometry(left)
         if not geometry or len(geometry) != len(left) or len(geometry) != len(right) or geometry != _geometry(right):
             return unavailable('Canonical JD requirements or their original allocations differ.')
-        catalog = bonus_catalog(left, raw_jd, expected_jd=raw_jd)
-        right_rows = {r['requirement_id']: r for r in right}
-        requirements = []
-        for native in left:
-            rid = native['requirement_id']
-            req = catalog[rid]
-            if req['importance'] not in BONUS:
-                continue
-            excluded = not requirement_is_score_eligible(native) or native.get('evidence_eligible') is False
-            row = {**req, 'requirement_id': rid, 'status': 'excluded' if excluded else 'unavailable'}
-            if req['eligible']:
-                a, b = (_observation(r, req['weight']) for r in (native, right_rows[rid]))
-                if a is not None and b is not None:
-                    row.update(status='verified', before=a, after=b,
-                               delta_units=round(b['earned_units'] - a['earned_units'], 6))
-            requirements.append(row)
-        lanes = {}
-        for lane in BONUS:
-            rows = [r for r in requirements if r['importance'] == lane and r['status'] != 'excluded']
-            if any(r['status'] == 'unavailable' for r in rows):
-                lanes[lane] = {'status': 'unavailable'}
-            elif not rows:
-                lanes[lane] = {'status': 'not_applicable'}
-            else:
-                available = round(sum(r['weight'] for r in rows), 6)
-                a, b = (round(sum(r[side]['earned_units'] for r in rows), 6) for side in ('before', 'after'))
-                lanes[lane] = {'status': 'applicable', 'available_units': available,
-                               'before_units': a, 'after_units': b, 'delta_units': round(b - a, 6)}
+        lanes, requirements = _bonus_lanes_from_bound_rows(left, right, raw_jd)
         return {'version': VERSION, 'status': 'verified', 'jd_sha256': text_fingerprint(raw_jd),
                 'native_identity': identity, 'before_docx_sha256': before_document,
                 'after_docx_sha256': after_document, 'lanes': lanes, 'requirements': requirements}

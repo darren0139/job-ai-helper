@@ -9,9 +9,10 @@ from itertools import combinations
 from math import isfinite
 from typing import Any
 
-VERSION = 'portfolio-quality-selection-v311-preview-1'
+VERSION = 'portfolio-quality-selection-v311-preview-2'
 DIRECT = frozenset({'direct', 'transferable'})
-HARD = frozenset({'required', 'core'})
+HARD = frozenset({'required', 'core', 'deal_breaker'})
+_LANE_RANK = {'deal_breaker': 6, 'required': 5, 'core': 4, 'preferred': 3, 'supporting': 2}
 MAX_POOL = 8
 MAX_SHOW = 5
 
@@ -62,11 +63,10 @@ def _evidence(project: dict[str, Any]) -> tuple[dict[str, str], bool]:
             had_unknown = True
             continue
         importance = str(m.get('importance') or m.get('requirement_importance') or '').strip().casefold()
-        if importance not in {'required','core','preferred','supporting'}:
-            importance = 'unknown'
+        if importance not in _LANE_RANK:
             had_unknown = True
-        rank = {'required':5,'core':4,'preferred':3,'supporting':2,'unknown':1}
-        if rank[importance] > rank.get(found.get(rid), 0):
+            continue
+        if _LANE_RANK[importance] > _LANE_RANK.get(found.get(rid), 0):
             found[rid] = importance
     return found, had_unknown
 
@@ -86,12 +86,11 @@ def _candidate(pool: list[dict[str, Any]], indices: tuple[int, ...], required_se
         evidence, unknown = _evidence(pool[i])
         missing_metadata |= unknown
         for rid, importance in evidence.items():
-            rank = {'required':5,'core':4,'preferred':3,'supporting':2,'unknown':1}
-            if rank[importance] > rank.get(covered.get(rid), 0):
+            if _LANE_RANK[importance] > _LANE_RANK.get(covered.get(rid), 0):
                 covered[rid] = importance
     protected = {rid for rid, importance in covered.items() if importance in HARD}
     hard_loss = sorted(required_set - protected)
-    weights = {'required':40.0,'core':40.0,'preferred':10.0,'supporting':3.0,'unknown':1.0}
+    weights = {'deal_breaker':40.0,'required':40.0,'core':40.0,'preferred':10.0,'supporting':3.0}
     coverage = sum(weights[kind] for kind in covered.values())
     depth = sum(2.0 * min(3, len(pool[i]['draft_bullets'])) for i in indices)
     fit_tie = sum(_fit_score(pool[i]) for i in indices) / 30.0

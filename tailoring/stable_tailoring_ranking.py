@@ -49,8 +49,8 @@ from tailoring.phase6d_ranking_adapter import (
 
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
-PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v4"
+PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v7" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4-lanes-v1"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v5"
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
     "phase6b1-capability-aware-project-relevance-v1"
@@ -79,6 +79,7 @@ _IMPORTANCE_POINTS = {
     "deal_breaker": 36.0,
     "required": 30.0,
     "preferred": 12.0,
+    "supporting": 4.0,
 }
 
 _SUBJECTIVE_CUES = {
@@ -492,6 +493,7 @@ def _requirement_index(stable_analysis: dict[str, Any]) -> dict[str, dict[str, A
         if isinstance(item, dict)
         and _clean_text(item.get("requirement_id"))
         and requirement_is_tailoring_eligible(item)
+        and _normalise_key(item.get("importance")) in _IMPORTANCE_POINTS
     }
 
 
@@ -1167,6 +1169,11 @@ def build_bullet_evidence_priorities(
     """
     clean_bullets = [_clean_text(bullet) for bullet in bullets if _clean_text(bullet)]
     matches = ranking_row.get("requirement_matches", []) or []
+    protected_matches = (
+        {match.get("requirement_id") for match in matches
+         if match.get("importance") in {"core", "deal_breaker", "required"}}
+        if ranking_row.get("qualification_first_scope_sha256") else None
+    )
     rows: list[dict[str, Any]] = []
 
     support_by_requirement: dict[str, list[int]] = defaultdict(list)
@@ -1192,6 +1199,7 @@ def build_bullet_evidence_priorities(
             requirement_id
             for requirement_id in supported
             if len(support_by_requirement.get(requirement_id, [])) == 1
+            and (protected_matches is None or requirement_id in protected_matches)
         )
         evidence_value = 0.0
         required_core_unique = 0
@@ -1455,7 +1463,7 @@ def _coverage_points(
             continue
 
         importance = _normalise_key(requirement.get("importance"))
-        base = _IMPORTANCE_POINTS.get(importance, _IMPORTANCE_POINTS["required"])
+        base = _IMPORTANCE_POINTS.get(importance, 0.0)
         group_fraction = float(requirement.get("group_weight_fraction", 1.0) or 1.0)
         label_value = _MATCH_VALUES.get(match.get("match_label", "none"), 0.0)
         points = base * group_fraction * label_value
@@ -1684,7 +1692,7 @@ def _project_ranking_explanation(
             -_MATCH_ORDER.get(match.get("match_label", "none"), 0),
             -_IMPORTANCE_POINTS.get(
                 _normalise_key(match.get("importance")),
-                _IMPORTANCE_POINTS["required"],
+                0.0,
             ),
             _clean_text(match.get("requirement_id")),
         ),
@@ -1893,6 +1901,9 @@ def rank_projects_deterministically(
                 "project_relevance": project_relevance,
             }
         )
+
+        if stable_analysis.get("qualification_first_scope_sha256"):
+            row["qualification_first_scope_sha256"] = stable_analysis["qualification_first_scope_sha256"]
 
         # Keep the legacy text lists for the existing bullet-writing/UI shape,
         # but derive them from canonical requirement rows.
@@ -2754,6 +2765,8 @@ def _skill_requirement_relevance(
 
     for requirement_id, requirement in requirements.items():
         importance = _normalise_key(requirement.get("importance"))
+        if importance not in _IMPORTANCE_POINTS:
+            continue
         decision = match_requirement_to_candidate(
             requirement=requirement,
             candidate_evidence_text=skill,
@@ -2834,6 +2847,8 @@ def _skill_requirement_relevance(
             strategy = "unrecognised_explicit_skill_tokens"
             capability_id = ""
 
+        if importance == "supporting":
+            relevance = {"direct": 2, "transferable": 1, "weak": 0}[label]
         best = max(best, relevance)
         matched_ids.append(requirement_id)
         details.append(

@@ -425,7 +425,9 @@ def _render_portfolio(st, explorer, key):
         metrics = {label: slate[field] for label, field in fields.items() if slate.get(field) is not None}
         if metrics:
             st.dataframe([metrics], hide_index=True)
-        if portfolio.get('version') == 'portfolio-quality-selection-v311-preview-1' and type(slate.get('selected_count')) is int:
+        if (portfolio.get('version') in ('portfolio-quality-selection-v311-preview-1',
+                                         'portfolio-quality-selection-v311-preview-2')
+                and type(slate.get('selected_count')) is int):
             st.caption(f"Project space penalty · {slate['selected_count']} projects × 7 = {slate['selected_count'] * 7} proxy points.")
 
 
