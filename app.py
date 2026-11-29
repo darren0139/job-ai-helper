@@ -9778,6 +9778,9 @@ elif page == "Profile & Evidence":
     )
 
     render_application_profile()
+    from database.db_manager import DB_PATH as evidence_review_db_path
+    from tailoring.evidence_attestation_ui import render_evidence_attestation
+    render_evidence_attestation(evidence_review_db_path)
     render_browser_capture_inbox()
 
     render_phase9f_master_resume()
