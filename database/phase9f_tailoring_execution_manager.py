@@ -3614,6 +3614,7 @@ def run_phase9f_normal_fit(
                     selected_keys=canonical_fit["adaptive_skill_keys"],
                     fit_projects=projects,
                     stable_analysis=(prepared_result["prepared"].get("baseline_report") or {}).get("stable_analysis"),
+                    allow_skills_compaction=bool(canonical_fit.get("allow_skills_compaction")),
                 )
             except ValueError as exc:
                 raise Phase9FFExecutionError(

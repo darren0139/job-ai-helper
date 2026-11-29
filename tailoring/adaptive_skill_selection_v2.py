@@ -13,11 +13,14 @@ from tailoring.skill_project_support import reconcile_skill_project_support
 from tailoring.skill_selection_relevance import recognize_skill_relevance
 
 POLICY_VERSION = "adaptive-skill-fit-selection-v2.2"
+RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v1"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
 MAX_PRESERVE_SUPPORTED = 256  # finite fit-input bound, not a final résumé target
 JD_FOCUSED_MINIMUM = 8  # align with the existing normal fitter minimum
 JD_FOCUSED_MAXIMUM = 20
+BALANCED_INITIAL_LIMIT = 24
+PRESERVE_INITIAL_LIMIT = 18
 
 
 def _key(value: Any) -> str:
@@ -88,11 +91,26 @@ def normalise_adaptive_fit_settings(
     return mode, result
 
 
-def _selected_rows(ranking: list[dict[str, Any]], mode: str, keys: list[str]) -> list[dict[str, Any]]:
+def _selected_rows(
+    ranking: list[dict[str, Any]], mode: str, keys: list[str], *, adaptive: bool,
+) -> list[dict[str, Any]]:
     primary = [r for r in ranking if r.get("required_match") or r.get("preferred_match") or r.get("selected_project_support")]
     rest = [r for r in ranking if r not in primary]
     ordered = primary + rest  # mirror canonical deterministic Skills selection priority
+    if adaptive:
+        ordered = sorted(ranking, key=lambda row: (
+            -int(row.get("selection_relevance_band") or 0),
+            -int(row.get("deterministic_priority_score") or 0),
+            _key(row["skill"]),
+        ))
     if mode == "balanced":
+        if adaptive:
+            # Composite priority keeps substantial project and résumé evidence
+            # competitive with related implementation/supporting skills.
+            return sorted(ordered, key=lambda row: (
+                -int(row.get("deterministic_priority_score") or 0),
+                -int(bool(row.get("resume_support"))),
+            ))[:BALANCED_INITIAL_LIMIT]
         return ordered[:min(30, MAX_SUPPORTED)]
     if mode == "preserve_supported":
         if len(ordered) > MAX_PRESERVE_SUPPORTED:
@@ -102,6 +120,11 @@ def _selected_rows(ranking: list[dict[str, Any]], mode: str, keys: list[str]) ->
             )
         return ordered
     if mode == "jd_focused":
+        if adaptive:
+            relevant = [row for row in ordered if row.get("selection_relevance_band", 0) >= 2]
+            if len(relevant) >= JD_FOCUSED_MINIMUM:
+                return relevant[:JD_FOCUSED_MAXIMUM]
+            return ordered[:JD_FOCUSED_MINIMUM]
         matched = [r for r in ranking if r.get("required_match") or r.get("preferred_match")]
         # A partial match set must not bypass the same minimum used for an empty set.
         # Preserve all existing matching priorities, then backfill from the saved
@@ -130,6 +153,7 @@ def apply_adaptive_skill_selection(
     selected_keys: list[str] | None = None,
     fit_projects: dict[str, Any] | None = None,
     stable_analysis: dict[str, Any] | None = None,
+    allow_skills_compaction: bool = True,
 ) -> dict[str, Any] | None:
     """Copy-and-reselect saved deterministic candidates; no inference or scorer work.
 
@@ -147,7 +171,11 @@ def apply_adaptive_skill_selection(
         ranked = reconcile_skill_project_support(source, fit_projects)
     if stable_analysis and stable_analysis.get("canonical_requirements"):
         ranked = recognize_skill_relevance(ranked, stable_analysis)
-    chosen = _selected_rows(ranked, mode, keys)
+    adaptive = mode != "manual" and any(row.get("skill_relevance_policy_version") for row in ranked)
+    eligible = _selected_rows(ranked, mode, keys, adaptive=adaptive)
+    chosen = eligible
+    if adaptive and mode == "preserve_supported" and allow_skills_compaction:
+        chosen = eligible[:PRESERVE_INITIAL_LIMIT]
     if not chosen:
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)
@@ -182,13 +210,27 @@ def apply_adaptive_skill_selection(
         "source": "saved_deterministic_skill_ranking",
         "scorer_modified": False,
     }
+    if adaptive:
+        receipt = out["adaptive_fit_selection"]
+        receipt["rendered_selection_policy_version"] = RENDERED_SELECTION_POLICY_VERSION
+        receipt["initial_rendered_skill_count"] = len(chosen)
+        receipt["eligible_skill_keys"] = [_key(row.get("skill_key") or row["skill"]) for row in eligible]
+        receipt["restoration_eligible_skill_keys"] = receipt["eligible_skill_keys"] if allow_skills_compaction else []
+        receipt["initially_deferred_skill_keys"] = [
+            skill_key for skill_key in receipt["eligible_skill_keys"] if skill_key not in selected_keys_set
+        ]
+        receipt["protected_skill_keys"] = []
     if mode == "jd_focused":
         out["adaptive_fit_selection"].update({
             "jd_focused_minimum_target": min(JD_FOCUSED_MINIMUM, len(ranked)),
-            "jd_focused_matched_count": sum(bool(r.get("required_match") or r.get("preferred_match")) for r in chosen),
+            "jd_focused_matched_count": sum(
+                r.get("selection_relevance_band", 0) >= 2 if adaptive
+                else bool(r.get("required_match") or r.get("preferred_match")) for r in chosen
+            ),
             "jd_focused_backfill_skill_keys": [
                 _key(r.get("skill_key") or r["skill"]) for r in chosen
-                if not (r.get("required_match") or r.get("preferred_match"))
+                if (r.get("selection_relevance_band", 0) < 2 if adaptive
+                    else not (r.get("required_match") or r.get("preferred_match")))
             ],
         })
     return out

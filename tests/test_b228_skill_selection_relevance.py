@@ -38,3 +38,32 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
             self.assertEqual(rows[label]["relevance_classification"], "unrelated_supported_skill")
         second = apply_adaptive_skill_selection(result, mode="balanced", stable_analysis=stable)
         self.assertEqual(second["deterministic_skill_ranking"], result["deterministic_skill_ranking"])
+
+    def test_adaptive_modes_distinguish_rendering_eligibility_and_manual_identity(self):
+        labels = ["Python", "C", "C++", "C#", "F#", *[f"Tool {index:03}" for index in range(126)]]
+        saved = {"deterministic_skill_ranking": [
+            {"skill": label, "category": "Programming" if index < 5 else "Tools",
+             "evidence_strength": 3, "jd_relevance": 2, "deterministic_priority_score": 42}
+            for index, label in enumerate(labels)
+        ]}
+        stable = {"canonical_requirements": [
+            {"requirement_id": "language", "importance": "core", "text": "Proficiency in Python"},
+        ]}
+        focused = apply_adaptive_skill_selection(saved, mode="jd_focused", stable_analysis=stable)
+        balanced = apply_adaptive_skill_selection(saved, mode="balanced", stable_analysis=stable)
+        preserve = apply_adaptive_skill_selection(saved, mode="preserve_supported", stable_analysis=stable)
+        full = apply_adaptive_skill_selection(saved, mode="preserve_supported", stable_analysis=stable,
+                                              allow_skills_compaction=False)
+        manual = apply_adaptive_skill_selection(saved, mode="manual", stable_analysis=stable,
+                                                selected_keys=["C", "C++", "C#", "F#"])
+        self.assertEqual(focused["adaptive_fit_selection"]["selected_count"], 8)
+        self.assertEqual(focused["skill_priorities"][0]["skill"], "Python")
+        self.assertEqual(balanced["adaptive_fit_selection"]["selected_count"], 24)
+        receipt = preserve["adaptive_fit_selection"]
+        self.assertEqual(receipt["initial_rendered_skill_count"], 18)
+        self.assertEqual(len(receipt["restoration_eligible_skill_keys"]), 131)
+        self.assertEqual(len(receipt["initially_deferred_skill_keys"]), 113)
+        self.assertEqual(receipt["protected_skill_keys"], [])
+        self.assertEqual(full["adaptive_fit_selection"]["selected_count"], 131)
+        self.assertEqual(full["adaptive_fit_selection"]["restoration_eligible_skill_keys"], [])
+        self.assertEqual({row["skill"] for row in manual["skill_priorities"]}, {"C", "C++", "C#", "F#"})

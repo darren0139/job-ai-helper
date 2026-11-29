@@ -7602,10 +7602,10 @@ elif page == "Application Sessions":
                             disabled=adaptive_controls_locked,
                             help=(
                                 "The saved evidence-backed ranking supplies the candidates. "
-                                "Balanced sends up to 30; Preserve all sends the entire "
-                                "supported pool; JD-focused prioritizes canonical JD matches; "
-                                "Manual selects exact supported skills. The one-page fitter "
-                                "may still remove lower-priority skills when allowed."
+                                "Balanced weighs JD relevance and project evidence. Preserve all "
+                                "keeps the supported pool available during fitting. JD-focused "
+                                "prioritizes JD relevance. Manual sets exact input skills. "
+                                "The Skills section lock protects it against fit changes."
                             ),
                         )
                         adaptive_skills_mode = adaptive_choices[adaptive_label]
@@ -7642,6 +7642,10 @@ elif page == "Application Sessions":
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=preview_projects_fit,
                                 stable_analysis=report.get("stable_analysis"),
+                                allow_skills_compaction=bool(st.session_state.get(
+                                    f"allow_skills_compaction_{current_application_id}",
+                                    fit_control_defaults.get("allow_skills_compaction", True),
+                                )),
                             )
                         except ValueError as adaptive_error:
                             adaptive_selection_valid = False
@@ -7659,9 +7663,8 @@ elif page == "Application Sessions":
                             )
                             if adaptive_skills_mode == "preserve_supported":
                                 st.caption(
-                                    "The fitter can remove lower-priority skills only if "
-                                    "its Skills compaction setting allows it. For a very "
-                                    "large skill pool, fitting may take longer."
+                                    "With Skills compaction enabled, remaining supported "
+                                    "skills stay available for fit-time restoration."
                                 )
 
                 with st.expander("Fitting strategy", expanded=True):
@@ -8359,6 +8362,7 @@ elif page == "Application Sessions":
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=projects_for_fit,
                                 stable_analysis=report.get("stable_analysis"),
+                                allow_skills_compaction=allow_skills_compaction,
                             )
 
                         fit_max_bullets_per_project = (
