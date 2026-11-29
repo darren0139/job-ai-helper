@@ -3574,6 +3574,7 @@ def run_phase9f_normal_fit(
             stage="normal_fit",
         )
     canonical_fit = _canonical_fit_settings(fit_settings)
+    lifecycle = _normal_lifecycle_state(generation)
     if "adaptive_projects_mode" in canonical_fit:
         if not bool((execution.get("section_scope") or {}).get("projects_addressable")):
             if canonical_fit["adaptive_projects_mode"] != "legacy":
@@ -3616,6 +3617,8 @@ def run_phase9f_normal_fit(
                     mode=canonical_fit["adaptive_skills_mode"],
                     selected_keys=canonical_fit["adaptive_skill_keys"],
                     fit_projects=projects,
+                    fit_max_projects=(int((lifecycle.get("settings") or {}).get("max_projects") or 1)
+                                      if (execution.get("section_scope") or {}).get("projects_addressable") else None),
                     stable_analysis=(prepared_result["prepared"].get("baseline_report") or {}).get("stable_analysis"),
                     allow_skills_compaction=bool(canonical_fit.get("allow_skills_compaction")),
                 )
@@ -3631,7 +3634,6 @@ def run_phase9f_normal_fit(
     if (skills.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version"):
         from resume_builder.adaptive_skill_restoration import VERSION as adaptive_restoration_version
         v312b11_effective_render_policy += "+" + adaptive_restoration_version
-    lifecycle = _normal_lifecycle_state(generation)
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,
