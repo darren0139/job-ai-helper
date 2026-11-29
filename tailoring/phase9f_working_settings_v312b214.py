@@ -33,6 +33,7 @@ DIRECT = {
     "blank_lines_between_projects": "blank_lines_between_projects", "blank_lines_after_projects": "blank_lines_after_projects",
     "adaptive_project_fit_manual": "adaptive_project_keys", "adaptive_skills_manual": "adaptive_skill_keys",
     "phase9f_bestof_next_mode": "optimizer_mode",
+    "review_joint_skill_bullet_refinement": "review_joint_skill_bullet_refinement",
 }
 CONTROLS = set(LABELS) | set(DIRECT) | {"adaptive_project_count_mode"}
 
