@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from copy import deepcopy
@@ -5779,13 +5780,13 @@ def extract_docx_preview_text(docx_path: str | Path) -> str:
 def _find_libreoffice_executable() -> str | None:
     """Find LibreOffice executable on Windows/Linux/Mac."""
 
-    # Prefer the normal Windows install path first.
-    # This avoids accidentally picking soffice.COM from PATH.
+    # The console launcher reliably reports return codes and diagnostics to
+    # headless callers on Windows. Older installations may only have the GUI launcher.
     common_windows_paths = [
-        r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files\LibreOffice\program\soffice.com",
-        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files (x86)\LibreOffice\program\soffice.com",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
     ]
 
     for path in common_windows_paths:
@@ -5823,12 +5824,9 @@ def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
     # Give each headless conversion its own LibreOffice profile.
     # This reduces collisions with normal LibreOffice sessions and
     # with the fitter's rapid sequence of conversion attempts.
-    lo_profile_dir = (
-        preview_dir
-        / "lo_profiles"
-        / uuid.uuid4().hex
-    ).resolve()
-    lo_profile_dir.mkdir(parents=True, exist_ok=True)
+    # LibreOffice creates additional nested paths within its profile. Keep
+    # profile paths independent of the possibly deeply nested artifact directory.
+    lo_profile_dir = Path(tempfile.mkdtemp(prefix="jai-lo-")).resolve()
     lo_profile_uri = lo_profile_dir.as_uri()
 
     command = [
@@ -5988,12 +5986,7 @@ def convert_docx_batch_to_pdf_if_possible(
         except OSError:
             pass
 
-    lo_profile_dir = (
-        preview_dir
-        / "lo_profiles"
-        / uuid.uuid4().hex
-    ).resolve()
-    lo_profile_dir.mkdir(parents=True, exist_ok=True)
+    lo_profile_dir = Path(tempfile.mkdtemp(prefix="jai-lo-")).resolve()
 
     command = [
         soffice,
