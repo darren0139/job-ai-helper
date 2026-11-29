@@ -7,6 +7,7 @@ from hashlib import sha256
 from pathlib import Path
 import json
 import math
+import os
 import platform
 import re
 import subprocess
@@ -34,7 +35,7 @@ def _runtime_identity(repo_root):
     """
     root = Path(repo_root).resolve()
     names = subprocess.run(['git', 'ls-files', '-z'], cwd=root, check=True,
-        capture_output=True, timeout=10).stdout.decode('utf-8').split('\0')
+        env=dict(os.environ), capture_output=True, timeout=10).stdout.decode('utf-8').split('\0')
     paths = [n for n in names if n and not n.startswith(('tests/', 'scripts/', 'data/bullet_choice_benchmark/'))
              and (n.endswith('.py') or n.startswith(('analysis_stability/', 'taxonomy_discovery/', 'tailoring/', 'job_discovery/'))
                   and n.endswith(('.json', '.yaml', '.yml')) or n.startswith('requirements') and n.endswith('.txt')
@@ -97,7 +98,12 @@ def trial_scope(*, application_id, generation, audit, projects, fit, baseline_re
                 or file_digest(path) != audit['docx_sha256']):
             return None, 'Incumbent artifact identity changed'
         if runtime is None:
-            runtime = _runtime_identity(repo_root)
+            # The artifact workspace can be a disposable app directory. The
+            # imported optimizer's checkout owns the runtime inventory.
+            try:
+                runtime = _runtime_identity(Path(__file__).resolve().parents[1])
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return None, 'Runtime source or renderer identity unavailable'
         if not runtime:
             return None, 'Runtime identity unavailable'
         rows = (baseline_report.get('stable_analysis') or {}).get('canonical_requirements')

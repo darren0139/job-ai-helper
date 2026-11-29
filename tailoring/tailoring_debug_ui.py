@@ -83,8 +83,9 @@ def render_lazy_fitting_debug(
         from hashlib import sha256
         from pathlib import Path
 
-        added = best["skill_added"]
-        st.caption(f"Joint review candidate adds {added}. The fitted draft remains the active document.")
+        added = best.get("skill_added")
+        description = f"adds {added}" if added else "restores source-supported project evidence"
+        st.caption(f"Joint review candidate {description}. The fitted draft remains the active document.")
         for extension, media_type in (
             ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
             ("pdf", "application/pdf"),

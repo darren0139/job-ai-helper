@@ -15,6 +15,36 @@ from time import monotonic, sleep
 from urllib.request import urlopen
 
 
+def open_application_from_sidebar(page, application_id):
+    """Prefer the existing session button; otherwise explicitly open the picker."""
+    session = page.get_by_role("button", name=re.compile(rf"App #{application_id} ·")).first
+    if not session.is_visible():
+        widget = page.locator('[data-testid="stSelectbox"]').filter(
+            has_text="Application sessions shown",
+        )
+        picker = widget.get_by_role("combobox")
+        picker.wait_for(timeout=35000)
+        option = page.get_by_role("option", name="All", exact=True)
+        if not option.is_visible():
+            # Streamlit's React Aria combobox input can retain its current
+            # search filter. The separately labelled Open button expands the
+            # list without relying on focus/click behaviour of that input.
+            opener = widget.get_by_role("button", name="Open", exact=True)
+            if opener.is_visible():
+                opener.click(timeout=15000)
+            else:
+                picker.click(timeout=15000)
+        try:
+            option.wait_for(timeout=5000)
+        except Exception:
+            # Keyboard search is a fallback, but only commit an exact option.
+            picker.fill("All")
+            option.wait_for(timeout=15000)
+        option.click(timeout=15000)
+    session.wait_for(timeout=35000)
+    session.click(timeout=30000)
+
+
 def capture(args):
     from playwright.sync_api import sync_playwright
 
@@ -67,12 +97,7 @@ def capture(args):
                     def open_session():
                         page.goto(url, wait_until="domcontentloaded")
                         page.get_by_text("Application Sessions", exact=True).first.click(timeout=35000)
-                        picker = page.locator('[data-testid="stSelectbox"]').filter(
-                            has_text="Application sessions shown",
-                        ).get_by_role("combobox")
-                        picker.click(timeout=35000)
-                        page.get_by_role("option", name="All", exact=True).click()
-                        page.get_by_role("button", name=re.compile(rf"App #{args.application_id} ·")).first.click(timeout=30000)
+                        open_application_from_sidebar(page, args.application_id)
                         controls = page.get_by_text("Adaptive Skills selection (no AI calls)", exact=True)
                         controls.wait_for(timeout=35000)
                         controls.scroll_into_view_if_needed()
@@ -126,12 +151,26 @@ def capture(args):
                                 receipt = page.get_by_text(re.compile(r"Last Generate & Fit: (completed|failed)")).first
                                 receipt.wait_for(timeout=300000)
                                 result["build_fit"] = receipt.inner_text()
+                                # Open the Phase 8 content even when Streamlit
+                                # groups an earlier approved receipt in a collapsed panel.
+                                approved_panel = page.locator("details").filter(
+                                    has=page.locator("summary").filter(has_text="Phase 8 — Approved résumé"),
+                                ).first
+                                if approved_panel.count() and approved_panel.get_attribute("open") is None:
+                                    approved_panel.locator("summary").click()
+                                verify = page.get_by_role("button", name="Re-run Phase 8 verification", exact=True).first
+                                if verify.is_visible():
+                                    verify.click(timeout=20000)
+                                    result["phase8_ui_action"] = "re-run"
                                 phase8 = page.get_by_text(re.compile(r"Phase 8 is current for this exact fitted snapshot")).first
                                 try:
                                     phase8.wait_for(timeout=35000)
                                     result["phase8_current"] = True
                                 except Exception:
                                     result["phase8_current"] = False
+                                if result["phase8_current"]:
+                                    phase8.scroll_into_view_if_needed()
+                                    page.screenshot(path=output / "phase8.png")
                                 receipt.scroll_into_view_if_needed()
                                 page.screenshot(path=output / "build-fit.png")
                             else:

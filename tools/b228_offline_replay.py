@@ -70,7 +70,7 @@ def summarize(result):
     return summary
 
 
-def replay(bundle, output, database, historical_docx, modes, *, joint_review=False):
+def replay(bundle, output, database, historical_docx, modes, *, joint_review=False, joint_campaign=False):
     report = bundle["analysis_report"]
     stable = report["stable_analysis"]
     old_fit = bundle["one_page_fitting_result"]
@@ -188,13 +188,18 @@ def replay(bundle, output, database, historical_docx, modes, *, joint_review=Fal
                     result["native_document_readback"] = document_outcomes(actual)
                     if phase8_baseline:
                         def verify(candidate):
-                            return build_phase8_verification(
+                            verification = build_phase8_verification(
                                 baseline_report=phase8_baseline, raw_jd_text=report["raw_jd_text"],
                                 generation_state={
                                     "generation_id": fitted["generation_id"], "fit_result": candidate,
                                     "projects": projects, "skills": skills,
                                 },
                             )
+                            # Every candidate uses the same authenticated frozen Selected Base.
+                            # Do not construct or infer a new binding from challenger data.
+                            if starting_contract:
+                                verification["starting_document_contract"] = deepcopy(starting_contract)
+                            return verification
 
                         try:
                             verification = verify(fitted)
@@ -212,8 +217,8 @@ def replay(bundle, output, database, historical_docx, modes, *, joint_review=Fal
                             )
                             with (run_dir / "phase8.json").open("w", encoding="utf-8") as file:
                                 json.dump(verification, file, ensure_ascii=False, indent=2, default=str)
-                            if joint_review:
-                                def render_joint(joint_projects, joint_skills):
+                            if joint_review or joint_campaign:
+                                def render_joint(joint_projects, joint_skills, header_layout=None):
                                     trial = generate_tailored_resume_copy_fit_one_page(
                                         saved_resume_docx_path=source_file, source_artifact_identity=exact_source,
                                         tailored_projects=joint_projects, tailored_skills=joint_skills,
@@ -221,15 +226,29 @@ def replay(bundle, output, database, historical_docx, modes, *, joint_review=Fal
                                         generation_id=old_fit["generation_id"],
                                         **{**settings, "lock_projects": True, "lock_skills": True,
                                            "page_density_mode": "none", "allow_margin_compaction": False,
-                                           "project_header_layout": fitted["project_header_layout_used"]},
+                                           "project_header_layout": header_layout or fitted["project_header_layout_used"]},
                                     )
                                     trial["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(trial)
                                     return trial
 
                                 fitted["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(fitted)
-                                result["joint_review"] = review_skill_bullet_refinements(
-                                    source_projects=projects, incumbent_fit=fitted, render=render_joint, verify=verify,
-                                )
+                                if joint_campaign:
+                                    from tailoring.joint_gap_campaign_b228d5 import review
+                                    def bonus_for_candidate(verification, candidate):
+                                        return phase8_native_bonus(
+                                            verification, raw_jd=report["raw_jd_text"],
+                                            final_path=Path(candidate["docx_path"]),
+                                            selected_base_sha256=exact_source["sha256"],
+                                        )
+                                    result["joint_campaign"] = review(
+                                        source_projects=projects, incumbent_fit=fitted,
+                                        render=render_joint, verify=verify, bonus=bonus_for_candidate,
+                                        settings=settings,
+                                    )
+                                else:
+                                    result["joint_review"] = review_skill_bullet_refinements(
+                                        source_projects=projects, incumbent_fit=fitted, render=render_joint, verify=verify,
+                                    )
                         except (ValueError, TypeError, KeyError, OSError) as error:
                             result["phase8_error"] = str(error)
             finally:
@@ -249,6 +268,7 @@ def main():
     parser.add_argument("--historical-docx", type=Path)
     parser.add_argument("--modes", nargs="+", default=["jd_focused", "balanced", "preserve_supported"])
     parser.add_argument("--joint-review", action="store_true")
+    parser.add_argument("--joint-campaign", action="store_true", help="Run the bounded B2.28d5 offline joint gap and layout review")
     parser.add_argument("--saved-application", type=int,
                         help="Read the specified application's latest fit from the positional SQLite database")
     args = parser.parse_args()
@@ -259,7 +279,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True)
     results = replay(json.loads(bundle_bytes), output, args.database.resolve() if args.database else None,
-                     args.historical_docx, args.modes, joint_review=args.joint_review)
+                     args.historical_docx, args.modes, joint_review=args.joint_review, joint_campaign=args.joint_campaign)
     results["bundle_sha256"] = digest(bundle_bytes)
     (output / "comparison.json").write_text(
         json.dumps(results, ensure_ascii=False, indent=2, default=str), encoding="utf-8",

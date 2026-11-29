@@ -121,7 +121,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 ]
                 return output
 
-            def fake_convert(paths):
+            def fake_convert(paths, *, deadline=None):
                 results = {}
                 for raw_path in paths:
                     path = Path(raw_path)

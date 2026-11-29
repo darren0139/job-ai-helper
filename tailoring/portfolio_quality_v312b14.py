@@ -266,15 +266,16 @@ def _count_one(projects: dict[str, Any] | None)->int:
                for p in projects.get('recommended_projects') or [] if isinstance(p,dict))
 
 
-JOINT_REFINEMENT_VERSION = "b228-joint-skill-bullet-review-v1"
+JOINT_REFINEMENT_VERSION = "b228-joint-skill-bullet-review-v2"
 
 
-def propose_skill_bullet_refinements(source_projects, incumbent):
+def propose_skill_bullet_refinements(source_projects, incumbent, native_requirements=()):
     """Build small exact-text edits from the existing portfolio evidence pool."""
     from collections import Counter
     from resume_builder.adaptive_skill_restoration import deferred_skill_changes
     from resume_builder.skills_section_compactor import restore_skill_change
     from tailoring.adaptive_skill_selection_v2 import _key
+    from tailoring.software_testing_evidence_v312b219a import evaluate_software_testing
 
     projects = incumbent.get("tailored_projects_used") or {}
     skills = incumbent.get("tailored_skills_used") or {}
@@ -285,8 +286,6 @@ def propose_skill_bullet_refinements(source_projects, incumbent):
     missing = sorted((ranking[key] for key in eligible - selected if key in ranking
                       and ranking[key].get("selection_relevance_band", 0) >= 2),
                      key=lambda row: (-row["deterministic_priority_score"], _key(row["skill"])))
-    if not missing:
-        return []
     current = projects.get("recommended_projects") or []
     originals = {_identity(row): row for row in source_projects.get("recommended_projects") or []}
     metadata = [_metadata(row) for row in current]
@@ -294,6 +293,9 @@ def propose_skill_bullet_refinements(source_projects, incumbent):
         return []
     covered = Counter(rid for rows in metadata for row in rows.values()
                       for rid in row.get("supported_requirement_ids") or [])
+    testing_gaps = [row for row in native_requirements
+                    if row.get("capability_id") == "quality.qa_testing"
+                    and row.get("match_label") in {"none", "weak"}]
     donors = []
     for index, rows in enumerate(metadata):
         if len(rows) <= 2:
@@ -304,6 +306,46 @@ def propose_skill_bullet_refinements(source_projects, incumbent):
                     or any(covered[rid] < 2 for rid in meta.get("supported_requirement_ids") or [])):
                 continue
             donors.append((float(meta.get("evidence_value") or 0), -len(text), index, text))
+    restores = []
+    for index, row in enumerate(current):
+        original = originals.get(_identity(row))
+        source_metadata = _metadata(original) if original else None
+        if not source_metadata:
+            continue
+        for text, meta in source_metadata.items():
+            novel = set(meta.get("supported_requirement_ids") or []) - covered.keys()
+            testing = [result for req in testing_gaps if (result := evaluate_software_testing(req, text))
+                       and RANK.get(result["label"], -1) > RANK.get(req["match_label"], -1)]
+            if text not in metadata[index] and (novel or testing):
+                restores.append((-len(testing), -len(novel), -float(meta.get("evidence_value") or 0),
+                                 index, text, sorted(novel), testing))
+    bullet_probes = []
+    for _, _, _, index, added, novel, testing in sorted(restores):
+        row = current[index]
+        bullets = row["draft_bullets"]
+        original = originals[_identity(row)]
+        for removed in [None, *[d[3] for d in sorted(donors) if d[2] == index][:1]]:
+            texts = [text for text in bullets if text != removed] + [added]
+            # The incumbent can contain already verified compactions/fusions.
+            # Preserve their saved metadata and copy only the precise added row.
+            merged = deepcopy(row)
+            merged["draft_bullets"] = [*bullets, added]
+            merged["compact_bullets"] = []
+            merged["bullet_evidence_priorities"].append({
+                **_metadata(original)[added], "bullet_index": len(bullets),
+            })
+            replacement = _remap_metadata(row, merged, texts)
+            if replacement is None:
+                continue
+            proposal = {**projects, "recommended_projects": [*current[:index], replacement, *current[index + 1:]]}
+            bullet_probes.append({"strategy": "restore_project_evidence" if removed is None else "exchange_project_evidence",
+                                  "projects": proposal, "skills": skills, "skill_added": None, "skill_removed": None,
+                                  "bullet_removed": removed, "bullet_added": added, "bullet_project": _identity(row),
+                                  "new_saved_requirement_links": novel, "testing_shortlist_evidence": testing})
+        if bullet_probes:
+            break
+    if not missing:
+        return bullet_probes
     # Use the same restoration primitive to retain exact Skills identity and wording.
     change = deferred_skill_changes({
         **skills,
@@ -337,7 +379,10 @@ def propose_skill_bullet_refinements(source_projects, incumbent):
                            "projects": candidate_projects, "bullet_removed": text,
                            "bullet_project": _identity(row)})
         break
-    return candidates[:MAX_PROBES]
+    swaps = [probe for probe in bullet_probes if probe["bullet_removed"]]
+    combined = [{**probe, "strategy": "exchange_project_evidence_and_add_skill",
+                 "skills": augmented, "skill_added": missing[0]["skill"]} for probe in swaps]
+    return [*candidates[:1], *combined, *reversed(bullet_probes), *candidates[1:]][:MAX_PROBES]
 
 
 def review_skill_bullet_refinements(*, source_projects, incumbent_fit, render, verify):
@@ -351,14 +396,20 @@ def review_skill_bullet_refinements(*, source_projects, incumbent_fit, render, v
     receipt = {"version": JOINT_REFINEMENT_VERSION, "status": "hold_incumbent",
                "render_budget": MAX_PROBES, "probes": [], "best_feasible": None}
     started = perf_counter()
-    candidates = propose_skill_bullet_refinements(source_projects, incumbent_fit)
-    if not candidates or not _docx_authority(incumbent_fit):
+    if not _docx_authority(incumbent_fit):
         receipt["stop_reason"] = "no_eligible_candidates_or_incumbent_readback"
+        receipt["incumbent_readback_reason"] = (incumbent_fit.get("portfolio_quality_b1_final_audit") or {}).get("reason")
         return receipt
     initial = verify(incumbent_fit)
     incumbent_digest = sha256(Path(incumbent_fit["docx_path"]).read_bytes()).hexdigest()
     if (initial.get("document_analysis") or {}).get("final_document_sha256") != incumbent_digest:
         receipt["stop_reason"] = "incumbent_phase8_document_identity_unavailable"
+        return receipt
+    candidates = propose_skill_bullet_refinements(
+        source_projects, incumbent_fit, (initial.get("after_stable_analysis") or {}).get("canonical_requirements") or [],
+    )
+    if not candidates:
+        receipt["stop_reason"] = "no_eligible_candidates"
         return receipt
     best_rank = None
     for candidate in candidates:

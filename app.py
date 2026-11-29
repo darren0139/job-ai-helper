@@ -7845,14 +7845,34 @@ elif page == "Application Sessions":
                         ),
                     )
                     review_joint_skills = False
+                    joint_optimization_effort = "fast"
                     if phase9f_f_normal_lifecycle and adaptive_projects_mode == "portfolio_quality":
-                        review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
-                            "Review a joint Skills and Projects challenger",
-                            value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
-                            key=f"review_joint_skill_bullet_refinement_{current_application_id}",
+                        joint_efforts = ["fast", "balanced", "thorough"]
+                        saved_joint_effort = fit_control_defaults.get("joint_optimization_effort", "fast")
+                        joint_optimization_effort = st.selectbox(
+                            "Joint Skills and Projects optimization effort",
+                            joint_efforts,
+                            index=joint_efforts.index(saved_joint_effort) if saved_joint_effort in joint_efforts else 0,
+                            format_func=lambda mode: {"fast": "Fast — normal fit", "balanced": "Balanced — up to 9 challengers", "thorough": "Thorough — up to 15 challengers"}[mode],
+                            key=f"b228_joint_effort_{current_application_id}",
                             disabled=phase9f_f_fit_settings_locked or not allow_skills_compaction,
-                            help="Allows up to three additional native renders. A verified challenger is saved for review.",
+                            help="Balanced and Thorough can adopt a verified improvement into the saved draft. No automatic approval or paid regeneration.",
                         )
+                        if joint_optimization_effort == "fast":
+                            review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
+                                "Review a joint Skills and Projects challenger",
+                                value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
+                                key=f"review_joint_skill_bullet_refinement_{current_application_id}",
+                                disabled=phase9f_f_fit_settings_locked or not allow_skills_compaction,
+                                help="Legacy review only: up to three additional native renders.",
+                            )
+                        else:
+                            st.caption("The selected effort runs after normal fitting. Only verified one-page improvements can replace the draft; Phase 8 and approval remain separate.")
+                        previous_joint = (st.session_state.get(tailored_fit_result_key) or {}).get("b228_live_joint") or {}
+                        if previous_joint:
+                            st.caption("Last joint optimization: " + str(previous_joint.get("status", "unknown"))
+                                       + " | " + str(previous_joint.get("render_requests", 0)) + " challenger requests"
+                                       + " | " + str(previous_joint.get("reason", "")))
 
                     page_density_options = [
                         "Fit only",
@@ -8198,12 +8218,14 @@ elif page == "Application Sessions":
                                         normal_fit = run_phase9f_normal_fit(
                                             application_id=int(current_application_id),
                                             generation_id=current_generation_id,
+                                            **({"joint_progress": v312b17_progress_status.write} if joint_optimization_effort != "fast" else {}),
                                             fit_settings={
                                                 "use_compact_before_delete": use_compact_before_delete,
                                                 "allow_bullet_fusion": allow_bullet_fusion,
                                                 "prefer_balanced_bullets": prefer_balanced_bullets,
                                                 "allow_skills_compaction": allow_skills_compaction,
                                                 "review_joint_skill_bullet_refinement": review_joint_skills,
+                                                **({"joint_optimization_effort": joint_optimization_effort} if joint_optimization_effort != "fast" else {}),
                                                 "adaptive_skills_mode": adaptive_skills_mode,
                                                 "adaptive_skill_keys": adaptive_manual_keys,
                                                 **({

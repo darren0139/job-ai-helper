@@ -9,6 +9,23 @@ from resume_builder.skills_section_compactor import compact_skills_one_step
 
 
 class PdfLayoutGeometryTests(unittest.TestCase):
+    def test_pack_respects_combined_tail_width(self):
+        from resume_builder.adaptive_skill_restoration import pack_restoration_candidates
+
+        line = {"width_pt": 50, "characters": 10, "right_slack_pt": 68}
+        layout = {"pages": [{"skill_categories": {"Tools": {"last_line": line}}}]}
+        candidates = [
+            {"skills": [label], "change_key": label, "change_index": i, "quality_gain": 10,
+             "estimated_additional_skill_lines": 0,
+             "change_applied": {"restored_skill": label, "category": "Tools"}}
+            for i, label in enumerate(("Git", "Docker", "Bash"))
+        ]
+        pack = pack_restoration_candidates(
+            candidates, layout, lambda skills, i: ([*skills, candidates[i]["change_key"]], True),
+        )
+        self.assertEqual(pack["skills"], ["Git", "Docker"])
+        self.assertEqual(pack["change_indices"], [0, 1])
+
     def test_body_geometry_distinguishes_remaining_height_and_category_wrap(self):
         import pymupdf
 

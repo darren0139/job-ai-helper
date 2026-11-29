@@ -1209,7 +1209,15 @@ def _canonical_fit_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
             ) from exc
         result["adaptive_projects_mode"] = adaptive_mode
         result["adaptive_project_keys"] = adaptive_keys
-    if source.get("review_joint_skill_bullet_refinement") is True:
+    joint_effort = source.get("joint_optimization_effort", "fast")
+    if joint_effort not in ("fast", "balanced", "thorough"):
+        raise Phase9FFExecutionError("Unsupported joint optimization effort.", code="joint_optimization_effort_invalid", stage="fitting")
+    if joint_effort != "fast":
+        from tailoring.b228_live_joint import VERSION as joint_live_version
+        from tailoring.joint_gap_campaign_b228d5 import VERSION as joint_campaign_version
+        result["joint_optimization_effort"] = joint_effort
+        result["joint_optimization_policy"] = joint_live_version + "+" + joint_campaign_version
+    if joint_effort == "fast" and source.get("review_joint_skill_bullet_refinement") is True:
         from tailoring.portfolio_quality_v312b14 import JOINT_REFINEMENT_VERSION
         result["review_joint_skill_bullet_refinement"] = JOINT_REFINEMENT_VERSION
     return result
@@ -3538,6 +3546,7 @@ def run_phase9f_normal_fit(
     actor_label: str = "Local user",
     fit_writer: Callable[..., dict[str, Any]] = generate_tailored_resume_copy_fit_one_page,
     fit_settings: dict[str, Any] | None = None,
+    joint_progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Fit one completed normal F generation without rerunning paid stages."""
     prepared_result = prepare_or_reuse_phase9f_tailoring_execution(
@@ -3942,6 +3951,88 @@ def run_phase9f_normal_fit(
                         "no_approval_or_scorer_changes": True,
                     }
                     fit_result["portfolio_quality_b141_final_audit"] = deepcopy(fit_result["portfolio_quality_b14_final_audit"])
+            # B2.28d6: explicit live refinement before the normal fit is saved.
+            # The exact winning snapshot travels with the winning document.
+            if canonical_fit.get("joint_optimization_effort") in {"balanced", "thorough"}:
+                from tailoring.b228_live_joint import run_live_joint
+                from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
+                from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus, bind_selected_base_docx
+                joint_effort = canonical_fit["joint_optimization_effort"]
+                if not v312b11_normal_portfolio_fit_active or fit_writer is not generate_tailored_resume_copy_fit_one_page:
+                    fit_result["b228_live_joint"] = {"effort": joint_effort, "status": "hold_incumbent", "reason": "normal_portfolio_native_writer_required", "adopted": False}
+                else:
+                    # B14 already performs this audit; refresh it against the actual incumbent.
+                    try:
+                        fit_result["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(fit_result)
+                    except Exception as audit_error:
+                        fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
+                    joint_baseline = None
+                    joint_contract = None
+                    def _b228_live_render(alternative_projects, alternative_skills, header_layout):
+                        payload = deepcopy(fitter_payload)
+                        payload.update(tailored_projects=deepcopy(alternative_projects),
+                                       tailored_skills=deepcopy(alternative_skills),
+                                       lock_projects=True, lock_skills=True,
+                                       page_density_mode="none", allow_margin_compaction=False,
+                                       project_header_layout=header_layout)
+                        prep = prepare_fitting_input_snapshot(**{
+                            name: deepcopy(value) for name, value in payload.items()
+                            if name in inspect.signature(prepare_fitting_input_snapshot).parameters
+                        })
+                        rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
+                        snapshot = deepcopy(prep.fitting_input_snapshot)
+                        rendered["fitting_input_snapshot"] = snapshot
+                        rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
+                        rendered["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(rendered)
+                        return rendered
+                    def _b228_live_verify(candidate):
+                        nonlocal joint_baseline, joint_contract
+                        if joint_baseline is None:
+                            frozen = _prepare_frozen_phase8_context(execution)
+                            joint_baseline = frozen["baseline_report"]
+                            if not (joint_baseline.get("meta") or {}).get("document_analysis"):
+                                from tailoring.phase9f_v364_document_reverify import build_frozen_selected_base_document_report
+                                joint_baseline, joint_contract = build_frozen_selected_base_document_report(
+                                    baseline_report=joint_baseline,
+                                    jd_text=str(joint_baseline.get("raw_jd_text") or ""),
+                                    source_artifact=artifact,
+                                )
+                        simulated = deepcopy(target)
+                        simulated.update(fit_result=deepcopy(candidate), projects=deepcopy(projects), skills=deepcopy(skills))
+                        verification = build_phase8_verification(
+                            baseline_report=joint_baseline, generation_state=simulated,
+                            raw_jd_text=str(joint_baseline.get("raw_jd_text") or ""),
+                        )
+                        if joint_contract is not None:
+                            verification["starting_document_contract"] = deepcopy(joint_contract)
+                            verification["verification_mode"] = "selected_base_docx_vs_final_docx"
+                            verification["initial_document_status"] = "not_available_for_handoff"
+                        else:
+                            verification["selected_base_bonus_binding"] = bind_selected_base_docx(
+                                verification["selected_base_analysis"]["document_analysis"], artifact)
+                        if verification.get("approval_ready") is not True or verification.get("verdict") not in {"improved", "maintained"}:
+                            raise ValueError("live_phase8_preapproval_gate_failed")
+                        return verification
+                    def _b228_live_bonus(verification, candidate):
+                        return phase8_native_bonus(verification,
+                            raw_jd=str(joint_baseline.get("raw_jd_text") or ""),
+                            final_path=Path(candidate["docx_path"]),
+                            selected_base_sha256=(execution.get("source_artifact") or {}).get("sha256"))
+                    # Use requested layout controls and effective fitting ceiling, not
+                    # the candidate's temporary locks as the user's section policy.
+                    joint_settings = {**fitter_payload, **canonical_fit}
+                    chosen_joint, joint_receipt = run_live_joint(
+                        source_projects=projects, incumbent_fit=fit_result,
+                        render=_b228_live_render, verify=_b228_live_verify, bonus=_b228_live_bonus,
+                        settings=joint_settings, effort=joint_effort, progress=joint_progress,
+                    )
+                    if joint_receipt.get("adopted"):
+                        fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
+                        fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])
+                        # Prior B14 evidence is historical, not an audit of the new DOCX.
+                        joint_receipt["prior_portfolio_depth_review"] = deepcopy(fit_result.get("portfolio_quality_b14_final_audit"))
+                    fit_result = chosen_joint
+                    fit_result["b228_live_joint"] = joint_receipt
             fit_result["fitting_input_fingerprint"] = fitting_input_fingerprint
         except Exception:
             lifecycle["fit"] = {

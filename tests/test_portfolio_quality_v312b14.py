@@ -48,6 +48,9 @@ class B14(unittest.TestCase):
     def test_joint_candidates_keep_protected_bullets_and_use_only_eligible_skills(self):
         source = source_payload()
         incumbent = fit_input(source)
+        for project in source["recommended_projects"][1:]:
+            for row in project["bullet_evidence_priorities"][1:]:
+                row["supported_requirement_ids"] = []
         incumbent["tailored_skills_used"] = {
             "skill_lines": [{"category": "Tools", "items": ["Editor"]}],
             "deterministic_skill_ranking": [
@@ -74,6 +77,14 @@ class B14(unittest.TestCase):
                                                 verify=lambda *_: self.fail("Unverified incumbent scored"))
         self.assertIsNone(review["best_feasible"])
         self.assertEqual(review["status"], "hold_incumbent")
+
+    def test_restores_source_bullet_without_any_missing_skills(self):
+        source = source_payload()
+        incumbent = fit_input(source)
+        probes = propose_skill_bullet_refinements(source, incumbent)
+        self.assertEqual(probes[0]["strategy"], "restore_project_evidence")
+        self.assertIsNone(probes[0]["skill_added"])
+        self.assertIn(probes[0]["bullet_added"], source["recommended_projects"][1]["draft_bullets"])
 
     def test_source_grounded_depth_swap(self):
         src=source_payload();f=fit_input(src);res=propose_swaps(src,f)
