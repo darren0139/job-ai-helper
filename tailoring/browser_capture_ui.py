@@ -48,8 +48,9 @@ def _render_browser_bridge_status() -> None:
     if not resource.running or resource.runtime is None:
         st.error(resource.error or "Local browser bridge is not running.")
         st.caption(
-            "If port 8765 is already occupied by the old manual bridge, stop "
-            "that terminal process and restart Streamlit."
+            "If the bridge port is occupied or reserved by Windows, stop any old "
+            "manual bridge or set JOB_AI_HELPER_BROWSER_BRIDGE_PORT to a free port "
+            "before restarting Streamlit. Use the same URL in the browser extension."
         )
         return
 
