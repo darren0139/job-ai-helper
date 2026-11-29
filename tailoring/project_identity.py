@@ -97,6 +97,10 @@ def build_selected_project_identity_index(
             {
                 "project_id": _clean_text(item.get("project_id")),
                 "title": title,
+                "subtitle": _clean_text(item.get("subtitle")),
+                "display_title": _clean_text(item.get("display_title")),
+                "evidence_id": item.get("id") or item.get("evidence_id"),
+                "content_fingerprint": item.get("content_fingerprint"),
                 "exact_title_key": _normalise_title_key(title),
                 "base_title_key": _base_title_key(title),
             }
@@ -146,18 +150,26 @@ def match_evidence_project_to_selected(
     item: dict[str, Any], identity_index: dict[str, Any],
 ) -> tuple[bool, str]:
     """Resolve selected project support without mixing distinct title variants."""
+    project, method = resolve_evidence_project_to_selected(item, identity_index)
+    return project is not None, method if project is not None else ""
+
+
+def resolve_evidence_project_to_selected(
+    item: dict[str, Any], identity_index: dict[str, Any],
+) -> tuple[dict[str, Any] | None, str]:
+    """Return the matching project and the reason, including failed joins."""
     from tailoring.project_title_resolution_v1 import resolve_project, full_title, title_key
     selected = identity_index.get('_selected_identity_rows') or []
     evidence = identity_index.get('_evidence_identity_rows') or []
     row, method = resolve_project(item, selected)
     if row is None:
-        return False, ''
+        return None, method
     # The entire evidence scope must agree with the same selection. The item
     # may be a different dict instance from the original index, so compare
     # full title and ID, not object identity across the caller boundary.
     reverse, _ = resolve_project(row, evidence)
     if reverse is None or (title_key(full_title(reverse)) != title_key(full_title(item))
             or _clean_text(reverse.get('project_id')) != _clean_text(item.get('project_id'))):
-        return False, ''
-    return True, {'project_id': 'project_id', 'exact_title': 'exact_display_title',
+        return None, "ambiguous_reverse_identity"
+    return row, {'project_id': 'project_id', 'exact_title': 'exact_display_title',
                   'unique_subtitle_alias': 'unique_base_title'}[method]

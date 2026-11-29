@@ -3589,6 +3589,16 @@ def run_phase9f_normal_fit(
                 raise Phase9FFExecutionError(
                     str(exc), code="adaptive_projects_invalid", stage="normal_fit"
                 ) from exc
+    # Portfolio preparation can change the selected Projects slate.
+    v312b11_normal_portfolio_fit_active = bool(
+        canonical_fit.get("adaptive_projects_mode") == "portfolio_quality"
+        and (execution.get("section_scope") or {}).get("projects_addressable")
+    )
+    if v312b11_normal_portfolio_fit_active:
+        from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
+        projects = improve_portfolio_fit_input(
+            projects, mode="portfolio_quality", stage="caller"
+        )
     if "adaptive_skills_mode" in canonical_fit:
         if not bool((execution.get("section_scope") or {}).get("skills_addressable")):
             if canonical_fit["adaptive_skills_mode"] != "legacy":
@@ -3602,22 +3612,12 @@ def run_phase9f_normal_fit(
                     skills,
                     mode=canonical_fit["adaptive_skills_mode"],
                     selected_keys=canonical_fit["adaptive_skill_keys"],
+                    fit_projects=projects,
                 )
             except ValueError as exc:
                 raise Phase9FFExecutionError(
                     str(exc), code="adaptive_skills_invalid", stage="normal_fit"
                 ) from exc
-    # V3.12-B1.1: the normal Phase 9F lifecycle must use the B1 fitter
-    # boundary too. Do this BEFORE hashing and testing cache reuse.
-    v312b11_normal_portfolio_fit_active = bool(
-        canonical_fit.get("adaptive_projects_mode") == "portfolio_quality"
-        and (execution.get("section_scope") or {}).get("projects_addressable")
-    )
-    if v312b11_normal_portfolio_fit_active:
-        from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
-        projects = improve_portfolio_fit_input(
-            projects, mode="portfolio_quality", stage="caller"
-        )
     v312b11_effective_render_policy = (
         PHASE9F_F_NORMAL_FIT_RENDER_POLICY_VERSION + "+v312b142-timing-order-fixed+v312b15-candidate-cow+v312b16-lazy-path"
         if v312b11_normal_portfolio_fit_active
