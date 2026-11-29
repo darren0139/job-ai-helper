@@ -1016,6 +1016,81 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         self.assertEqual(len(project_calls), 1)
         self.assertEqual(len(fit_calls), 2)
 
+    def test_qualification_canary_writers_fit_and_native_phase8_share_exact_scope(self) -> None:
+        from analysis_stability.qualification_first_v2 import POLICY
+        from tailoring.qualification_first_candidate import build_candidate_analysis, project_verified_phase8
+
+        from tests import phase9f_d_test_support, test_phase9f_starting_source_ranking
+
+        qualification = "Experience in Python backend API development"
+        jd = ("AI Full-Stack Software Engineer\n\nResponsibilities\n"
+              "- Design secure backend APIs and relational database workflows.\n\n"
+              f"Qualifications\n- {qualification}.\n")
+        profile = {**JD_PROFILE, "required_skills": [qualification],
+                   "responsibilities": ["Design secure backend APIs and relational database workflows."],
+                   "preferred_skills": []}
+        with (patch.multiple(phase9f_d_test_support, JD_TEXT=jd, JD_PROFILE=profile),
+              patch.multiple(test_phase9f_starting_source_ranking, JD_TEXT=jd, JD_PROFILE=profile)):
+            state = self._session("full")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        project_calls, skill_calls, fit_calls = [], [], []
+        writers, fit_writer = self._document_verification_writers(state, project_calls, fit_calls)
+
+        def skills_writer(**kwargs):
+            skill_calls.append(kwargs)
+            return writers["skills_writer"](**kwargs)
+
+        with patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot):
+            prepared = execution_manager.prepare_or_reuse_phase9f_tailoring_execution(
+                application_id=application_id,
+            )
+            report = prepared["prepared"]["baseline_report"]
+            raw_jd = report["raw_jd_text"]
+            candidate = build_candidate_analysis(report["stable_analysis"], raw_jd, policy=POLICY)
+            scope = candidate["scope"]
+            binding = {"policy": POLICY, "namespace": "a" * 64, "jd_sha256": scope["jd_sha256"],
+                       "scope_sha256": scope["scope_sha256"]}
+            generation_args = {"application_id": application_id,
+                               "projects_writer": writers["projects_writer"],
+                               "skills_writer": skills_writer, "generation_model": "model-a"}
+
+            with self.assertRaisesRegex(ValueError, "frozen qualification canary"):
+                execution_manager.run_phase9f_normal_generation(
+                    **generation_args, qualification_canary={**binding, "scope_sha256": "b" * 64},
+                )
+            self.assertFalse(project_calls)
+            self.assertFalse(skill_calls)
+
+            legacy = execution_manager.run_phase9f_normal_generation(**generation_args)
+            v2 = execution_manager.run_phase9f_normal_generation(**generation_args, qualification_canary=binding)
+            self.assertNotEqual(legacy["generation"]["generation_id"], v2["generation"]["generation_id"])
+            self.assertEqual(len(project_calls), 2)
+            self.assertEqual(len(skill_calls), 2)
+            for calls in (project_calls, skill_calls):
+                self.assertNotIn("qualification_first_scope_sha256", calls[0]["stable_analysis"])
+                self.assertEqual(calls[1]["stable_analysis"]["qualification_first_scope_sha256"],
+                                 scope["scope_sha256"])
+
+            fitted = execution_manager.run_phase9f_normal_fit(
+                application_id=application_id, generation_id=v2["generation"]["generation_id"],
+                fit_writer=fit_writer,
+            )
+            generation = fitted["generation"]
+            self.assertEqual(len(fit_calls), 1)
+            verification = execution_manager.run_or_reuse_phase9f_normal_generation_phase8(
+                application_id=application_id, generation_id=generation["generation_id"],
+            )["verification"]
+            projected = project_verified_phase8(
+                verification, generation, raw_jd=raw_jd,
+                frozen_base_bytes=Path(state["blueprint"]["docx_path"]).read_bytes(),
+                final_path=Path(generation["fit_result"]["docx_path"]), policy=POLICY,
+            )
+            self.assertEqual(projected["scope"]["scope_sha256"], scope["scope_sha256"])
+            self.assertEqual(projected["status"], "candidate_only")
+            self.assertEqual(generation["status"], "draft")
+            self.assertEqual(generation["generation_settings"]["qualification_canary_binding"], binding)
+
     def test_normal_phase8_verifies_selected_fitted_draft_before_approval(self) -> None:
         """F verifies the exact fitted Draft, then approval finalizes that result."""
         state = self._session("full")

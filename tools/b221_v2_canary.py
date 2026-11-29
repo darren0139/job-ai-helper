@@ -11,6 +11,7 @@ from analysis_stability.qualification_first_v1 import build_scope
 from analysis_stability.qualification_first_v2 import POLICY
 from analysis_stability.stable_evidence_scoring import SCORING_VERSION, canonicalise_requirements
 from database.tailoring_generation_control import _JOIN_SQL, _generation_from_row
+from tailoring.phase9f_automatic_bestof_v30 import QUALIFICATION_SELECTION_VERSION
 from tailoring.qualification_first_candidate import project_verified_phase8
 from tools.b221_qualification_replay import readonly_db, recover_cohort, text_hash
 from tools.b224a_qualification_holdout import evaluate as evaluate_human_holdout
@@ -93,6 +94,11 @@ def prepare_plan(db, *, holdout=None):
         except (ValueError, KeyError, OSError) as exc:
             archived.append({**observed,'status':'current_replay_refused','reason':str(exc)})
             continue
+        floors = projection['comparison']['decision'].get('hard_floors') or ()
+        if (any(projection[side]['qualification_match'] is None for side in ('base', 'fitted'))
+                or not floors or any(row['status'] in ('regressed', 'unavailable') for row in floors)):
+            archived.append({**observed, 'status': 'qualification_gates_not_satisfied'})
+            continue
         namespace = _digest([PLAN_VERSION, POLICY, SCORING_VERSION, application, jd_hash,
                              projection['scope']['scope_sha256'], projection['verification_fingerprint']])
         verified.append({**observed, 'status':'exact_existing_document_replay', 'namespace':namespace,
@@ -160,14 +166,18 @@ def validate_generated_case(plan, original, generation, phase8_receipt, *, raw_j
         raise ValueError('Qualification candidate headline is not available for both exact documents')
     if any(row['status'] in ('regressed','unavailable') for row in projected['comparison']['decision'].get('hard_floors', ())):
         raise ValueError('Mandatory or Core evidence regressed or could not be verified')
+    qualification = bestof.get('qualification_candidate') or {}
     if (bestof.get('status') != 'verified' or bestof.get('generation_id') != generation['generation_id']
             or bestof.get('candidate_approved') is not False
             or bestof.get('a_docx_sha256') != projected['fitted_docx_sha256']
             or bestof.get('scoring_version') != SCORING_VERSION
-            or (bestof.get('qualification_candidate') or {}).get('policy') != POLICY
-            or (bestof.get('qualification_candidate') or {}).get('scope_sha256') != projected['scope']['scope_sha256']
-            or not (bestof.get('qualification_candidate') or {}).get('decision', {}).get('hard_floors')
-            or (bestof.get('qualification_candidate') or {}).get('decision', {}).get('decision') == 'unavailable'):
+            or qualification.get('policy') != POLICY
+            or qualification.get('selection_policy') != QUALIFICATION_SELECTION_VERSION
+            or qualification.get('scope_sha256') != projected['scope']['scope_sha256']
+            or not qualification.get('decision', {}).get('hard_floors')
+            or qualification.get('decision', {}).get('decision') == 'unavailable'
+            or bestof.get('winner') not in ('existing_final', 'optimized_candidate')
+            or qualification.get('recommended_winner') != bestof['winner']):
         raise ValueError('Unapproved, independently verified V2 Best-of challenger is required')
     for field, path_field in (('b_docx_sha256','candidate_file'), ('candidate_pdf_sha256','candidate_pdf')):
         if not bestof.get(field) or _file_sha(Path(bestof.get(path_field) or '')) != bestof[field]:

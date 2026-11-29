@@ -13,6 +13,7 @@ from typing import Any, Callable
 import math
 
 VERSION = 'phase9f-automatic-bestof-v3.0-bounded-a-b-v1'
+QUALIFICATION_SELECTION_VERSION = 'b221-v2-bestof-qualification-order-v1'
 HARD = {'required','core','deal_breaker'}
 RANK = {'none':0, 'weak':1, 'transferable':2, 'direct':3}
 
@@ -218,6 +219,37 @@ def compare_verified_starting_analyses(*, baseline_report:dict,raw_jd_text:str,
     return out
 
 
+def _qualification_recommendation(comparison):
+    selection = comparison['decision']
+    decision = selection['decision']
+    if decision == 'hard_regression':
+        return False, 'Keep the fitted document. Qualification Required/Core evidence regressed.'
+    if decision == 'unavailable':
+        return False, 'Keep the fitted document. Qualification evidence floors could not be verified.'
+    if decision not in ('hard_improvement', 'bonus_improvement'):
+        return False, 'Keep the fitted document. Qualification-first found no eligible improvement.'
+    lanes = comparison['bonus_lanes']
+    if any(lane['status'] == 'unavailable' for lane in lanes.values()):
+        return False, 'Keep the fitted document. Optional coverage could not be verified.'
+    if any(lane.get('delta_units', 0) < 0 for lane in lanes.values()):
+        return False, 'Keep the fitted document. Preferred or Supporting coverage regressed.'
+    reason = ('Qualification evidence improves and all Required/Core and Bonus floors are maintained.'
+              if decision == 'hard_improvement' else
+              'Bonus coverage improves and all Required/Core and Bonus floors are maintained.')
+    return True, reason
+
+
+def _qualification_order(trial):
+    comparison = trial['qualification_candidate']
+    selection = comparison['decision']
+    return (selection['decision'] == 'hard_improvement',
+            comparison['headline_delta'],
+            selection['hard_coverage_delta_units'],
+            selection['hard_strength_delta'],
+            selection['preferred_delta_units'] or 0,
+            selection['supporting_delta_units'] or 0)
+
+
 def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                   baseline_report:dict, raw_jd_text:str,source_docx:Path,repo_root:Path,
                   application_id:int, optimizer:Callable, generator:Callable,
@@ -250,7 +282,7 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                 return hold('Qualification Best-of needs the exact isolated canary generation.')
             qualification = bind_canary_analysis(
                 baseline_report['stable_analysis'], raw_jd_text, qualification_canary)
-        if native_bonus_policy and (fit.get('section_locks') or {}).get('lock_projects'):
+        if (native_bonus_policy or qualification) and (fit.get('section_locks') or {}).get('lock_projects'):
             return hold('Project or bullet content is locked for this fitted generation.')
         if guarded_floor_binding is not None:
             from tailoring import phase9f_v37_guarded_evaluation as guard
@@ -304,11 +336,15 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
             # Different scores for the same SHA/JD/scorer indicate that the
             # comparator was not stable; never promote any challenger then.
             known={(row.get('a_score'),row.get('scoring_version')) for row in verified}
-            incumbent_rows = [row['native_document_evidence']['existing'] for row in verified] if native_bonus_policy else []
+            incumbent_rows = ([row['native_document_evidence']['existing'] for row in verified]
+                              if native_bonus_policy or qualification else [])
             if len(known)>1 or any(row != incumbent_rows[0] for row in incumbent_rows[1:]):
                 final={**hold('Native scorer returned inconsistent results for the identical fitted A.'),
                     'verification_stage':'compare_v35_independent_trials',
                     'proposal':proposal,'candidate_verified':False}
+            elif verified and qualification:
+                winners = [row for row in verified if row['winner'] == 'optimized_candidate']
+                final = max(winners, key=_qualification_order) if winners else verified[0]
             elif verified:
                 winners=[row for row in verified if row.get('winner')=='optimized_candidate']
                 def order(row):
@@ -439,11 +475,29 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                     return hold('Qualification challenger uses incompatible native evidence identity.')
                 projected_a = build_candidate_analysis(a, raw_jd_text, scope=qualification['scope'])
                 projected_b = build_candidate_analysis(b, raw_jd_text, scope=qualification['scope'])
-                compared['qualification_candidate'] = {
-                    'policy': qualification['policy'],
-                    'scope_sha256': qualification['scope']['scope_sha256'],
-                    **_compare_bound_candidates(projected_a, projected_b, raw_jd=raw_jd_text),
-                }
+                if sha256(p.read_bytes()).hexdigest() != va['sha256'] or sha256(dest.read_bytes()).hexdigest() != bsha:
+                    return hold('A checked DOCX changed during qualification-first verification.')
+                qualification_comparison = _compare_bound_candidates(projected_a, projected_b, raw_jd=raw_jd_text)
+                recommend, recommendation_reason = _qualification_recommendation(qualification_comparison)
+                recommendation = 'optimized_candidate' if recommend else 'existing_final'
+                selection = qualification_comparison['decision']
+                compared.update(
+                    legacy_winner=compared['winner'],
+                    legacy_hard_regressed_ids=compared['hard_regressed_ids'],
+                    winner=recommendation,
+                    reason=recommendation_reason,
+                    hard_regressed_ids=sorted(
+                        row['requirement_id'] for row in selection.get('hard_floors', ())
+                        if row['status'] == 'regressed'
+                    ),
+                    qualification_candidate={
+                        'policy': qualification['policy'],
+                        'scope_sha256': qualification['scope']['scope_sha256'],
+                        **qualification_comparison,
+                        'recommended_winner': recommendation,
+                        'selection_policy': QUALIFICATION_SELECTION_VERSION,
+                    },
+                )
             chosen=b if compared.get('winner')=='optimized_candidate' else a
             compared.update(compare_verified_starting_analyses(
                 baseline_report=baseline_report,raw_jd_text=raw_jd_text,chosen_document_score=chosen))
