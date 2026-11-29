@@ -39,7 +39,10 @@ class CacheFixture(unittest.TestCase):
             'candidate_file':str(b),'candidate_pdf':str(pdf),'scoring_version':'current','a_score':20,'b_score':24,'delta':4,
             'hard_regressed_ids':[],'base_floor_verdict':'passed_by_transitivity','proposal':{'requires_base_review':False},
             'a_vs_starting':{'status':'verified','scoring_version':'current','a_docx_sha256':file_digest(a),'a_score':20,
-                'selected_base_comparison_status':'maintained','selected_base_required_core_losses':[]},
+                'selected_base_comparison_status':'maintained','selected_base_required_core_losses':[],
+                'selected_base_baseline_score':20,'selected_base_final_score':20,'selected_base_delta':0,
+                'selected_base_scoring_version':'current','selected_base_improvement_verified':False,
+                'initial_comparison_status':'unavailable','initial_improvement_verified':False},
             'native_document_evidence':{role:{'docx_sha256':file_digest(path),'pages':1,'requirements':[
                 {'requirement_id':'python','match_label':'direct','evidence_strength':5}]} for role,path in [('existing',a),('alternative',b)]}}
         self.execute=Mock(side_effect=lambda:deepcopy(self.result))
@@ -161,6 +164,8 @@ class UIIntegrationTests(CacheFixture):
         from unittest.mock import MagicMock
         from tailoring.phase9f_automatic_bestof_v30_ui import render_automatic_bestof, mark_fit_request
         st=MagicMock(); st.session_state={}; st.spinner.return_value=nullcontext(); st.expander.return_value=nullcontext()
+        # Model the real Streamlit columns contract, including border kwargs.
+        st.columns.side_effect = lambda spec, **kwargs: [MagicMock() for _ in range(spec if isinstance(spec, int) else len(spec))]
         st.button.return_value=False
         st.checkbox.return_value=False
         projects=self.kwargs['projects']; fit=self.fit; report=self.report

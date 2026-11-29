@@ -77,6 +77,8 @@ from tests.test_phase9f_v39_final_bullet_review import audit, proposal, PROJECT,
 from tests.test_v37_b4_pair_comparison import multi_fixture
 jd, report, calc = multi_fixture()
 a = audit()
+# Source authority is the frozen audit, not the ranking rows.
+a['projects'][0].update(base=[{'text': BASE}], library=[{'text': LIB}])
 a['projects'].append({'project':'Second project','final':[{'text':'Built another feature'}]})
 render_verified_final_bullets(st,audit=a,result={},proposal=proposal(),ranked=[
     {'project':PROJECT,'bullet':BASE,'sources':['Selected Base']},
@@ -98,6 +100,8 @@ render_verified_final_bullets(st,audit=a,result={},proposal=proposal(),ranked=[
         self.assertFalse(app.exception,list(app.exception))
         radios = [x for x in app.radio if x.label=='Select one final résumé bullet']
         self.assertEqual([x.value for x in radios],[BASE,'Built another feature'])
+        # Both exact frozen source scores must be visible, not merely radio labels.
+        self.assertIn('9.000', [x.value for x in app.metric])
         self.assertTrue(any(x.value=='13.000' for x in app.metric))
         self.assertTrue(any(x.value=='##### Keyword comparison at a glance' for x in app.markdown))
         next(x for x in app.button if x.label=='Clear all').click().run()

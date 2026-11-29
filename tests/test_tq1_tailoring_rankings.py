@@ -146,6 +146,31 @@ def _rank(
 
 
 class TQ1ProjectRankingTests(unittest.TestCase):
+    def assert_grounded_project_reason(self, row, requirement, expected_text, label):
+        """Project-level reason and exact evidence provenance are separate contracts."""
+        self.assertIn(requirement['text'], row['reason'])
+        self.assertIn(label.capitalize() + ' project-level match', row['reason'])
+        matches = [m for m in row['requirement_matches']
+                   if m['requirement_id'] == requirement['requirement_id']]
+        self.assertEqual(1, len(matches))
+        match = matches[0]
+        self.assertEqual(label, match['match_label'])
+        self.assertTrue(any(expected_text in s for s in match['evidence_snippets']), match)
+        self.assertNotIn('Generic model claim.', match['evidence_snippets'])
+        ids = set(match['evidence_ids'])
+        self.assertTrue(ids, match)
+        self.assertTrue(ids <= set(row['ranking_explanation']['evidence_ids']))
+        relevance = row['project_relevance']
+        records = {r['evidence_id']: r for r in relevance['supporting_evidence_records']}
+        self.assertTrue(ids <= set(records))
+        self.assertTrue(any(expected_text in records[i]['text'] for i in ids))
+        relationships = [r for r in relevance['requirement_relationships']
+                         if r['requirement_id'] == requirement['requirement_id']]
+        self.assertEqual(1, len(relationships))
+        self.assertEqual(label, relationships[0]['match_label'])
+        self.assertEqual(ids, set(relationships[0]['supporting_evidence_ids']))
+        self.assertTrue(any(expected_text in s for s in relationships[0]['supporting_evidence_snippets']))
+
     def test_android_kotlin_explicit_evidence_outranks_generic_model_claim(self):
         requirement = _requirement(
             "req_android_kotlin",
@@ -175,7 +200,7 @@ class TQ1ProjectRankingTests(unittest.TestCase):
             ranked[0]["requirement_matches"][0]["source"],
         )
         self.assertIn("Android app development and Kotlin", ranked[0]["reason"])
-        self.assertIn("GPS-based Android application", ranked[0]["reason"])
+        self.assert_grounded_project_reason(ranked[0], requirement, "GPS-based Android application", "direct")
         self.assertEqual([], ranked[1]["requirement_matches"])
         self.assertIn("No direct canonical JD requirement", ranked[1]["reason"])
         self.assertEqual(PROJECT_RANKING_VERSION, ranked[0]["ranking_version"])
@@ -226,7 +251,7 @@ class TQ1ProjectRankingTests(unittest.TestCase):
         self.assertEqual("The Great Migration", ranked[0]["title"])
         match = ranked[0]["requirement_matches"][0]
         self.assertEqual("transferable", match["match_label"])
-        self.assertIn("C++ asset manager", ranked[0]["reason"])
+        self.assert_grounded_project_reason(ranked[0], requirement, "C++ asset manager", "transferable")
         self.assertEqual([], ranked[1]["requirement_matches"])
 
     def test_punctuation_adjacent_cpp_requirement_variants_preserve_explicit_cpp_evidence(self):
@@ -261,7 +286,7 @@ class TQ1ProjectRankingTests(unittest.TestCase):
                     requirement["requirement_id"],
                     ranked[0]["requirement_matches"][0]["requirement_id"],
                 )
-                self.assertIn("C++ asset manager", ranked[0]["reason"])
+                self.assert_grounded_project_reason(ranked[0], requirement, "C++ asset manager", "transferable")
                 self.assertEqual([], ranked[1]["requirement_matches"])
 
     def test_unrelated_generic_project_has_no_inflated_rank(self):
