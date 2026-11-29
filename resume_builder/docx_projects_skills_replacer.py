@@ -67,6 +67,7 @@ from resume_builder.adaptive_skill_restoration import (
     VERSION as ADAPTIVE_RESTORATION_VERSION,
     ROUND_WIDTH, deferred_skill_changes, skill_fit_receipt, worthwhile_skill,
 )
+from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout
 from tailoring.adaptive_skill_selection_v2 import _key as _adaptive_skill_key
 from resume_builder.evidence_aware_fitting import (
     PHASE6C_BULLET_FUSION_VERSION,
@@ -5172,6 +5173,14 @@ def generate_tailored_resume_copy_fit_one_page(
         active_changes.extend(deferred_skill_changes(best_skills))
     restoration_stop_reason = "density_disabled" if density_max_fill is None else "no_eligible_changes"
 
+    def measure_candidate_layout(rendered, skills_payload):
+        return measure_resume_layout(
+            rendered.get("pdf_path"), rendered.get("docx_path"),
+            skill_categories=[row["category"] for row in (skills_payload or {}).get("skill_lines") or []],
+        )
+
+    best_layout = measure_candidate_layout(best_render, best_skills)
+
     while (
         active_changes
         and density_max_fill is not None
@@ -5237,6 +5246,11 @@ def generate_tailored_resume_copy_fit_one_page(
                     source_change
                 )
             )
+            layout_estimate = None
+            if adaptive_restoration and source_change.get("section") == "skills":
+                layout_estimate = estimate_skill_line_cost(
+                    best_layout, source_change["category"], source_change["removed_skill"],
+                )
             restoration_prepared.append(
                 {
                     "change_index": change_index,
@@ -5244,6 +5258,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     "projects": restored_projects,
                     "skills": restored_skills,
                     "quality_gain": quality_gain,
+                    "estimated_additional_skill_lines": layout_estimate,
                     "attempt_type": restore_info.get(
                         "change_type",
                         "restore_content",
@@ -5268,7 +5283,7 @@ def generate_tailored_resume_copy_fit_one_page(
         restoration_prepared = sorted(
             restoration_prepared,
             key=lambda candidate: (
-                -int(candidate["quality_gain"]),
+                -int(candidate["quality_gain"]) / (1 + 0.12 * (candidate["estimated_additional_skill_lines"] or 0)),
                 int(candidate["change_index"]),
             ),
         )[:min(restoration_remaining, ROUND_WIDTH) if adaptive_restoration else restoration_remaining]
@@ -5311,6 +5326,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 continue
 
             entry = rendered["attempt_entry"]
+            entry["estimated_additional_skill_lines"] = prepared["estimated_additional_skill_lines"]
             change_key = str(
                 prepared["change_key"]
             )
@@ -5373,6 +5389,18 @@ def generate_tailored_resume_copy_fit_one_page(
                 0.0,
                 candidate_fill - best_fill,
             )
+            candidate_layout = measure_candidate_layout(rendered, prepared["skills"]) if adaptive_restoration else {}
+            before_pages = best_layout.get("pages") or []
+            after_pages = candidate_layout.get("pages") or []
+            if before_pages and after_pages:
+                old, new = before_pages[0], after_pages[0]
+                vertical_change = new["last_text_bottom_pt"] - old["last_text_bottom_pt"]
+                entry["actual_layout_cost"] = {
+                    "text_line_delta": new["line_count"] - old["line_count"],
+                    "last_text_bottom_delta_pt": round(vertical_change, 2),
+                    "remaining_bottom_body_pt": new["unused_bottom_body_pt"],
+                }
+                space_consumed = max(0.0, vertical_change / new["usable_height_pt"])
             restoration_efficiency = (
                 float(prepared["quality_gain"])
                 / max(
@@ -5401,6 +5429,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     ],
                     "skills": prepared["skills"],
                     "rendered": rendered,
+                    "layout": candidate_layout,
                     "quality_gain": prepared[
                         "quality_gain"
                     ],
@@ -5482,6 +5511,7 @@ def generate_tailored_resume_copy_fit_one_page(
             chosen["skills"]
         )
         best_render = chosen["rendered"]
+        best_layout = chosen["layout"]
         active_changes.pop(
             int(chosen["change_index"])
         )
@@ -5494,6 +5524,8 @@ def generate_tailored_resume_copy_fit_one_page(
         restoration_stop_reason = "restoration_budget_reached"
 
     fill_metrics = best_render.get("fill_metrics", {}) or {}
+    if not best_layout:
+        best_layout = measure_candidate_layout(best_render, best_skills)
     first_attempt_was_full_fit = (
         len(attempt_logs) == 1
         and not active_changes
@@ -5567,6 +5599,7 @@ def generate_tailored_resume_copy_fit_one_page(
             "estimated_unused_page_ratio"
         ),
         "page_fill_measurement_method": fill_metrics.get("measurement_method"),
+        "layout_geometry": best_layout,
         "page_density_mode": density_mode,
         "density_target_max": density_max_fill,
         "margin_profile": active_margin_profile,

@@ -344,11 +344,13 @@ def review_skill_bullet_refinements(*, source_projects, incumbent_fit, render, v
     """Offer the best bounded, native-verified challenger for explicit review."""
     from hashlib import sha256
     from pathlib import Path
+    from time import perf_counter
     from docx import Document
     from resume_builder.docx_projects_skills_replacer import count_pdf_pages
 
     receipt = {"version": JOINT_REFINEMENT_VERSION, "status": "hold_incumbent",
                "render_budget": MAX_PROBES, "probes": [], "best_feasible": None}
+    started = perf_counter()
     candidates = propose_skill_bullet_refinements(source_projects, incumbent_fit)
     if not candidates or not _docx_authority(incumbent_fit):
         receipt["stop_reason"] = "no_eligible_candidates_or_incumbent_readback"
@@ -397,14 +399,26 @@ def review_skill_bullet_refinements(*, source_projects, incumbent_fit, render, v
                 pdf_sha256=sha256(pdf_path.read_bytes()).hexdigest(), page_count=1,
                 page_fill_ratio=fitted.get("page_fill_ratio"),
             )
-            rank = (details["challenger"], not bool(probe["bullet_removed"]), not bool(probe["skill_removed"]))
+            incumbent_layout = (incumbent_fit.get("layout_geometry") or {}).get("pages") or []
+            fitted_layout = (fitted.get("layout_geometry") or {}).get("pages") or []
+            layout_cost = 0.0
+            if incumbent_layout and fitted_layout:
+                layout_cost = round(fitted_layout[0]["last_text_bottom_pt"] -
+                                    incumbent_layout[0]["last_text_bottom_pt"], 2)
+                probe["actual_layout_cost"] = {
+                    "last_text_bottom_delta_pt": layout_cost,
+                    "remaining_bottom_body_pt": fitted_layout[0]["unused_bottom_body_pt"],
+                }
+            rank = (details["challenger"], not bool(probe["bullet_removed"]),
+                    not bool(probe["skill_removed"]), -layout_cost)
             if best_rank is None or rank > best_rank:
                 best_rank = rank
-                receipt["best_feasible"] = {**probe, "docx_path": fitted["docx_path"], "pdf_path": fitted["pdf_path"]}
+                receipt["best_feasible"] = {**probe, "docx_path": str(docx_path), "pdf_path": str(pdf_path)}
         except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
             probe["status"] = "candidate_failed_" + type(exc).__name__
     receipt["status"] = "review_available" if best_rank is not None else "hold_incumbent"
     receipt["stop_reason"] = "bounded_candidates_evaluated"
+    receipt["elapsed_seconds"] = round(perf_counter() - started, 3)
     return receipt
 
 
