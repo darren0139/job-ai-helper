@@ -80,6 +80,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         lock_projects: bool = False,
         render_budget: int | None = None,
         restoration_friendly: bool = False,
+        adaptive_skills: dict | None = None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -195,6 +196,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                     result = generate_tailored_resume_copy_fit_one_page(
                         saved_resume_docx_path=source,
                         tailored_projects=projects,
+                        tailored_skills=adaptive_skills,
+                        allow_skills_compaction=adaptive_skills is not None,
                         max_projects=4,
                         max_bullets_per_project=66,
                         page_density_mode=page_density_mode,
@@ -218,6 +221,34 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                         )
 
         return result, observed_bullet_counts
+
+    def test_iterative_adaptive_restoration_updates_the_accepted_document(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": label, "skill_key": label.casefold(), "category": "Programming",
+             "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4}
+            for label in ("Python", "Rust", "Kotlin")
+        ]
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["Python"]}],
+            "skill_priorities": ranked[:1],
+            "deterministic_skill_ranking": ranked,
+            "adaptive_fit_selection": {
+                "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                "selected_skill_keys": ["python"],
+                "initially_deferred_skill_keys": ["rust", "kotlin"],
+                "restoration_eligible_skill_keys": ["python", "rust", "kotlin"],
+            },
+        }
+        result, _ = self._run_fit(projects=_projects(bullet_counts=(1,)),
+                                  page_density_mode="maximize", adaptive_skills=skills)
+        self.assertEqual(result["restored_change_count"], 2)
+        self.assertEqual(result["restoration_batch_count"], 2)
+        retained = result["tailored_skills_used"]["skill_lines"][0]["items"]
+        self.assertEqual(set(retained), {"Python", "Rust", "Kotlin"})
+        self.assertEqual(skills["skill_lines"][0]["items"], ["Python"])
+        self.assertEqual(result["skill_fit_receipt"]["stop_reason"], "no_eligible_changes")
 
     def test_heavily_overfull_input_is_verified_and_bounded(self) -> None:
         result, observed = self._run_fit()

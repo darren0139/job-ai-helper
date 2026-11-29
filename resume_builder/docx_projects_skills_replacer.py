@@ -63,6 +63,11 @@ from resume_builder.skills_section_compactor import (
     restore_skill_change,
     skill_restoration_quality_gain,
 )
+from resume_builder.adaptive_skill_restoration import (
+    VERSION as ADAPTIVE_RESTORATION_VERSION,
+    ROUND_WIDTH, deferred_skill_changes, skill_fit_receipt, worthwhile_skill,
+)
+from tailoring.adaptive_skill_selection_v2 import _key as _adaptive_skill_key
 from resume_builder.evidence_aware_fitting import (
     PHASE6C_BULLET_FUSION_VERSION,
     PHASE6C_FITTING_VERSION,
@@ -5157,10 +5162,20 @@ def generate_tailored_resume_copy_fit_one_page(
     best_render = fitting_render
     restored_change_count = 0
     permanently_rejected_restorations: set[str] = set()
+    selection = (best_skills or {}).get("adaptive_fit_selection") or {}
+    adaptive_restoration = bool(selection.get("rendered_selection_policy_version") and not lock_skills)
+    skills_by_key = {
+        _adaptive_skill_key(row.get("skill_key") or row["skill"]): row
+        for row in (best_skills or {}).get("deterministic_skill_ranking") or []
+    }
+    if adaptive_restoration and allow_skills_compaction and density_max_fill is not None:
+        active_changes.extend(deferred_skill_changes(best_skills))
+    restoration_stop_reason = "density_disabled" if density_max_fill is None else "no_eligible_changes"
 
     while (
         active_changes
         and density_max_fill is not None
+        and optimization_stats["render_budget_used"] < FIT_RENDER_BUDGET
         and optimization_stats["restoration_candidates_rendered"]
         < FIT_RESTORATION_RENDER_BUDGET
     ):
@@ -5181,14 +5196,18 @@ def generate_tailored_resume_copy_fit_one_page(
             dict[str, Any]
         ] = []
 
-        for change_index in (
-            _whole_resume_restorable_change_indices(
-                active_changes
-            )
-        ):
+        restorable_indices = set(_whole_resume_restorable_change_indices(active_changes))
+        if adaptive_restoration:
+            restorable_indices.update(index for index, change in enumerate(active_changes)
+                                      if change.get("section") == "skills")
+        for change_index in sorted(restorable_indices):
             source_change = active_changes[
                 change_index
             ]
+            if adaptive_restoration and source_change.get("section") == "skills":
+                row = skills_by_key.get(_adaptive_skill_key(source_change.get("removed_skill")), {})
+                if not worthwhile_skill(row):
+                    continue
             change_key = _change_identity(
                 source_change
             )
@@ -5252,7 +5271,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 -int(candidate["quality_gain"]),
                 int(candidate["change_index"]),
             ),
-        )[:restoration_remaining]
+        )[:min(restoration_remaining, ROUND_WIDTH) if adaptive_restoration else restoration_remaining]
         if not restoration_prepared:
             break
 
@@ -5281,6 +5300,10 @@ def generate_tailored_resume_copy_fit_one_page(
             ] += 1
 
             if rendered["pdf_path"] is None:
+                entry = rendered["attempt_entry"]
+                entry["restoration_accepted"] = False
+                entry["rejection_reason"] = "Native PDF rendering did not verify this candidate."
+                permanently_rejected_restorations.add(str(prepared["change_key"]))
                 _delete_generated_output(
                     rendered["docx_path"],
                     None,
@@ -5391,6 +5414,10 @@ def generate_tailored_resume_copy_fit_one_page(
             )
 
         if not candidate_results:
+            restoration_stop_reason = "no_feasible_candidate"
+            if adaptive_restoration:
+                # Try the next eligible candidates after this bounded batch.
+                continue
             break
 
         chosen = max(
@@ -5459,6 +5486,12 @@ def generate_tailored_resume_copy_fit_one_page(
             int(chosen["change_index"])
         )
         restored_change_count += 1
+        restoration_stop_reason = "no_eligible_changes"
+
+    if optimization_stats["render_budget_used"] >= FIT_RENDER_BUDGET:
+        restoration_stop_reason = "global_render_budget_reached"
+    elif optimization_stats["restoration_candidates_rendered"] >= FIT_RESTORATION_RENDER_BUDGET:
+        restoration_stop_reason = "restoration_budget_reached"
 
     fill_metrics = best_render.get("fill_metrics", {}) or {}
     first_attempt_was_full_fit = (
@@ -5502,6 +5535,7 @@ def generate_tailored_resume_copy_fit_one_page(
         if str(change.get("section", "projects")) == "skills"
         else _project_reduction_quality_loss(change)
         for change in active_changes
+        if not change.get("initially_deferred")
     )
 
     _fit_log(
@@ -5549,6 +5583,13 @@ def generate_tailored_resume_copy_fit_one_page(
         ),
         "remaining_quality_loss": remaining_quality_loss,
         "restored_change_count": restored_change_count,
+        "adaptive_restoration_policy_version": ADAPTIVE_RESTORATION_VERSION if adaptive_restoration else None,
+        "skill_fit_receipt": skill_fit_receipt(
+            best_skills or {}, best_projects, attempt_logs,
+            lock_skills=lock_skills, stop_reason=restoration_stop_reason,
+            budget=FIT_RESTORATION_RENDER_BUDGET,
+            used=optimization_stats["restoration_candidates_rendered"],
+        ),
         "remaining_active_reductions": active_changes,
         "permanently_rejected_restoration_count": len(
             permanently_rejected_restorations

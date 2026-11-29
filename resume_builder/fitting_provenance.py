@@ -146,7 +146,7 @@ def canonicalize_fitting_skills(
 ) -> dict[str, Any]:
     """Allowlist Skills fields used for rendering and deterministic removal."""
     source = skills if isinstance(skills, dict) else {}
-    return {
+    result = {
         "skill_lines": [
             {
                 key: _canonical_value(row.get(key))
@@ -166,6 +166,21 @@ def canonicalize_fitting_skills(
             if isinstance(row, dict)
         ],
     }
+    selection = source.get("adaptive_fit_selection") or {}
+    if selection.get("rendered_selection_policy_version"):
+        eligible = set(selection.get("restoration_eligible_skill_keys") or [])
+        result["adaptive_restoration"] = {
+            "selection_policy": selection["rendered_selection_policy_version"],
+            "deferred_keys": list(selection.get("initially_deferred_skill_keys") or []),
+            "candidates": [
+                {key: row.get(key) for key in (
+                    *_SKILL_PRIORITY_FIELDS, "skill_key", "category", "selection_relevance_band",
+                )}
+                for row in source.get("deterministic_skill_ranking") or []
+                if row.get("skill_key") in eligible
+            ],
+        }
+    return result
 
 
 def fitting_input_fingerprint(snapshot: dict[str, Any]) -> str:
