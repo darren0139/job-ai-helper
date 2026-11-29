@@ -106,6 +106,21 @@ def render_lazy_fitting_debug(
         return
 
     with st.expander("One-page fitting attempts"):
+        skill_receipt = fit_result.get("skill_fit_receipt") or {}
+        if skill_receipt:
+            st.caption(
+                f"Restoration used {skill_receipt['restoration_probes']} of "
+                f"{skill_receipt['restoration_budget']} probes "
+                f"and stopped because {skill_receipt['stop_reason'].replace('_', ' ')}."
+            )
+        geometry = fit_result.get("layout_geometry") or {}
+        if geometry.get("status") == "measured":
+            page = geometry["pages"][0]
+            st.caption(
+                f"Page 1 has {page['unused_bottom_body_pt']:.1f} pt below the final line "
+                f"inside the template margins. The rendered text spans "
+                f"{page['vertical_text_extent_pt']:.1f} pt vertically."
+            )
         st.json(fit_result.get("attempts", []) or [])
 
     with st.expander("Debug: Final projects used in DOCX"):

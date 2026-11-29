@@ -5,7 +5,7 @@ from resume_builder.skills_section_compactor import skill_priority_score
 from tailoring.adaptive_skill_selection_v2 import _key
 from tailoring.skill_project_support import reconcile_skill_project_support
 
-VERSION = "b228-iterative-adaptive-restoration-v1"
+VERSION = "b228-iterative-adaptive-restoration-v1.1-layout"
 ROUND_WIDTH = 3
 
 
@@ -53,6 +53,8 @@ def skill_fit_receipt(skills, retained_projects, attempts, *, lock_skills, stop_
                 "selected": attempt.get("probe_selected"), "accepted": attempt.get("restoration_accepted"),
                 "reason": attempt.get("rejection_reason") or change.get("reason"),
                 "space_consumed_ratio": attempt.get("space_consumed_ratio"),
+                "estimated_additional_skill_lines": attempt.get("estimated_additional_skill_lines"),
+                "actual_layout_cost": attempt.get("actual_layout_cost"),
             })
     return {
         "policy_version": VERSION, "stop_reason": stop_reason,
