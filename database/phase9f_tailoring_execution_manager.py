@@ -1209,6 +1209,9 @@ def _canonical_fit_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
             ) from exc
         result["adaptive_projects_mode"] = adaptive_mode
         result["adaptive_project_keys"] = adaptive_keys
+    if source.get("review_joint_skill_bullet_refinement") is True:
+        from tailoring.portfolio_quality_v312b14 import JOINT_REFINEMENT_VERSION
+        result["review_joint_skill_bullet_refinement"] = JOINT_REFINEMENT_VERSION
     return result
 
 
@@ -3627,6 +3630,7 @@ def run_phase9f_normal_fit(
     )
     if (skills.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version"):
         from resume_builder.adaptive_skill_restoration import VERSION as adaptive_restoration_version
+        v312b11_effective_render_policy += "+" + adaptive_restoration_version
     lifecycle = _normal_lifecycle_state(generation)
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
@@ -3849,9 +3853,16 @@ def run_phase9f_normal_fit(
                 from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
                 try:
                     fit_result["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(fit_result)
-                    def _v312b14_render(alternative_projects):
+                    def _v312b14_render(alternative_projects, alternative_skills=None):
                         alternative_payload = deepcopy(fitter_payload)
                         alternative_payload["tailored_projects"] = deepcopy(alternative_projects)
+                        if alternative_skills is not None:
+                            alternative_payload.update(
+                                tailored_skills=deepcopy(alternative_skills),
+                                lock_projects=True, lock_skills=True,
+                                page_density_mode="none", allow_margin_compaction=False,
+                                project_header_layout=fit_result["project_header_layout_used"],
+                            )
                         preparation_signature = inspect.signature(prepare_fitting_input_snapshot)
                         alternative_input = prepare_fitting_input_snapshot(**{
                             name: deepcopy(value)
@@ -3902,6 +3913,22 @@ def run_phase9f_normal_fit(
                     if b14_audit.get("status") == "SELECTED_NATIVE_SAFE_DEPTH_IMPROVEMENT":
                         fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
+                    if canonical_fit.get("review_joint_skill_bullet_refinement"):
+                        from tailoring.portfolio_quality_v312b14 import review_skill_bullet_refinements
+                        if (not fitter_payload.get("lock_projects") and not fitter_payload.get("lock_skills")
+                                and canonical_fit.get("allow_skills_compaction")
+                                and not fit_result.get("margin_compaction_used")
+                                and fit_result.get("fit_one_page")):
+                            try:
+                                fit_result["joint_skill_bullet_review"] = review_skill_bullet_refinements(
+                                    source_projects=projects, incumbent_fit=fit_result,
+                                    render=_v312b14_render, verify=_v312b14_verify,
+                                )
+                            except (OSError, ValueError, RuntimeError, KeyError, TypeError) as joint_error:
+                                fit_result["joint_skill_bullet_review"] = {
+                                    "status": "hold_incumbent",
+                                    "stop_reason": "native_review_failed_" + type(joint_error).__name__,
+                                }
                 except Exception as b14_error:
                     # B1.4 must never invalidate an otherwise successful incumbent.
                     fit_result["portfolio_quality_b14_final_audit"] = {

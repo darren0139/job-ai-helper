@@ -7837,6 +7837,15 @@ elif page == "Application Sessions":
                             "is better than reducing project evidence."
                         ),
                     )
+                    review_joint_skills = False
+                    if phase9f_f_normal_lifecycle and adaptive_projects_mode == "portfolio_quality":
+                        review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
+                            "Review a joint Skills and Projects challenger",
+                            value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
+                            key=f"review_joint_skill_bullet_refinement_{current_application_id}",
+                            disabled=phase9f_f_fit_settings_locked or not allow_skills_compaction,
+                            help="Allows up to three additional native renders. A verified challenger is saved for review.",
+                        )
 
                     page_density_options = [
                         "Fit only",
@@ -8187,6 +8196,7 @@ elif page == "Application Sessions":
                                                 "allow_bullet_fusion": allow_bullet_fusion,
                                                 "prefer_balanced_bullets": prefer_balanced_bullets,
                                                 "allow_skills_compaction": allow_skills_compaction,
+                                                "review_joint_skill_bullet_refinement": review_joint_skills,
                                                 "adaptive_skills_mode": adaptive_skills_mode,
                                                 "adaptive_skill_keys": adaptive_manual_keys,
                                                 **({

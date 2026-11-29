@@ -266,6 +266,148 @@ def _count_one(projects: dict[str, Any] | None)->int:
                for p in projects.get('recommended_projects') or [] if isinstance(p,dict))
 
 
+JOINT_REFINEMENT_VERSION = "b228-joint-skill-bullet-review-v1"
+
+
+def propose_skill_bullet_refinements(source_projects, incumbent):
+    """Build small exact-text edits from the existing portfolio evidence pool."""
+    from collections import Counter
+    from resume_builder.adaptive_skill_restoration import deferred_skill_changes
+    from resume_builder.skills_section_compactor import restore_skill_change
+    from tailoring.adaptive_skill_selection_v2 import _key
+
+    projects = incumbent.get("tailored_projects_used") or {}
+    skills = incumbent.get("tailored_skills_used") or {}
+    selection = skills.get("adaptive_fit_selection") or {}
+    eligible = set(selection.get("restoration_eligible_skill_keys") or [])
+    selected = {_key(label) for row in skills.get("skill_lines") or [] for label in row["items"]}
+    ranking = {_key(row["skill"]): row for row in skills.get("deterministic_skill_ranking") or []}
+    missing = sorted((ranking[key] for key in eligible - selected if key in ranking
+                      and ranking[key].get("selection_relevance_band", 0) >= 2),
+                     key=lambda row: (-row["deterministic_priority_score"], _key(row["skill"])))
+    if not missing:
+        return []
+    current = projects.get("recommended_projects") or []
+    originals = {_identity(row): row for row in source_projects.get("recommended_projects") or []}
+    metadata = [_metadata(row) for row in current]
+    if not current or any(rows is None for rows in metadata):
+        return []
+    covered = Counter(rid for rows in metadata for row in rows.values()
+                      for rid in row.get("supported_requirement_ids") or [])
+    donors = []
+    for index, rows in enumerate(metadata):
+        if len(rows) <= 2:
+            continue
+        for text, meta in rows.items():
+            if (meta.get("protect_during_fitting") or meta.get("protected_requirement_ids")
+                    or meta.get("unique_required_core_count")
+                    or any(covered[rid] < 2 for rid in meta.get("supported_requirement_ids") or [])):
+                continue
+            donors.append((float(meta.get("evidence_value") or 0), -len(text), index, text))
+    # Use the same restoration primitive to retain exact Skills identity and wording.
+    change = deferred_skill_changes({
+        **skills,
+        "adaptive_fit_selection": {**selection, "initially_deferred_skill_keys": [_key(missing[0]["skill"])]},
+    })[0]
+    augmented, ok, _ = restore_skill_change(skills, change)
+    if not ok:
+        return []
+    candidates = [{"strategy": "add_relevant_skill", "projects": projects, "skills": augmented,
+                   "skill_added": missing[0]["skill"], "skill_removed": None, "bullet_removed": None}]
+    removable = sorted((ranking[key] for key in selected & ranking.keys()
+                        if ranking[key].get("selection_relevance_band", 0) < 2
+                        and ranking[key]["category"] == missing[0]["category"]),
+                       key=lambda row: (row["deterministic_priority_score"], _key(row["skill"])))
+    if removable:
+        replacement = deepcopy(augmented)
+        for line in replacement["skill_lines"]:
+            line["items"] = [label for label in line["items"] if _key(label) != _key(removable[0]["skill"])]
+        candidates.append({**candidates[0], "strategy": "replace_lower_relevance_skill", "skills": replacement,
+                           "skill_removed": removable[0]["skill"]})
+    for _, _, index, text in sorted(donors):
+        row = current[index]
+        original = originals.get(_identity(row))
+        if not original:
+            continue
+        reduced = _remap_metadata(row, original, [bullet for bullet in row["draft_bullets"] if bullet != text])
+        if reduced is None:
+            continue
+        candidate_projects = {**projects, "recommended_projects": [*current[:index], reduced, *current[index + 1:]]}
+        candidates.append({**candidates[0], "strategy": "exchange_redundant_bullet_for_skill",
+                           "projects": candidate_projects, "bullet_removed": text,
+                           "bullet_project": _identity(row)})
+        break
+    return candidates[:MAX_PROBES]
+
+
+def review_skill_bullet_refinements(*, source_projects, incumbent_fit, render, verify):
+    """Offer the best bounded, native-verified challenger for explicit review."""
+    from hashlib import sha256
+    from pathlib import Path
+    from docx import Document
+    from resume_builder.docx_projects_skills_replacer import count_pdf_pages
+
+    receipt = {"version": JOINT_REFINEMENT_VERSION, "status": "hold_incumbent",
+               "render_budget": MAX_PROBES, "probes": [], "best_feasible": None}
+    candidates = propose_skill_bullet_refinements(source_projects, incumbent_fit)
+    if not candidates or not _docx_authority(incumbent_fit):
+        receipt["stop_reason"] = "no_eligible_candidates_or_incumbent_readback"
+        return receipt
+    initial = verify(incumbent_fit)
+    incumbent_digest = sha256(Path(incumbent_fit["docx_path"]).read_bytes()).hexdigest()
+    if (initial.get("document_analysis") or {}).get("final_document_sha256") != incumbent_digest:
+        receipt["stop_reason"] = "incumbent_phase8_document_identity_unavailable"
+        return receipt
+    best_rank = None
+    for candidate in candidates:
+        probe = {key: value for key, value in candidate.items() if key not in {"projects", "skills"}}
+        receipt["probes"].append(probe)
+        try:
+            fitted = render(candidate["projects"], candidate["skills"])
+            if not _docx_authority(fitted) or count_pdf_pages(fitted["pdf_path"]) != 1:
+                probe["status"] = "native_page_or_bullet_readback_failed"
+                continue
+            docx_path, pdf_path = Path(fitted["docx_path"]), Path(fitted["pdf_path"])
+            document = Document(str(docx_path))
+            actual_lines = {paragraph.text.strip() for paragraph in document.paragraphs}
+            expected = {row["category"] + ": " + ", ".join(row["items"])
+                        for row in candidate["skills"]["skill_lines"]}
+            if not expected <= actual_lines:
+                probe["status"] = "skills_readback_failed"
+                continue
+            actual = verify(fitted)
+            docx_digest = sha256(docx_path.read_bytes()).hexdigest()
+            if (actual.get("document_analysis") or {}).get("final_document_sha256") != docx_digest:
+                probe["status"] = "challenger_phase8_document_identity_unavailable"
+                continue
+            okay, reason, details = native_floors(initial, actual)
+            probe.update(status=reason, native=details)
+            if not okay:
+                continue
+            before_rows = _score_receipt(initial)["requirements"]
+            after_rows = _score_receipt(actual)["requirements"]
+            losses = [key for key, row in before_rows.items() if row["importance"] in {"preferred", "supporting"}
+                      and (RANK.get(after_rows[key]["label"], -1) < RANK.get(row["label"], -1)
+                           or after_rows[key]["strength"] < row["strength"])]
+            if losses:
+                probe.update(status="bonus_evidence_regression", regressed_requirement_ids=losses)
+                continue
+            probe.update(
+                status="verified_feasible", docx_sha256=docx_digest,
+                pdf_sha256=sha256(pdf_path.read_bytes()).hexdigest(), page_count=1,
+                page_fill_ratio=fitted.get("page_fill_ratio"),
+            )
+            rank = (details["challenger"], not bool(probe["bullet_removed"]), not bool(probe["skill_removed"]))
+            if best_rank is None or rank > best_rank:
+                best_rank = rank
+                receipt["best_feasible"] = {**probe, "docx_path": fitted["docx_path"], "pdf_path": fitted["pdf_path"]}
+        except (OSError, ValueError, RuntimeError, KeyError, TypeError) as exc:
+            probe["status"] = "candidate_failed_" + type(exc).__name__
+    receipt["status"] = "review_available" if best_rank is not None else "hold_incumbent"
+    receipt["stop_reason"] = "bounded_candidates_evaluated"
+    return receipt
+
+
 def compare_and_select(*, source_projects: dict[str, Any], incumbent_fit: dict[str, Any],
                        render: Callable[[dict[str, Any]], dict[str, Any]],
                        verify: Callable[[dict[str, Any]], dict[str, Any]],

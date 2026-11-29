@@ -7,6 +7,7 @@ from copy import deepcopy
 from pathlib import Path
 from tailoring.portfolio_quality_v312b14 import (
     B1_TAG, _metadata, propose_swaps, native_floors, compare_and_select,
+    propose_skill_bullet_refinements, review_skill_bullet_refinements,
 )
 
 
@@ -44,6 +45,36 @@ def verification(score=32, core=4, claim=0):
 
 
 class B14(unittest.TestCase):
+    def test_joint_candidates_keep_protected_bullets_and_use_only_eligible_skills(self):
+        source = source_payload()
+        incumbent = fit_input(source)
+        incumbent["tailored_skills_used"] = {
+            "skill_lines": [{"category": "Tools", "items": ["Editor"]}],
+            "deterministic_skill_ranking": [
+                {"skill": "Editor", "category": "Tools", "selection_relevance_band": 0,
+                 "deterministic_priority_score": 15},
+                {"skill": "Git", "category": "Tools", "selection_relevance_band": 3,
+                 "jd_relevance": 4, "deterministic_priority_score": 90},
+                {"skill": "Excluded", "category": "Tools", "selection_relevance_band": 6,
+                 "deterministic_priority_score": 120},
+            ],
+            "adaptive_fit_selection": {"restoration_eligible_skill_keys": ["editor", "git"]},
+        }
+        before = deepcopy(incumbent)
+        candidates = propose_skill_bullet_refinements(source, incumbent)
+        self.assertEqual(len(candidates), 3)
+        self.assertEqual({row["skill_added"] for row in candidates}, {"Git"})
+        exchange = next(row for row in candidates if row["bullet_removed"])
+        self.assertEqual(exchange["bullet_project"], "A")
+        self.assertNotIn(exchange["bullet_removed"], ["A concrete accomplishment 0."])
+        self.assertIsNotNone(_metadata(exchange["projects"]["recommended_projects"][0]))
+        self.assertEqual(incumbent, before)
+        review = review_skill_bullet_refinements(source_projects=source, incumbent_fit=incumbent,
+                                                render=lambda *_: self.fail("Unverified incumbent rendered"),
+                                                verify=lambda *_: self.fail("Unverified incumbent scored"))
+        self.assertIsNone(review["best_feasible"])
+        self.assertEqual(review["status"], "hold_incumbent")
+
     def test_source_grounded_depth_swap(self):
         src=source_payload();f=fit_input(src);res=propose_swaps(src,f)
         self.assertTrue(res)

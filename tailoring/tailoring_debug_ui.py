@@ -77,6 +77,26 @@ def render_lazy_fitting_debug(
     if not isinstance(fit_result, dict):
         return
     app_label = str(application_id) if application_id is not None else "unsaved"
+    review = fit_result.get("joint_skill_bullet_review") or {}
+    best = review.get("best_feasible")
+    if best:
+        from hashlib import sha256
+        from pathlib import Path
+
+        added = best["skill_added"]
+        st.caption(f"Joint review candidate adds {added}. The fitted draft remains the active document.")
+        for extension, media_type in (
+            ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            ("pdf", "application/pdf"),
+        ):
+            try:
+                path = Path(best[extension + "_path"])
+                content = path.read_bytes()
+            except (KeyError, OSError):
+                continue
+            if sha256(content).hexdigest() == best.get(extension + "_sha256"):
+                st.download_button(f"Download joint review candidate ({extension.upper()})", data=content,
+                                   file_name=path.name, mime=media_type, key=f"joint_review_{app_label}_{extension}")
     show_technical_debug = st.checkbox(
         "Show technical fitting debug",
         value=False,
