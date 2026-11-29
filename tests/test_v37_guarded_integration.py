@@ -177,6 +177,7 @@ class OfflineReceiptBoundaryTests(unittest.TestCase):
         st = MagicMock()
         st.session_state = {}
         st.expander.return_value = nullcontext()
+        st.columns.side_effect = lambda spec, **kwargs: [MagicMock() for _ in range(spec if isinstance(spec, int) else len(spec))]
         st.button.return_value = False
         report = {'raw_jd_text': jd, 'stable_analysis': {
             'scoring_version': 'native', 'canonical_requirements': [{**requirement, 'requirement_id': 'sql'}]}}

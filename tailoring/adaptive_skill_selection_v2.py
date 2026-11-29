@@ -9,9 +9,12 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
-POLICY_VERSION = "adaptive-skill-fit-selection-v2"
+POLICY_VERSION = "adaptive-skill-fit-selection-v2.1"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual")
-MAX_SUPPORTED = 100
+MAX_SUPPORTED = 100  # existing manual-selection safety bound
+MAX_PRESERVE_SUPPORTED = 256  # finite fit-input bound, not a final résumé target
+JD_FOCUSED_MINIMUM = 8  # align with the existing normal fitter minimum
+JD_FOCUSED_MAXIMUM = 20
 
 
 def _key(value: Any) -> str:
@@ -89,12 +92,24 @@ def _selected_rows(ranking: list[dict[str, Any]], mode: str, keys: list[str]) ->
     if mode == "balanced":
         return ordered[:min(30, MAX_SUPPORTED)]
     if mode == "preserve_supported":
-        if len(ordered) > MAX_SUPPORTED:
-            raise ValueError("Supported skill pool exceeds the 100-item safety bound")
+        if len(ordered) > MAX_PRESERVE_SUPPORTED:
+            raise ValueError(
+                f"Supported skill pool exceeds the {MAX_PRESERVE_SUPPORTED}-item safety bound; "
+                "use Balanced or Manual to select a smaller fit input."
+            )
         return ordered
     if mode == "jd_focused":
         matched = [r for r in ranking if r.get("required_match") or r.get("preferred_match")]
-        return (matched if matched else ordered[:min(8, len(ordered))])[:20]
+        # A partial match set must not bypass the same minimum used for an empty set.
+        # Preserve all existing matching priorities, then backfill from the saved
+        # supported pool (selected-project support before other ranked evidence).
+        # Backfill is selection only: never promote a match label or award credit.
+        if len(matched) < JD_FOCUSED_MINIMUM:
+            matched_keys = {_key(r.get("skill_key") or r["skill"]) for r in matched}
+            backfill = [r for r in ordered
+                        if _key(r.get("skill_key") or r["skill"]) not in matched_keys]
+            matched = matched + backfill[:JD_FOCUSED_MINIMUM - len(matched)]
+        return matched[:JD_FOCUSED_MAXIMUM]
     if mode == "manual":
         offered = {_key(r.get("skill_key") or r["skill"]): r for r in ranking}
         unexpected = sorted(set(keys) - offered.keys())
@@ -154,4 +169,13 @@ def apply_adaptive_skill_selection(
         "source": "saved_deterministic_skill_ranking",
         "scorer_modified": False,
     }
+    if mode == "jd_focused":
+        out["adaptive_fit_selection"].update({
+            "jd_focused_minimum_target": min(JD_FOCUSED_MINIMUM, len(ranked)),
+            "jd_focused_matched_count": sum(bool(r.get("required_match") or r.get("preferred_match")) for r in chosen),
+            "jd_focused_backfill_skill_keys": [
+                _key(r.get("skill_key") or r["skill"]) for r in chosen
+                if not (r.get("required_match") or r.get("preferred_match"))
+            ],
+        })
     return out
