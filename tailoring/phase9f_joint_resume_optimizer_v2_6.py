@@ -17,7 +17,7 @@ from typing import Any, Callable
 import json
 import os
 import re
-import shutil
+import tempfile
 import subprocess
 import tempfile
 import uuid
@@ -388,24 +388,22 @@ def write_optimized_docx(*, source_path: Path, audit_sha: str, proposal: dict,
 
 
 def _soffice() -> str:
-    for program in ("soffice", "libreoffice"):
-        executable = shutil.which(program)
-        if executable:
-            return executable
-    for p in (Path("C:/Program Files/LibreOffice/program/soffice.exe"),
-              Path("C:/Program Files (x86)/LibreOffice/program/soffice.exe")):
-        if p.exists():
-            return str(p)
+    from resume_builder.docx_projects_skills_replacer import _find_libreoffice_executable
+
+    executable = _find_libreoffice_executable()
+    if executable:
+        return executable
     raise RuntimeError("LibreOffice could not be found for actual page-fit verification.")
 
 
 def _render_pdf(docx: Path, directory: Path) -> Path:
     binary = _soffice()
     # Distinct temporary profile prevents contention with a user-open LibreOffice.
-    profile = (directory / "lo_profile").resolve().as_uri()
-    command = [binary, f"-env:UserInstallation={profile}", "--headless", "--convert-to",
-               "pdf", "--outdir", str(directory), str(docx)]
-    completed = subprocess.run(command, capture_output=True, text=True, timeout=120)
+    with tempfile.TemporaryDirectory(prefix="jai-lo-") as profile_dir:
+        profile = Path(profile_dir).resolve().as_uri()
+        command = [binary, f"-env:UserInstallation={profile}", "--headless", "--convert-to",
+                   "pdf", "--outdir", str(directory), str(docx)]
+        completed = subprocess.run(command, capture_output=True, text=True, timeout=120)
     pdf = directory / (docx.stem + ".pdf")
     if completed.returncode != 0 or not pdf.is_file():
         raise RuntimeError("Actual PDF conversion failed; optimized DOCX not accepted.")
