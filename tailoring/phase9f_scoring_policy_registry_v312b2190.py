@@ -5,6 +5,8 @@ The historical B2.15 event shape remains unchanged.
 """
 import os
 
+from tailoring import owned_recognition_selection as owned_recognition
+
 NATIVE_POLICY_ENV = "JOB_AI_HELPER_V312A17_NATIVE_FULLSTACK_POLICY"
 NATIVE_POLICY_TOKEN = "v312a17_fullstack_single_row"
 NATIVE_POLICY_ACTIVE = os.environ.get(NATIVE_POLICY_ENV, NATIVE_POLICY_TOKEN).strip() == NATIVE_POLICY_TOKEN
@@ -25,6 +27,8 @@ def policy_path(old, new):
     if not isinstance(old,str) or not isinstance(new,str) or old == new:
         return None
     edges = POLICY_ONLY_EDGES | frozenset((x,B215) for x in LEGACY)
+    if owned_recognition.ACTIVE and NATIVE_POLICY_ACTIVE:
+        edges |= {(B219C, B219C + '-' + owned_recognition.VERSION)}
     queue = [(old,)]
     while queue:
         path = queue.pop(0)

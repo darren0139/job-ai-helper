@@ -2417,6 +2417,11 @@ with st.sidebar:
         st.divider()
         from tailoring.ui_review_capture_ui import render_ui_review_capture
         render_ui_review_capture()
+    from tailoring.owned_recognition_selection import ACTIVE as OWNED_RECOGNITION_ACTIVE
+    if OWNED_RECOGNITION_ACTIVE:
+        from analysis_stability.stable_evidence_scoring import SCORING_VERSION
+        st.caption("Opt-in native recognition")
+        st.code(SCORING_VERSION, language=None)
     st.header("Navigation")
 
     if st.session_state.get("navigation_page") == "Global Blueprints":

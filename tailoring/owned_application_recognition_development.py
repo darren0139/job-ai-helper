@@ -19,6 +19,9 @@ _INSTRUMENTAL = re.compile(r'\b(?:using|via|with|against|by calling|for consumin
 _NON_IMPLEMENTATION_OBJECT = re.compile(
     r'\b(?:applications?|apps?|apis?|endpoints?|backend|frontend|services?)\s+'
     r'(?:test(?:ing|s)?|mocks?|audits?|documentation|configurations?|build pipelines?)\b')
+_API_SPAN = re.compile(r'\bspanning\b[^.;]*\b(?:rest(?:ful)?|graphql|grpc) apis?\b')
+_GAME_CONTEXT = re.compile(r'\b(?:mobile game|game engine|player progression|unreal engine|unity)\b')
+_WEB_CONTEXT = re.compile(r'\b(?:web|react|angular|vue|browser|html|front[ -]?end)\b')
 _API_CONSUMPTION = re.compile(r'^(?:i |we )?(?:integrated|consumed|called|connected to)\b')
 _EXTERNAL = re.compile(r'\b(?:external|third.party|vendor|public provider|managed provider)\b')
 _RELATION = re.compile(r'\b(?:to|with)\b')
@@ -88,8 +91,10 @@ def fullstack_project(project_id, records, *, actual_document_only=False):
              and (not actual_document_only or row.source == 'resume')]
     if len({row.evidence_id for row in owned}) != len(owned):
         raise ValueError('Project evidence IDs are duplicated')
+    game_context = any(_GAME_CONTEXT.search(row.text.casefold()) for row in owned)
     observations = [(kind, terms, row.evidence_id) for row in owned
-                    for kind, terms in _stack_observations(row.text)]
+                    for kind, terms in _stack_observations(row.text)
+                    if kind != 'frontend' or not game_context or _WEB_CONTEXT.search(row.text.casefold())]
     direct = next((item for item in observations if item[0] == 'direct'), None)
     if direct:
         return Recognition('direct', (direct[2],))
@@ -109,6 +114,9 @@ def api_development(wording):
     transferable = False
     for clause in _clauses(wording):
         build = previous._BUILD.match(clause)
+        if (build and _API_SPAN.search(clause) and independent_fullstack_implementation(clause)
+                and not _EXTERNAL.search(clause) and not _NON_IMPLEMENTATION_OBJECT.search(clause)):
+            return 'direct'
         api = _API_OBJECT.search(build['object']) if build else None
         if (build and api and not _INSTRUMENTAL.search(build['object'][:api.start()])
                 and not _NON_IMPLEMENTATION_OBJECT.search(build['object']) and _after_head(build['object'], api)):

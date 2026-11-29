@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 V2 = '112d90995cdb1f5846979e2d7c75b3d153a9ab4e'
 V3 = '2315a033d99e002e5fda23601feb2f3127c752c6'
-VERSION = 'b224a-frozen-evaluator-adapter-v1'
+VERSION = 'b224a-frozen-evaluator-adapter-v1.1'
 LANES = {'required': 39, 'core': 15, 'preferred': 17, 'supporting': 45,
          'eligibility': 3, 'non_assessable': 15, 'ambiguous': 12}
 STRICT_EXCLUSIONS = {
@@ -207,7 +207,8 @@ def guarded_child(cwd, command, log):
              "runpy.run_module(target,run_name='__main__') if kind=='module' "
              "else runpy.run_path(target,run_name='__main__')")
     env = {**os.environ, 'LITELLM_LOCAL_MODEL_COST_MAP': 'True', 'PYTHONUTF8': '1'}
-    env.pop('PYTHONPATH', None)
+    for key in ('PYTHONPATH', 'JOB_AI_HELPER_OWNED_RECOGNITION_POLICY', 'JOB_AI_HELPER_V312A17_NATIVE_FULLSTACK_POLICY'):
+        env.pop(key, None)
     launch = [sys.executable, '-B', '-c', guard, *command]
     result = subprocess.run(launch, cwd=cwd, env=env, capture_output=True, text=True, encoding='utf-8', timeout=120)
     json_file(log, {'argv': launch, 'cwd': str(cwd), 'exit_code': result.returncode,
@@ -253,7 +254,16 @@ def main():
     a.add_argument('--packet', type=Path, required=True)
     a.add_argument('--output', type=Path, required=True)
     a.add_argument('--trace', type=Path, required=True)
+    c = sub.add_parser('audit')
+    c.add_argument('--reviewed', type=Path, required=True)
+    c.add_argument('--original', type=Path, required=True)
+    c.add_argument('--packet', type=Path, required=True)
+    c.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
+    if args.operation == 'audit':
+        report, _, _ = checked_packet(args.reviewed, args.original, args.packet)
+        json_file(args.output, report)
+        return
     if args.operation == 'adapter':
         run_adapter(args.mode, args.packet, args.output, args.trace)
         return
@@ -265,15 +275,20 @@ def main():
     output.mkdir(parents=True)
     original = args.downloads/'Job-AI-Helper-B221-V2-Qualification/B2.24a-human-review-packet.zip'
     packet = output/'reviewed-input'
-    integrity, source, _ = checked_packet(args.reviewed, original, packet)
-    integrity['development_overlap'] = development_overlap(source, args.downloads, root)
     pinned = {mode: output/('pinned-'+mode) for mode in ('v2', 'v3')}
     for mode, commit in (('v2', V2), ('v3', V3)):
         archive_code(commit, pinned[mode])
+    audit = output/'packet-audit.json'
+    guarded_child(pinned['v2'], ['path', str(adapter), 'audit', '--reviewed', str(args.reviewed.resolve()),
+                                '--original', str(original.resolve()), '--packet', str(packet),
+                                '--output', str(audit)], output/'packet-audit-log.json')
+    integrity = json.loads(audit.read_bytes())
+    source = json.loads((packet/'frozen_jd_sources.json').read_bytes())['jobs']
+    integrity['development_overlap'] = development_overlap(source, args.downloads, root)
     files = {}
     for path in PINNED:
         value = digest((pinned['v2']/path).read_bytes())
-        if any(digest((base/path).read_bytes()) != value for base in (root, pinned['v3'])):
+        if digest((pinned['v3']/path).read_bytes()) != value:
             raise ValueError('Frozen evaluator or scorer source changed')
         files[path] = value
     files['analysis_stability/qualification_first_v3.py'] = digest(

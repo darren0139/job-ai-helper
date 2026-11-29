@@ -2281,6 +2281,10 @@ def _prepare_normal_generation(
             "rows_fingerprint",
         )
     }
+    from tailoring import owned_recognition_selection
+    owned_library = owned_recognition_selection.approved_library(application_id)
+    if owned_library:
+        fingerprint_settings["owned_library_snapshot_sha256"] = owned_library[0]
     qualification_analysis = None
     if qualification_canary is not None:
         from tailoring.qualification_first_candidate import bind_canary_analysis
@@ -2321,6 +2325,7 @@ def _prepare_normal_generation(
             },
             "evidence_rows": deepcopy(evidence_pool["rows"]),
             **({"qualification_analysis": qualification_analysis} if qualification_analysis is not None else {}),
+            **({"owned_library": owned_library} if owned_library else {}),
         },
     )
 
@@ -2507,23 +2512,25 @@ def run_phase9f_normal_generation(
             },
         )
         reset_call_ledger()
-        projects = projects_writer(
-            **_writer_kwargs(
-                projects_writer,
-                {
-                    "resume_profile": deepcopy(baseline.get("resume_profile") or {}),
-                    "jd_profile": deepcopy(baseline.get("jd_profile") or {}),
-                    "evidence_items": deepcopy(evidence_rows),
-                    "max_projects": settings["max_projects"],
-                    "max_bullets_per_project": settings["max_bullets"],
-                    "bullet_allocation_mode": settings["bullet_allocation_mode"],
-                    "keyword_match": deepcopy(baseline.get("keyword_match") or {}),
-                    "raw_jd_text": str(baseline.get("raw_jd_text") or ""),
-                    "stable_analysis": deepcopy(writer_analysis),
-                },
-                model,
+        from tailoring.owned_recognition_selection import library_scope
+        with library_scope(inputs.get("owned_library")):
+            projects = projects_writer(
+                **_writer_kwargs(
+                    projects_writer,
+                    {
+                        "resume_profile": deepcopy(baseline.get("resume_profile") or {}),
+                        "jd_profile": deepcopy(baseline.get("jd_profile") or {}),
+                        "evidence_items": deepcopy(evidence_rows),
+                        "max_projects": settings["max_projects"],
+                        "max_bullets_per_project": settings["max_bullets"],
+                        "bullet_allocation_mode": settings["bullet_allocation_mode"],
+                        "keyword_match": deepcopy(baseline.get("keyword_match") or {}),
+                        "raw_jd_text": str(baseline.get("raw_jd_text") or ""),
+                        "stable_analysis": deepcopy(writer_analysis),
+                    },
+                    model,
+                )
             )
-        )
         lifecycle["stages"]["projects"] = {
             "status": "completed",
             "input_fingerprint": project_input_fingerprint,

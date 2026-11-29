@@ -39,6 +39,7 @@ from analysis_stability.jd_section_inference import (
     infer_semantic_list_heading,
 )
 from tailoring.fullstack_direct_evidence_v312a14 import independent_fullstack_implementation
+from tailoring import owned_recognition_selection as owned_recognition
 from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
     B219C, NATIVE_POLICY_ACTIVE as _V312A17_RUNTIME_ACTIVE,
 )
@@ -85,6 +86,8 @@ _V312A17_POLICY_VERSION = "v312a17-fullstack-positive-single-row-v1"
 # Recognition is part of the snapshot and native A/B identity.
 _BASE_SCORING_VERSION = "stable-evidence-v1.16-phase6d20"
 SCORING_VERSION = B219C if _V312A17_RUNTIME_ACTIVE else _BASE_SCORING_VERSION + '-v312b219a-software-testing-v1'
+if _V312A17_RUNTIME_ACTIVE and owned_recognition.ACTIVE:
+    SCORING_VERSION += '-' + owned_recognition.VERSION
 CAPABILITY_NONE_RECOVERY_POLICY_VERSION = "capability-single-row-none-recovery-v1.1"
 TECHNOLOGY_REGISTRY_RESOLUTION_VERSION = "technology-registry-stable-resolution-v1"
 CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION = "capability-single-row-reselection-v1"
@@ -5149,6 +5152,11 @@ def build_stable_analysis(
             row['match_similarity'] = round(_token_similarity(row['text'], text, canonical['acronym_map']), 3)
             if evidence:
                 evidence[0]['evidence_similarity'] = f'{coverage:.3f}'
+    owned_recognition_audit = []
+    if _V312A17_RUNTIME_ACTIVE and owned_recognition.ACTIVE:
+        owned_recognition_audit = owned_recognition.apply_native(
+            taxonomy_validated, evidence_index, resume_profile, raw_resume_text,
+        )
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5168,6 +5176,9 @@ def build_stable_analysis(
     scope = canonical.get("effective_requirement_scope")
     scoring_version = effective_scoring_version(SCORING_VERSION, policy_identity)
     result = {
+        **({'owned_recognition_policy': {'version': owned_recognition.VERSION,
+                                          'audit': owned_recognition_audit}}
+           if owned_recognition.ACTIVE and _V312A17_RUNTIME_ACTIVE else {}),
         **({"native_fullstack_policy_v312a17": {
             "policy_version": _V312A17_POLICY_VERSION,
             "activation": "default_on_process_startup",

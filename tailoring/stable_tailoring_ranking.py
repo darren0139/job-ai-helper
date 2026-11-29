@@ -788,6 +788,25 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    from tailoring import owned_recognition_selection as owned_recognition
+
+    # A validated project witness can combine related source records.
+    capability = owned_recognition.target(requirement)
+    if capability:
+        records = owned_recognition.project_records(project_profile)
+        hit = owned_recognition.observe(capability, project_profile['project_id'], records)
+        texts = {record.evidence_id: record.text for record in records}
+        source_comparison = {
+            source: owned_recognition.observe(capability, project_profile["project_id"],
+                                               [row for row in records if row.source == source]).label
+            for source in ("resume", "evidence_library")
+        }
+        return hit.label, list(hit.evidence_ids), [texts[key] for key in hit.evidence_ids], {
+            'recognised': True, 'family': capability, 'capability_id': capability,
+            'rule': owned_recognition.VERSION, 'source': 'owned_recognition',
+            'owned_source_comparison': source_comparison,
+        }
+
     if PROJECT_DEVELOPMENT_ENABLED:
         spec = development.requirement(requirement)
         if spec is not None:
@@ -1100,6 +1119,8 @@ def _apply_deterministic_requirement_overrides(
                if rule_debug.get("application_development_version") else {}),
             **({"technology_evidence_version": rule_debug["technology_evidence_version"]}
                if rule_debug.get("technology_evidence_version") else {}),
+            **({"owned_source_comparison": rule_debug["owned_source_comparison"]}
+               if "owned_source_comparison" in rule_debug else {}),
             "capability_id": rule_debug.get("capability_id"),
             "capability_taxonomy_version": rule_debug.get(
                 "taxonomy_version"
@@ -1212,6 +1233,12 @@ def build_bullet_evidence_priorities(
             if requirement_id not in supported:
                 continue
             points = float(match.get("coverage_points", 0.0) or 0.0)
+            if match.get("source") == "owned_recognition":
+                from tailoring.owned_recognition_selection import wording_label
+                project_value = _MATCH_VALUES.get(match.get("match_label"), 0)
+                if project_value:
+                    standalone = wording_label(match["capability_id"], bullet)
+                    points *= min(1.0, _MATCH_VALUES.get(standalone, 0) / project_value)
             evidence_value += points
             if (
                 requirement_id in protected_ids
