@@ -7641,11 +7641,18 @@ elif page == "Application Sessions":
                                 disabled=adaptive_controls_locked,
                             )
                         try:
+                            preview_project_cap = None
+                            if phase9f_f_normal_lifecycle and phase9f_f_section_scope.get("projects_addressable"):
+                                preview_project_cap = int(_b214_recorded["generation"].get("max_projects") or max_projects)
+                            elif not phase9f_f_active and not (phase9e_projects_locked or phase7_control.get("lock_projects")):
+                                if adaptive_projects_mode == "legacy":
+                                    preview_project_cap = max_projects
                             adaptive_preview = apply_adaptive_skill_selection(
                                 skills_result,
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=preview_projects_fit,
+                                fit_max_projects=preview_project_cap,
                                 stable_analysis=report.get("stable_analysis"),
                                 allow_skills_compaction=bool(st.session_state.get(
                                     f"allow_skills_compaction_{current_application_id}",
@@ -8376,6 +8383,7 @@ elif page == "Application Sessions":
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=projects_for_fit,
+                                fit_max_projects=None if fit_lock_projects else fit_effective_max_projects,
                                 stable_analysis=report.get("stable_analysis"),
                                 allow_skills_compaction=allow_skills_compaction,
                             )

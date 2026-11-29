@@ -152,6 +152,7 @@ def apply_adaptive_skill_selection(
     mode: str = "legacy",
     selected_keys: list[str] | None = None,
     fit_projects: dict[str, Any] | None = None,
+    fit_max_projects: int | None = None,
     stable_analysis: dict[str, Any] | None = None,
     allow_skills_compaction: bool = True,
 ) -> dict[str, Any] | None:
@@ -168,6 +169,9 @@ def apply_adaptive_skill_selection(
     if not ranked:
         raise ValueError("No saved deterministic ranking; generate Skills before Adaptive fit")
     if fit_projects is not None and skills.get("selected_project_identity_debug"):
+        if fit_max_projects is not None:
+            fit_projects = {**fit_projects, "recommended_projects":
+                            (fit_projects.get("recommended_projects") or [])[:fit_max_projects]}
         ranked = reconcile_skill_project_support(source, fit_projects)
     if stable_analysis and stable_analysis.get("canonical_requirements"):
         ranked = recognize_skill_relevance(ranked, stable_analysis)

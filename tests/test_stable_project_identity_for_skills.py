@@ -211,6 +211,16 @@ class StableProjectIdentityForSkillsTests(unittest.TestCase):
                          "conflicting_project_identity")
         self.assertNotIn("Invented Skill", [row["skill"] for row in selected["deterministic_skill_ranking"]])
 
+    def test_render_ceiling_excludes_project_from_fit_time_support(self):
+        saved = _build({"title": "QueryAI"})
+        selected = apply_adaptive_skill_selection(
+            saved, mode="balanced", fit_max_projects=1,
+            fit_projects={"recommended_projects": [{"title": "Workout Buddy"}, {"title": "QueryAI"}]},
+        )
+        self.assertTrue(_ranking_row(selected, "PostgreSQL")["generated_project_support"])
+        self.assertFalse(_ranking_row(selected, "PostgreSQL")["fit_selected_project_support"])
+        self.assertTrue(_ranking_row(selected, "Kotlin")["fit_selected_project_support"])
+
 
 if __name__ == "__main__":
     unittest.main()
