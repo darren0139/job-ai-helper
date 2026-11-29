@@ -7444,6 +7444,7 @@ elif page == "Application Sessions":
                 adaptive_projects_mode = "legacy"
                 adaptive_project_keys = []
                 adaptive_project_selection_valid = True
+                preview_projects_fit = project_result
                 with st.expander("Adaptive Projects selection (no AI calls)", expanded=True):
                     try:
                         generated_project_pool = generated_project_options(project_result)
@@ -7509,6 +7510,10 @@ elif page == "Application Sessions":
                             )
                             count_projects_fit = len(preview_projects_fit.get("recommended_projects") or [])
                             if adaptive_projects_mode == "portfolio_quality":
+                                from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
+                                preview_projects_fit = improve_portfolio_fit_input(
+                                    preview_projects_fit, mode="portfolio_quality", stage="caller"
+                                )
                                 pq = preview_projects_fit.get("portfolio_quality_selection") or {}
                                 with st.expander("Portfolio quality — provisional project comparisons", expanded=True):
                                     st.caption("Projects are compared using saved JD-linked evidence and document-depth estimates. "
@@ -7640,6 +7645,7 @@ elif page == "Application Sessions":
                                 skills_result,
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
+                                fit_projects=preview_projects_fit,
                             )
                         except ValueError as adaptive_error:
                             adaptive_selection_valid = False
@@ -8343,18 +8349,19 @@ elif page == "Application Sessions":
                             and adaptive_projects_mode != "legacy"
                             else max_projects
                         )
-                        if not fit_lock_skills:
-                            skills_for_fit = apply_adaptive_skill_selection(
-                                skills_for_fit,
-                                mode=adaptive_skills_mode,
-                                selected_keys=adaptive_manual_keys,
-                            )
                         # V3.12-B1: improve the ACTUAL Portfolio fit inputs.
                         # Balanced and other policies retain their original path.
                         if adaptive_projects_mode == "portfolio_quality" and not fit_lock_projects:
                             from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
                             projects_for_fit = improve_portfolio_fit_input(
                                 projects_for_fit, mode="portfolio_quality", stage="caller"
+                            )
+                        if not fit_lock_skills:
+                            skills_for_fit = apply_adaptive_skill_selection(
+                                skills_for_fit,
+                                mode=adaptive_skills_mode,
+                                selected_keys=adaptive_manual_keys,
+                                fit_projects=projects_for_fit,
                             )
 
                         fit_max_bullets_per_project = (

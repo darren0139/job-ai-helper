@@ -9,6 +9,8 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any
 
+from tailoring.skill_project_support import reconcile_skill_project_support
+
 POLICY_VERSION = "adaptive-skill-fit-selection-v2.1"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
@@ -125,6 +127,7 @@ def apply_adaptive_skill_selection(
     *,
     mode: str = "legacy",
     selected_keys: list[str] | None = None,
+    fit_projects: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Copy-and-reselect saved deterministic candidates; no inference or scorer work.
 
@@ -136,10 +139,13 @@ def apply_adaptive_skill_selection(
     ranked = _ranking(skills)
     if not ranked:
         raise ValueError("No saved deterministic ranking; generate Skills before Adaptive fit")
+    if fit_projects is not None and skills.get("selected_project_identity_debug"):
+        ranked = reconcile_skill_project_support(skills, fit_projects)
     chosen = _selected_rows(ranked, mode, keys)
     if not chosen:
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)
+    out["deterministic_skill_ranking"] = ranked
     selected_keys_set = {_key(r.get("skill_key") or r["skill"]) for r in chosen}
     original_categories = [
         str(x.get("category")) for x in out.get("skill_lines", [])

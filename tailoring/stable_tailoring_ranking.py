@@ -2697,6 +2697,7 @@ def _collect_supported_skill_candidates(
                 "selected_project_support_methods": set(),
                 "resume_support": False,
                 "evidence_titles": set(),
+                "supporting_project_evidence": [],
             },
         )
         row["sources"].add(source)
@@ -2760,6 +2761,23 @@ def _collect_supported_skill_candidates(
             key = _normalise_skill_key(value)
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
+
+        for field in ("skills", "tools"):
+            for value in item.get(field) or []:
+                key = _normalise_skill_key(value)
+                if key in candidates and title:
+                    candidates[key]["supporting_project_evidence"].append({
+                        "title": title,
+                        "subtitle": _clean_text(item.get("subtitle")),
+                        "display_title": _clean_text(item.get("display_title")),
+                        "project_id": _clean_text(item.get("project_id")),
+                        "evidence_id": item.get("id") or item.get("evidence_id"),
+                        "content_fingerprint": item.get("content_fingerprint"),
+                        "source_field": field,
+                        "source_label": _clean_text(value),
+                        "generated_project_support": selected,
+                        "generated_match_method": selected_match_method,
+                    })
 
     return candidates
 
@@ -3084,6 +3102,8 @@ def build_deterministic_skills_result(
                 ),
                 "resume_support": candidate["resume_support"],
                 "evidence_titles": sorted(candidate["evidence_titles"]),
+                "supporting_project_evidence": candidate["supporting_project_evidence"],
+                "skill_sources": sorted(candidate["sources"]),
                 "deterministic_priority_score": priority_score,
                 "reason": _skill_ranking_explanation(
                     skill=candidate["skill"],
