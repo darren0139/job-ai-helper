@@ -19,7 +19,8 @@ GENERAL_SOFTWARE_TESTING_VERSION = 'v312b222d1-general-software-testing-v1'
 B222D1 = B219B + '-' + GENERAL_SOFTWARE_TESTING_VERSION
 APPLICATION_DEVELOPMENT_VERSION = 'v312b219c-application-development-v1'
 B219C = B222D1 + '-' + APPLICATION_DEVELOPMENT_VERSION
-POLICY_ONLY_EDGES = frozenset({(B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C)})
+B229A0 = B219C + '-v312b229a0-ci-cd-single-witness-v1'
+POLICY_ONLY_EDGES = frozenset({(B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0)})
 
 def policy_path(old, new):
     if not isinstance(old,str) or not isinstance(new,str) or old == new:
