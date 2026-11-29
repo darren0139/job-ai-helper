@@ -147,7 +147,7 @@ def coverage_maximum(rank, requirement):
 def _known_ranking(rank):
     return (rank.get('ranking_version') in ('phase6b1-project-ranking-v4', 'phase6b1-project-ranking-v5',
                                             'phase6b1-project-ranking-v6', 'phase6b1-project-ranking-v7',
-                                            'phase6b1-project-ranking-v4-lanes-v1')
+                                            'phase6b1-project-ranking-v4-lanes-v1', 'phase6b1-project-ranking-qualification-v2')
             and rank.get('ranking_owner') == 'python_deterministic_evidence_mapping')
 
 

@@ -1347,6 +1347,8 @@ def _build_project_from_writer_plan(
         "project_fit_score": ranking_row.get("final_score", 0),
         "project_id": ranking_row.get("project_id", ""),
         "requirement_matches": ranking_row.get("requirement_matches", []),
+        **({"qualification_first_scope_sha256": ranking_row["qualification_first_scope_sha256"]}
+           if ranking_row.get("qualification_first_scope_sha256") else {}),
         "project_relevance": deepcopy(
             ranking_row.get("project_relevance", {}) or {}
         ),

@@ -168,14 +168,20 @@ def _geometry(rows):
     return _hash(geometry)
 
 
-def build_scope(rows, raw_jd):
-    if not raw_jd.strip() or not rows:
+def build_scope(rows, raw_jd, *, policy=POLICY):
+    bind_source, classify_row = _source, _classification
+    if policy != POLICY:
+        from analysis_stability import qualification_first_v2 as v2
+        if policy != v2.POLICY:
+            raise ValueError('Unsupported qualification-first policy')
+        bind_source, classify_row = v2.source, v2.classification
+    if not raw_jd.strip() or (policy == POLICY and not rows):
         raise ValueError('Exact JD and native canonical requirements are required')
     lines = raw_jd.splitlines()
     groups = defaultdict(list)
     occupied = set()
     for row in rows:
-        source = _source(row, lines)
+        source = bind_source(row, lines)
         groups[row.get('atomic_group_id') or row['requirement_id']].append((row, source))
         if source:
             occupied.add(source[2]['line_index'])
@@ -186,10 +192,13 @@ def build_scope(rows, raw_jd):
         valid = valid and abs(sum(fractions) - 1) <= .00001
         for row, source in group:
             rid, original = row['requirement_id'], row['importance']
-            lane, reason, blocked = _classification(row, source, group)
+            lane, reason, blocked = classify_row(row, source, group)
             if not valid:
                 lane, reason, blocked = 'ambiguous', 'invalid_atomic_weight', True
-            applied = original if lane == 'ambiguous' else lane
+            if lane == 'ambiguous' and policy != POLICY and original in HARD_LANES:
+                applied, blocked = 'unresolved', True
+            else:
+                applied = original if lane == 'ambiguous' else lane
             decisions[rid] = {'lane': lane, 'applied': applied, 'reason': reason, 'blocking': blocked}
             if lane == 'eligibility':
                 criteria[rid] = {'text': row['text'], 'line': source[2]['line_index'],
@@ -203,13 +212,13 @@ def build_scope(rows, raw_jd):
                 ident = 'elig_' + _hash([jd_sha256(raw_jd), number, line])[:20]
                 criteria[ident] = {'text': line.strip(), 'line': number,
                                    'date_bound': bool(DATE_BOUND.search(surface))}
-    payload = {'policy': POLICY, 'native_scorer': SCORING_VERSION, 'jd_sha256': jd_sha256(raw_jd),
+    payload = {'policy': policy, 'native_scorer': SCORING_VERSION, 'jd_sha256': jd_sha256(raw_jd),
                'original_geometry_sha256': _geometry(rows), 'decisions': decisions, 'eligibility_criteria': criteria}
     return {**payload, 'scope_sha256': _hash(payload)}
 
 
 def project_rows(rows, raw_jd, scope):
-    if build_scope(rows, raw_jd) != scope:
+    if build_scope(rows, raw_jd, policy=scope.get('policy')) != scope:
         raise ValueError('Qualification scope does not match the exact JD and native rows')
     projected = deepcopy(rows)
     for row in projected:

@@ -2213,6 +2213,7 @@ def _prepare_normal_generation(
     actor_label: str,
     generation_settings: dict[str, Any] | None,
     generation_model: str | None,
+    qualification_canary: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], str, dict[str, Any]]:
     prepared_result = prepare_or_reuse_phase9f_tailoring_execution(
         application_id=int(application_id), actor_label=actor_label
@@ -2280,6 +2281,16 @@ def _prepare_normal_generation(
             "rows_fingerprint",
         )
     }
+    qualification_analysis = None
+    if qualification_canary is not None:
+        from tailoring.qualification_first_candidate import bind_canary_analysis
+
+        report = prepared_result["prepared"]["baseline_report"]
+        qualification_analysis = bind_canary_analysis(
+            report["stable_analysis"], report["raw_jd_text"], qualification_canary
+        )["downstream_analysis"]
+        fingerprint_settings["qualification_canary_namespace"] = qualification_canary["namespace"]
+        fingerprint_settings["qualification_canary_binding"] = deepcopy(qualification_canary)
     generation_input_fingerprint = build_tailoring_input_fingerprint(
         report=deepcopy(prepared_result["prepared"]["baseline_report"]),
         evidence_items=deepcopy(evidence_pool["rows"]),
@@ -2309,6 +2320,7 @@ def _prepare_normal_generation(
                 )
             },
             "evidence_rows": deepcopy(evidence_pool["rows"]),
+            **({"qualification_analysis": qualification_analysis} if qualification_analysis is not None else {}),
         },
     )
 
@@ -2362,6 +2374,7 @@ def run_phase9f_normal_generation(
     acknowledge_uncertain_model_retry: bool = False,
     generation_settings: dict[str, Any] | None = None,
     generation_model: str | None = None,
+    qualification_canary: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run/resume one normal Application Session generation under frozen F truth."""
     execution, prepared, settings, model, inputs = _prepare_normal_generation(
@@ -2369,6 +2382,7 @@ def run_phase9f_normal_generation(
         actor_label=actor_label,
         generation_settings=generation_settings,
         generation_model=generation_model,
+        **({"qualification_canary": qualification_canary} if qualification_canary is not None else {}),
     )
     generation_input_fingerprint = inputs["generation_input_fingerprint"]
     generation = _find_normal_generation(
@@ -2416,6 +2430,7 @@ def run_phase9f_normal_generation(
 
     scope = execution.get("section_scope") or {}
     baseline = prepared["baseline_report"]
+    writer_analysis = inputs.get("qualification_analysis") or baseline.get("stable_analysis") or {}
     source_sections = materialise_phase9e_starting_sections(prepared["decision"])
     # Use the exact pool that was fingerprinted in _prepare_normal_generation.
     # Never re-read live Evidence Library state here.
@@ -2467,7 +2482,7 @@ def run_phase9f_normal_generation(
             payload={
                 "resume_profile": baseline.get("resume_profile") or {},
                 "jd_profile": baseline.get("jd_profile") or {},
-                "stable_analysis": baseline.get("stable_analysis") or {},
+                "stable_analysis": writer_analysis,
                 "evidence_fingerprint": fingerprint_value(evidence_rows),
                 "settings": settings,
                 "model": model,
@@ -2504,7 +2519,7 @@ def run_phase9f_normal_generation(
                     "bullet_allocation_mode": settings["bullet_allocation_mode"],
                     "keyword_match": deepcopy(baseline.get("keyword_match") or {}),
                     "raw_jd_text": str(baseline.get("raw_jd_text") or ""),
-                    "stable_analysis": deepcopy(baseline.get("stable_analysis") or {}),
+                    "stable_analysis": deepcopy(writer_analysis),
                 },
                 model,
             )
@@ -2552,7 +2567,7 @@ def run_phase9f_normal_generation(
             payload={
                 "resume_profile": baseline.get("resume_profile") or {},
                 "jd_profile": baseline.get("jd_profile") or {},
-                "stable_analysis": baseline.get("stable_analysis") or {},
+                "stable_analysis": writer_analysis,
                 "evidence_fingerprint": fingerprint_value(evidence_rows),
                 "projects_fingerprint": fingerprint_value(projects),
                 "settings": settings,
@@ -2585,7 +2600,7 @@ def run_phase9f_normal_generation(
                     "resume_profile": deepcopy(baseline.get("resume_profile") or {}),
                     "jd_profile": deepcopy(baseline.get("jd_profile") or {}),
                     "evidence_items": deepcopy(evidence_rows),
-                    "stable_analysis": deepcopy(baseline.get("stable_analysis") or {}),
+                    "stable_analysis": deepcopy(writer_analysis),
                     "selected_projects_result": deepcopy(projects),
                 },
                 model,

@@ -426,7 +426,7 @@ def _render_portfolio(st, explorer, key):
         if metrics:
             st.dataframe([metrics], hide_index=True)
         if (portfolio.get('version') in ('portfolio-quality-selection-v311-preview-1',
-                                         'portfolio-quality-selection-v311-preview-2')
+                                         'portfolio-quality-selection-v311-preview-2', 'portfolio-quality-selection-v311-qualification-v2')
                 and type(slate.get('selected_count')) is int):
             st.caption(f"Project space penalty · {slate['selected_count']} projects × 7 = {slate['selected_count'] * 7} proxy points.")
 

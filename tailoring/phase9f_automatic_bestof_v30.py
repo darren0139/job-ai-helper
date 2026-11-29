@@ -223,7 +223,7 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                   application_id:int, optimizer:Callable, generator:Callable,
                   scorer:Callable=native_document_score,base_reviewed:bool=False,
                   guarded_floor_binding:dict|None=None, native_bonus_policy:bool=False,
-                  rank_native_bonus:bool=False) -> dict[str,Any]:
+                  rank_native_bonus:bool=False, qualification_canary:dict|None=None) -> dict[str,Any]:
     """Run at most one A/B trial when explicit Build&Fit creates a new generation."""
     if not isinstance(audit,dict) or audit.get('verified') is not True:return hold('Verified final DOCX audit unavailable.')
     if not isinstance(generation,dict) or str(generation.get('generation_id') or '')!=str(audit.get('generation_id') or ''):
@@ -241,6 +241,15 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
     proposal=None
     stage='optimize_source_selection'
     try:
+        qualification = None
+        if qualification_canary is not None:
+            from tailoring.qualification_first_candidate import bind_canary_analysis
+
+            if ((generation.get('generation_settings') or {}).get('qualification_canary_binding')
+                    != qualification_canary or guarded_floor_binding is not None):
+                return hold('Qualification Best-of needs the exact isolated canary generation.')
+            qualification = bind_canary_analysis(
+                baseline_report['stable_analysis'], raw_jd_text, qualification_canary)
         if native_bonus_policy and (fit.get('section_locks') or {}).get('lock_projects'):
             return hold('Project or bullet content is locked for this fitted generation.')
         if guarded_floor_binding is not None:
@@ -252,7 +261,9 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
             stage='optimize_source_selection'
         if rank_native_bonus:
             from tailoring.phase9f_native_bonus_v312b220 import shortlist_priorities
-            proposal=optimizer(audit,projects,bonus_priorities=shortlist_priorities(baseline_report,raw_jd_text))
+            ranking_report = ({**baseline_report, 'stable_analysis': qualification['downstream_analysis']}
+                              if qualification else baseline_report)
+            proposal=optimizer(audit,projects,bonus_priorities=shortlist_priorities(ranking_report,raw_jd_text))
         else:
             proposal=optimizer(audit,projects)
         # V3.5 deliberately tests a small whole-resume shortlist through the
@@ -277,7 +288,8 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                     baseline_report=baseline_report,raw_jd_text=raw_jd_text,
                     source_docx=source_docx,repo_root=repo_root,application_id=application_id,
                     optimizer=lambda _a,_p, v=variant: deepcopy(v),generator=generator,
-                    scorer=scorer,base_reviewed=base_reviewed,native_bonus_policy=native_bonus_policy)
+                    scorer=scorer,base_reviewed=base_reviewed,native_bonus_policy=native_bonus_policy,
+                    qualification_canary=qualification_canary)
                 trial_results.append(trial)
                 trial_summary.append({'trial':index,'status':trial.get('status'),
                     'winner':trial.get('winner'), 'reason':trial.get('reason'),
@@ -286,7 +298,8 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                     'native_delta':trial.get('delta'),
                     'native_selection':trial.get('native_selection'),
                     'proposal_version':variant['version'],
-                    'relevance_diagnostics':variant.get('relevance_diagnostics')})
+                    'relevance_diagnostics':variant.get('relevance_diagnostics'),
+                    **({'qualification_candidate': trial.get('qualification_candidate')} if qualification else {})})
             verified=[row for row in trial_results if row.get('status')=='verified']
             # Different scores for the same SHA/JD/scorer indicate that the
             # comparator was not stable; never promote any challenger then.
@@ -418,6 +431,19 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                     winner='optimized_candidate' if improved else 'existing_final',
                     hard_regressed_ids=sorted({*compared['hard_regressed_ids'], *(
                         r['requirement_id'] for r in selection['hard_floors'] if r['status'] == 'regressed')}))
+            if qualification:
+                from tailoring.qualification_first_candidate import build_candidate_analysis, _compare_bound_candidates
+
+                if (a.get('jd_sha256') != jd_sha or b.get('jd_sha256') != jd_sha
+                        or not a.get('native_identity') or a['native_identity'] != b.get('native_identity')):
+                    return hold('Qualification challenger uses incompatible native evidence identity.')
+                projected_a = build_candidate_analysis(a, raw_jd_text, scope=qualification['scope'])
+                projected_b = build_candidate_analysis(b, raw_jd_text, scope=qualification['scope'])
+                compared['qualification_candidate'] = {
+                    'policy': qualification['policy'],
+                    'scope_sha256': qualification['scope']['scope_sha256'],
+                    **_compare_bound_candidates(projected_a, projected_b, raw_jd=raw_jd_text),
+                }
             chosen=b if compared.get('winner')=='optimized_candidate' else a
             compared.update(compare_verified_starting_analyses(
                 baseline_report=baseline_report,raw_jd_text=raw_jd_text,chosen_document_score=chosen))

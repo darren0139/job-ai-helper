@@ -49,8 +49,11 @@ from tailoring.phase6d_ranking_adapter import (
 
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
-PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v7" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4-lanes-v1"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v5"
+PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v4"
+QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
+QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v2"
+_HARD_LANES = frozenset({"core", "deal_breaker", "required"})
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
     "phase6b1-capability-aware-project-relevance-v1"
@@ -493,7 +496,8 @@ def _requirement_index(stable_analysis: dict[str, Any]) -> dict[str, dict[str, A
         if isinstance(item, dict)
         and _clean_text(item.get("requirement_id"))
         and requirement_is_tailoring_eligible(item)
-        and _normalise_key(item.get("importance")) in _IMPORTANCE_POINTS
+        and (not stable_analysis.get("qualification_first_scope_sha256")
+             or _normalise_key(item.get("importance")) in _IMPORTANCE_POINTS)
     }
 
 
@@ -1449,9 +1453,16 @@ def _candidate_support_score(candidate: dict[str, Any]) -> tuple[int, dict[str, 
     }
 
 
+def _importance_points(importance, qualification_first):
+    if not qualification_first and importance not in _HARD_LANES | {"preferred"}:
+        return _IMPORTANCE_POINTS["required"]
+    return _IMPORTANCE_POINTS.get(importance, 0.0)
+
+
 def _coverage_points(
     matches: list[dict[str, Any]],
     requirements: dict[str, dict[str, Any]],
+    *, qualification_first=True,
 ) -> tuple[float, dict[str, float]]:
     total = 0.0
     by_requirement: dict[str, float] = {}
@@ -1463,7 +1474,7 @@ def _coverage_points(
             continue
 
         importance = _normalise_key(requirement.get("importance"))
-        base = _IMPORTANCE_POINTS.get(importance, 0.0)
+        base = _importance_points(importance, qualification_first)
         group_fraction = float(requirement.get("group_weight_fraction", 1.0) or 1.0)
         label_value = _MATCH_VALUES.get(match.get("match_label", "none"), 0.0)
         points = base * group_fraction * label_value
@@ -1671,7 +1682,7 @@ def describe_project_requirement_match(match: dict[str, Any]) -> str:
 
 
 def _project_ranking_explanation(
-    matches: list[dict[str, Any]],
+    matches: list[dict[str, Any]], *, qualification_first=True,
 ) -> tuple[str, dict[str, Any]]:
     """Build a user-facing reason from the final Python-owned evidence map."""
     if not matches:
@@ -1690,10 +1701,7 @@ def _project_ranking_explanation(
         matches,
         key=lambda match: (
             -_MATCH_ORDER.get(match.get("match_label", "none"), 0),
-            -_IMPORTANCE_POINTS.get(
-                _normalise_key(match.get("importance")),
-                0.0,
-            ),
+            -_importance_points(_normalise_key(match.get("importance")), qualification_first),
             _clean_text(match.get("requirement_id")),
         ),
     )
@@ -1808,6 +1816,8 @@ def rank_projects_deterministically(
     stable_analysis: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Replace AI numeric ranking with fixed requirement-linked Python scores."""
+    qualification_scope = stable_analysis.get("qualification_first_scope_sha256")
+    ranking_version = QUALIFICATION_PROJECT_RANKING_VERSION if qualification_scope else PROJECT_RANKING_VERSION
     requirements = _requirement_index(stable_analysis)
     if not requirements:
         raise ValueError(
@@ -1842,7 +1852,9 @@ def rank_projects_deterministically(
             requirements=requirements,
         )
 
-        coverage, coverage_by_requirement = _coverage_points(matches, requirements)
+        coverage, coverage_by_requirement = _coverage_points(
+            matches, requirements, qualification_first=bool(qualification_scope)
+        )
         support_score, support_components = _candidate_support_score(candidate)
 
         # Relevance dominates. Evidence quality can improve a relevant project,
@@ -1869,7 +1881,7 @@ def rank_projects_deterministically(
             )
 
         ranking_reason, explanation_debug = _project_ranking_explanation(
-            enriched_matches
+            enriched_matches, qualification_first=bool(qualification_scope)
         )
         requirement_relationships = _build_requirement_relationships(
             requirements=requirements,
@@ -1895,15 +1907,15 @@ def rank_projects_deterministically(
                 "relevance_score": round(min(5.0, coverage / 6.0), 2),
                 "reason": ranking_reason,
                 "ranking_explanation": explanation_debug,
-                "ranking_version": PROJECT_RANKING_VERSION,
+                "ranking_version": ranking_version,
                 "ranking_owner": "python_deterministic_evidence_mapping",
                 "mapping_debug": mapping_debug,
                 "project_relevance": project_relevance,
             }
         )
 
-        if stable_analysis.get("qualification_first_scope_sha256"):
-            row["qualification_first_scope_sha256"] = stable_analysis["qualification_first_scope_sha256"]
+        if qualification_scope:
+            row["qualification_first_scope_sha256"] = qualification_scope
 
         # Keep the legacy text lists for the existing bullet-writing/UI shape,
         # but derive them from canonical requirement rows.
@@ -1935,15 +1947,33 @@ def rank_projects_deterministically(
 
     # Stable near-tie ordering. Rows within five points use evidence-linked
     # tie-breakers rather than the AI's small numeric fluctuations.
-    output = _sort_rows_with_near_ties(output)
+    if qualification_scope:
+        output.sort(key=lambda row: (_qualification_points(row, set()), _ranking_tiebreak_tuple(row)),
+                    reverse=True)
+    else:
+        output = _sort_rows_with_near_ties(output)
 
     return output, {
-        "ranking_version": PROJECT_RANKING_VERSION,
+        "ranking_version": ranking_version,
         "near_tie_margin": NEAR_TIE_MARGIN,
         "evidence_mapping_version": EVIDENCE_MAPPING_VERSION,
         "candidate_profile": profile,
         "projects": debug_rows,
     }
+
+
+def _qualification_points(row, covered):
+    by_requirement = {}
+    for match in row.get("requirement_matches", ()):
+        rid, lane = match.get("requirement_id"), match.get("importance")
+        if not rid or rid in covered or lane not in _IMPORTANCE_POINTS:
+            continue
+        prior_lane, prior_points = by_requirement.get(rid, (lane, 0.0))
+        if prior_lane != lane:
+            raise ValueError("A qualification requirement has conflicting project coverage lanes")
+        by_requirement[rid] = (lane, max(prior_points, float(match.get("coverage_points") or 0)))
+    return tuple(sum(points for lane, points in by_requirement.values() if lane in lanes)
+                 for lanes in (_HARD_LANES, {"preferred"}, {"supporting"}))
 
 
 def select_complementary_projects(
@@ -1953,6 +1983,10 @@ def select_complementary_projects(
     competition_trace: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Greedily select a stable project set with unique-coverage bonuses."""
+    scopes = {row.get("qualification_first_scope_sha256") for row in ranked_rows}
+    qualification_scope = any(scopes)
+    if qualification_scope and len(scopes) != 1:
+        raise ValueError("Cannot select projects from different qualification scopes")
     remaining = [deepcopy(row) for row in ranked_rows]
     selected: list[dict[str, Any]] = []
     covered_requirements: set[str] = set()
@@ -2004,6 +2038,11 @@ def select_complementary_projects(
             reverse=True,
         )
 
+        if qualification_scope:
+            near_tied = sorted(candidates, key=lambda item: (
+                _qualification_points(item[0], covered_requirements),
+                _qualification_points(item[0], set()), _ranking_tiebreak_tuple(item[0]), item[1],
+            ), reverse=True)
         chosen, selection_score, unique_bonus, overlap_penalty = near_tied[0]
         if competition_trace is not None:
             tie_positions = {item[0].get("project_id"): position
@@ -2551,7 +2590,7 @@ def build_project_selection_preview(
         )
 
     fingerprint_payload = {
-        "ranking_version": PROJECT_RANKING_VERSION,
+        "ranking_version": ranking_debug["ranking_version"],
         "evidence_mapping_version": EVIDENCE_MAPPING_VERSION,
         "selected_count": bounded_count,
         "candidate_profile_fingerprint": (ranking_debug.get("candidate_profile", {}) or {}).get("fingerprint", ""),
@@ -2747,6 +2786,7 @@ def _frozen_baseline_skill_match(skill_key: str, requirement: dict[str, Any]) ->
 def _skill_requirement_relevance(
     skill: str,
     requirements: dict[str, dict[str, Any]],
+    *, qualification_first=True,
 ) -> tuple[int, bool, bool, list[str], list[dict[str, Any]]]:
     """Score one evidence-supported skill against canonical JD requirements.
 
@@ -2765,7 +2805,7 @@ def _skill_requirement_relevance(
 
     for requirement_id, requirement in requirements.items():
         importance = _normalise_key(requirement.get("importance"))
-        if importance not in _IMPORTANCE_POINTS:
+        if qualification_first and importance not in _IMPORTANCE_POINTS:
             continue
         decision = match_requirement_to_candidate(
             requirement=requirement,
@@ -2847,7 +2887,7 @@ def _skill_requirement_relevance(
             strategy = "unrecognised_explicit_skill_tokens"
             capability_id = ""
 
-        if importance == "supporting":
+        if qualification_first and importance == "supporting":
             relevance = {"direct": 2, "transferable": 1, "weak": 0}[label]
         best = max(best, relevance)
         matched_ids.append(requirement_id)
@@ -2933,6 +2973,8 @@ def build_deterministic_skills_result(
         raise ValueError(
             "Phase 6B Skills ranking requires stable_analysis.canonical_requirements."
         )
+    qualification_scope = bool(stable_analysis.get("qualification_first_scope_sha256"))
+    skill_version = QUALIFICATION_SKILL_RANKING_VERSION if qualification_scope else SKILL_RANKING_VERSION
 
     selected_projects = [
         project
@@ -2970,7 +3012,7 @@ def build_deterministic_skills_result(
             preferred_match,
             requirement_ids,
             match_details,
-        ) = _skill_requirement_relevance(candidate["skill"], requirements)
+        ) = _skill_requirement_relevance(candidate["skill"], requirements, qualification_first=qualification_scope)
 
         source_count = len(candidate["sources"])
         evidence_strength = min(
@@ -3022,7 +3064,7 @@ def build_deterministic_skills_result(
                     resume_support=candidate["resume_support"],
                     selected_project_support=candidate["selected_project_support"],
                 ),
-                "ranking_version": SKILL_RANKING_VERSION,
+                "ranking_version": skill_version,
             }
         )
 
@@ -3075,7 +3117,7 @@ def build_deterministic_skills_result(
     result["skill_lines"] = skill_lines
     result["skill_priorities"] = selected_rows
     result["deterministic_skill_ranking"] = rows
-    result["skill_ranking_version"] = SKILL_RANKING_VERSION
+    result["skill_ranking_version"] = skill_version
     result["skill_selection_owner"] = "python_canonical_supported_evidence_pool"
     result["project_identity_version"] = PROJECT_IDENTITY_VERSION
     result["selected_project_identity_debug"] = (
