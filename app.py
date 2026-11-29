@@ -7646,6 +7646,7 @@ elif page == "Application Sessions":
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=preview_projects_fit,
+                                stable_analysis=report.get("stable_analysis"),
                             )
                         except ValueError as adaptive_error:
                             adaptive_selection_valid = False
@@ -8362,6 +8363,7 @@ elif page == "Application Sessions":
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
                                 fit_projects=projects_for_fit,
+                                stable_analysis=report.get("stable_analysis"),
                             )
 
                         fit_max_bullets_per_project = (

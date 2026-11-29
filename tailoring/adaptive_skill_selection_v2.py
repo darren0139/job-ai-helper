@@ -10,8 +10,9 @@ from copy import deepcopy
 from typing import Any
 
 from tailoring.skill_project_support import reconcile_skill_project_support
+from tailoring.skill_selection_relevance import recognize_skill_relevance
 
-POLICY_VERSION = "adaptive-skill-fit-selection-v2.1"
+POLICY_VERSION = "adaptive-skill-fit-selection-v2.2"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
 MAX_PRESERVE_SUPPORTED = 256  # finite fit-input bound, not a final résumé target
@@ -128,6 +129,7 @@ def apply_adaptive_skill_selection(
     mode: str = "legacy",
     selected_keys: list[str] | None = None,
     fit_projects: dict[str, Any] | None = None,
+    stable_analysis: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Copy-and-reselect saved deterministic candidates; no inference or scorer work.
 
@@ -136,15 +138,20 @@ def apply_adaptive_skill_selection(
     mode, keys = normalise_adaptive_fit_settings(mode, selected_keys)
     if mode == "legacy" or not skills:
         return deepcopy(skills)
-    ranked = _ranking(skills)
+    frozen_ranking = skills.get("adaptive_fit_original_skill_ranking", skills.get("deterministic_skill_ranking"))
+    source = {**skills, "deterministic_skill_ranking": frozen_ranking}
+    ranked = _ranking(source)
     if not ranked:
         raise ValueError("No saved deterministic ranking; generate Skills before Adaptive fit")
     if fit_projects is not None and skills.get("selected_project_identity_debug"):
-        ranked = reconcile_skill_project_support(skills, fit_projects)
+        ranked = reconcile_skill_project_support(source, fit_projects)
+    if stable_analysis and stable_analysis.get("canonical_requirements"):
+        ranked = recognize_skill_relevance(ranked, stable_analysis)
     chosen = _selected_rows(ranked, mode, keys)
     if not chosen:
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)
+    out["adaptive_fit_original_skill_ranking"] = deepcopy(frozen_ranking)
     out["deterministic_skill_ranking"] = ranked
     selected_keys_set = {_key(r.get("skill_key") or r["skill"]) for r in chosen}
     original_categories = [
