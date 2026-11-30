@@ -94,7 +94,48 @@ def streamlit_harness():
         render_comparison(st, comparison(), current, key=scope)
 
 
+def saved_panel_harness():
+    import streamlit as st
+
+    from tailoring.phase9f_base_final_aggregate_ui import render_saved_comparison
+
+    render_saved_comparison(st, application_id=158, generation_id=None, generation={},
+                            execution=None, decision=None, baseline_report=None, raw_jd='',
+                            native_score=None, repo_root='.')
+
+
 class AggregateTests(TestCase):
+    def test_saved_panel_opens_on_first_render(self):
+        at = AppTest.from_function(saved_panel_harness).run()
+        self.assertFalse(at.exception)
+        self.assertTrue(at.expander[0].proto.expanded)
+        self.assertEqual(at.info[0].value, 'The selected application has no matching saved fitting generation.')
+
+    def test_historical_panel_reuses_only_the_saved_fit_for_the_same_decision(self):
+        from tailoring.phase9f_base_final_aggregate_ui import render_historical_comparison
+
+        valid = {'application_id': 158, 'generation_id': GID, 'phase9e_decision_fingerprint': 'owner',
+                 'fit_result': {'fit_one_page': True}}
+        workspace = {'browsable_versions': [
+            {**valid, 'application_id': 23},
+            {**valid, 'phase9e_decision_fingerprint': 'prior-base'},
+            {**valid, 'fit_result': {'fit_one_page': False}},
+            valid,
+        ]}
+        args = {'application_id': 158, 'decision': {'decision_fingerprint': 'owner'},
+                'workspace': workspace, 'baseline_report': {}, 'raw_jd': JD, 'repo_root': Path('.')}
+        with (patch('database.phase9f_tailoring_execution_manager.get_phase9f_tailoring_execution',
+                    return_value={'execution_fingerprint': 'exact'}) as owner,
+              patch('tailoring.phase9f_base_final_aggregate_ui.render_saved_comparison') as render):
+            st = Mock()
+            render_historical_comparison(st, **args)
+            owner.assert_called_once_with(158, generation_id=GID)
+            self.assertIs(render.call_args.kwargs['generation'], valid)
+            self.assertIsNone(render.call_args.kwargs['native_score'])
+            render.reset_mock()
+            render_historical_comparison(st, **{**args, 'decision': {'decision_fingerprint': 'other'}})
+            render.assert_not_called()
+
     def test_unique_scopes_use_shared_max_weight_and_keep_all_actual_wording(self):
         base, final = documents()
         projects, report = ranking()
@@ -255,9 +296,15 @@ class AggregateTests(TestCase):
         self.assertEqual(expected_native, [['51'], ['51'], ['+0']])
         self.assertEqual(metrics('Project total points'), ['23.000', '19.000'])
         self.assertIn('**14.000 pts**', [node.value for node in at.markdown])
-        use('Legacy Tool').check().run()
+        removed = 'Legacy Tool — Removed from Final Tailored'
+        added = 'Status Monitor — Added in Final Tailored'
+        self.assertFalse(use(removed).value)
+        self.assertFalse(use(added).value)
+        use(removed).check().run()
         self.assertEqual(metrics('Selected Base points'), ['23.000'])
         self.assertIn('Not in Final Tailored', [node.value for node in at.caption])
+        self.assertIn('Removed from Final Tailored · Project point change -14.000',
+                      [node.value for node in at.caption])
         self.assertEqual(native(), expected_native)
         use('Clear all', 'button').click().run()
         self.assertEqual(metrics('Selected Base points'), [])
@@ -266,14 +313,14 @@ class AggregateTests(TestCase):
         self.assertEqual(metrics('Project total points'), ['23.000', '19.000', '14.000', '0.000', '0.000', '0.000'])
         self.assertIn('Not in Selected Base', [node.value for node in at.caption])
         at.selectbox[0].select('App 23 next').run()
-        self.assertFalse(use('Legacy Tool').value)
+        self.assertFalse(use(removed).value)
         at.selectbox[0].select('App 158 first').run()
-        self.assertFalse(use('Legacy Tool').value)
+        self.assertFalse(use(removed).value)
         at.selectbox[0].select('App 23 first').run()
-        self.assertTrue(use('Legacy Tool').value)
+        self.assertTrue(use(removed).value)
         use('Open evidence').uncheck().run()
         use('Open evidence').check().run()
-        self.assertTrue(use('Legacy Tool').value)
+        self.assertTrue(use(removed).value)
         self.assertFalse(at.exception)
 
     def test_equal_total_keeps_required_loss_visible(self):

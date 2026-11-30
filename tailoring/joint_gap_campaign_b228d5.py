@@ -8,7 +8,7 @@ import json
 import re
 from time import perf_counter
 
-VERSION = 'b228d5-native-gap-layout-campaign-v1.2'
+VERSION = 'b228d5-native-gap-layout-campaign-v1.3'
 INITIAL_REQUESTS = 9
 MAX_REQUESTS = 15
 SPACE_REINVEST_THRESHOLD_PT = 27.0
@@ -46,6 +46,15 @@ def _gap_hits(text, meta, requirements):
         label=str(req.get('match_label') or 'none').lower()
         imp=str(req.get('importance') or '').lower()
         if not rid or label not in ('none','weak','transferable') or imp not in HARD|{'preferred','supporting'}: continue
+        from analysis_stability.b229_recognition import evaluate, evidence_requirement
+
+        scoped = evidence_requirement(req)
+        if scoped:
+            hit = evaluate(scoped, text)
+            if hit and RANK[hit[0]] > RANK[label]:
+                hits.append({'requirement_id': rid, 'importance': imp, 'incumbent_label': label,
+                             'reasons': ['scoped_activity_witness:' + hit[1]]})
+            continue
         focus=' '.join(str(req.get(k) or '') for k in ('text','atomic_focus','parent_text'))
         reasons=[]
         if rid in (meta.get('supported_requirement_ids') or []): reasons.append('saved_link_to_current_gap')
@@ -89,6 +98,7 @@ def propose(source, fit, requirements, settings, *, extended=False):
     # Keep every exact native witness, first bullet, and saved protected bullet.
     witnesses={str(e.get('text') or '').strip() for r in requirements if str(r.get('match_label') or 'none').lower()!='none' for e in r.get('evidence') or [] if isinstance(e,dict)}
     donors=[]; additions=[]; diag=[]; candidates=[]
+    already_visible = fused_withheld = 0
     def candidate(kind,p=projects,s=skills,h=header,**details):
         c={'strategy':kind,'projects':p,'skills':s,'header_layout':h,**details}
         c['signature']=_signature(c); return c
@@ -98,8 +108,12 @@ def propose(source, fit, requirements, settings, *, extended=False):
                 if j==0 or len(md)<2 or t in witnesses or m.get('protect_during_fitting') or m.get('protected_requirement_ids') or m.get('unique_required_core_count') or any(coverage[x]<2 for x in m.get('supported_requirement_ids') or []): continue
                 donors.append((float(m.get('evidence_value') or 0),-len(t),i,t))
             for t,m in _meta(source_map[_id(row)]).items():
-                if t in md or any(t in other for other in current_meta): continue
-                if m.get('fusion_source_count',1) not in (None,1): continue
+                if t in md or any(t in other for other in current_meta):
+                    already_visible += 1
+                    continue
+                if m.get('fusion_source_count',1) not in (None,1):
+                    fused_withheld += 1
+                    continue
                 hits=_gap_hits(t,m,requirements)
                 diag.append({'project':_id(row),'bullet':t,'gap_hits':hits,'status':'shortlisted' if hits else 'no_retrieval_signal'})
                 if hits:
@@ -154,10 +168,11 @@ def propose(source, fit, requirements, settings, *, extended=False):
     eligible={_key(x) for x in selection.get('restoration_eligible_skill_keys') or []}
     protected={_key(x) for x in selection.get('protected_skill_keys') or []}
     skill_trials=[]
+    restorable_skills = [k for k in eligible - present if k in ranking
+                         and int(ranking[k].get('selection_relevance_band') or 0) >= 2 and ranking[k].get('category')]
     if not locked_skills:
-        for key in sorted(eligible-present,key=lambda k:(-float(ranking.get(k,{}).get('deterministic_priority_score') or 0),k)):
-            r=ranking.get(key)
-            if not r or int(r.get('selection_relevance_band') or 0)<2 or not r.get('category'): continue
+        for key in sorted(restorable_skills, key=lambda k:(-float(ranking[k].get('deterministic_priority_score') or 0),k)):
+            r=ranking[key]
             s=deepcopy(skills); line=next((x for x in s['skill_lines'] if x['category']==r['category']),None)
             if line is None:s['skill_lines'].append({'category':r['category'],'items':[r['skill']]})
             else:line['items'].append(r['skill'])
@@ -192,15 +207,31 @@ def propose(source, fit, requirements, settings, *, extended=False):
             *_,i,t,hits=found
             d=next((x for x in donors if x[2]==i),None); p=changed(i,t,d)
             if p:family_first.append(candidate('exchange_gap_bullet' if d else 'restore_gap_bullet',p=p,bullet_added=t,bullet_removed=d[3] if d else None,bullet_project=_id(rows[i]),gap_hits=hits))
-    for c in [*family_first[:2],*combined[:1],*layout,*family_first[2:],*skill_trials,*candidates,*combined]:
-        if c['signature']!=baseline:distinct.setdefault(c['signature'],c)
+    ordered = [*family_first[:2], *combined[:1], *layout, *family_first[2:], *skill_trials, *candidates, *combined]
+    baseline_duplicates = sum(c['signature'] == baseline for c in ordered)
+    for c in ordered:
+        if c['signature'] != baseline:
+            distinct.setdefault(c['signature'], c)
+    repeated = len(ordered) - len(distinct) - baseline_duplicates
     cap=48
     if extended:
         cap=64
         # Reserve room for alternate donors even when the original pool is full.
         distinct=dict(list(distinct.items())[:48])
         for c in alternate:distinct.setdefault(c['signature'],c)
-    return list(distinct.values())[:cap], {'missed_bullets':diag,'donor_count':len(donors),'shortlisted_additions':len(additions),'candidate_count':len(distinct),'candidate_pool_cap':cap,'alternate_donor_count':len(alternate),'retrieval_is_not_native_credit':True}
+    return list(distinct.values())[:cap], {
+        'missed_bullets': diag, 'donor_count': len(donors), 'shortlisted_additions': len(additions),
+        'candidate_count': len(distinct), 'candidate_pool_cap': cap, 'alternate_donor_count': len(alternate),
+        'source_bullet_count': sum(len(row['draft_bullets']) for row in originals),
+        'already_visible_source_bullets': already_visible, 'fused_source_bullets_withheld': fused_withheld,
+        'bullet_addition_limit': 12, 'pre_dedup_candidate_entries': len(ordered),
+        'incumbent_signature_duplicates': baseline_duplicates, 'repeated_candidate_entries': repeated,
+        'candidate_families': dict(Counter(c['strategy'] for c in distinct.values())),
+        'ranked_skill_count': len(ranking), 'eligible_skill_count': len(eligible),
+        'present_skill_count': len(present), 'restorable_ranked_skills': len(restorable_skills),
+        'proposed_skill_trials': len(skill_trials), 'project_substitution_generated': False,
+        'retrieval_is_not_native_credit': True,
+    }
 
 
 def _geometry(fit):
@@ -248,16 +279,33 @@ def _requirement_deltas(before,after):
 
 
 def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MAX_REQUESTS):
-    """Preserve the initial search, then reinvest verified space if improved.
+    """Review bounded candidates while the live adapter owns exact adoption.
 
-    No live adoption; at most 15 requests, three per round. A same-score
-    source-backed addition is a content expansion, not a scoring improvement.
+    Historical shortlist settings keep the original rounds and stop policy.
+    Complete screening can also use verified neutral layout frontiers.
     """
-    from tailoring.portfolio_quality_v312b14 import _docx_authority,_score_receipt,native_floors
+    from tailoring.b228_base_preservation import compare_native_evidence, compare_phase8_to_base
+    from tailoring.phase9f_v361_approval_floor import assess_phase9f_approval_floor
+    from tailoring.portfolio_quality_v312b14 import _docx_authority, _score_receipt
     from resume_builder.docx_projects_skills_replacer import count_pdf_pages
     from docx import Document
-    limit=max(1,min(int(limit),MAX_REQUESTS)); started=perf_counter()
-    receipt={'version':VERSION,'status':'hold_incumbent','render_request_limit':limit,'initial_request_limit':min(INITIAL_REQUESTS,limit),'probes':[],'rounds':[],'best_feasible':None,'review_only':True,'scorer_modified':False}
+    complete = settings.get("joint_screening_mode") == "complete"
+    started = perf_counter()
+    if complete:
+        from tailoring.b228h_candidate_search import VERSION as complete_version, propose_complete
+
+        limit = max(1, min(int(limit), 200))
+        initial = max(1, min(int(settings.get("joint_initial_render_limit", limit)), limit))
+        elapsed_limit = float(settings.get("joint_elapsed_limit_seconds", 240))
+    else:
+        limit = max(1, min(int(limit), MAX_REQUESTS))
+        initial = min(INITIAL_REQUESTS, limit)
+    receipt={'version':complete_version if complete else VERSION,'status':'hold_incumbent','render_request_limit':limit,'initial_request_limit':initial,'probes':[],'rounds':[],'best_feasible':None,'review_only':True,'scorer_modified':False}
+    if complete:
+        receipt.update(screening_mode="complete", elapsed_limit_seconds=elapsed_limit,
+                       cheap_evaluation_count=0, constructed_candidate_count=0, actual_renders=0,
+                       native_verifications=0, candidate_cache_hits=0, render_cache_hits=0,
+                       render_cache_measurement_available=True)
     def bound(f):
         authority_ok=bool(_docx_authority(f))
         pages=count_pdf_pages(f['pdf_path'])
@@ -266,8 +314,13 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             raise ValueError('native_document_authority_failed')
         if _geometry(f) is None:raise ValueError('native_geometry_unavailable_or_outside_body')
         doc=Path(f['docx_path']);digest=sha256(doc.read_bytes()).hexdigest()
+        if complete:
+            receipt['native_verifications'] += 1
         v=verify(f);s=_score_receipt(v)
-        if not s or (v.get('document_analysis') or {}).get('final_document_sha256')!=digest or s['claim_review_required_count']!=0:raise ValueError('phase8_identity_or_claim_gate')
+        if not s or (v.get('document_analysis') or {}).get('final_document_sha256')!=digest:
+            raise ValueError('phase8_identity_or_claim_gate')
+        if s['claim_review_required_count'] != 0:
+            raise ValueError('candidate_claim_review_required' if complete else 'phase8_identity_or_claim_gate')
         b=bonus(v,f)
         if b.get('status')!='verified' or b.get('after_docx_sha256')!=digest:
             receipt.setdefault('bonus_gate_diagnostics',[]).append({
@@ -288,52 +341,176 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             if l['status']!=r['status']:return False
             if l['status']=='applicable' and (l['available_units']!=r['available_units'] or r['after_units']+1e-8<l['after_units']):return False
         return True
-    def rank(f,s):
-        rows=s['requirements'].values();hard=sum(RANK.get(r['label'],-1)*10+r['strength'] for r in rows if r['importance'] in HARD)
-        other=sum(RANK.get(r['label'],-1)*10+r['strength'] for r in rows if r['importance'] in {'preferred','supporting'})
-        sk=f.get('tailored_skills_used') or {}; rm={_key(r.get('skill')):r for r in sk.get('deterministic_skill_ranking') or []}; quality=sum(int(rm.get(_key(x),{}).get('selection_relevance_band') or 0) for _,items in _skill_lines(sk) for x in items)
-        return (s['score'],hard,other,quality,_bullet_count(f),round(_geometry(f),1))
-    try: basev,bases,baseb,basehash=bound(incumbent_fit)
-    except Exception as exc:receipt['stop_reason']='incumbent_gate:'+str(exc);return receipt
-    current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(current,cs);receipt['incumbent_rank']=best_rank;receipt['incumbent_docx_sha256']=basehash
+    def rank(s):
+        rows = s['requirements'].values()
+        hard = sum(RANK.get(r['label'], -1) * 10 + r['strength'] for r in rows if r['importance'] in HARD)
+        other = sum(RANK.get(r['label'], -1) * 10 + r['strength']
+                    for r in rows if r['importance'] in {'preferred', 'supporting'})
+        return (s['score'], hard, other)
+    try:
+        basev,bases,baseb,basehash=bound(incumbent_fit)
+    except Exception as exc:
+        receipt['stop_reason'] = 'verification_or_artifact_integrity_failure' if complete else 'incumbent_gate:'+str(exc)
+        receipt["incumbent_gate_detail"] = str(exc)
+        return receipt
+    current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs)
+    receipt['incumbent_rank']=best_rank
+    receipt['incumbent_docx_sha256']=basehash
+    receipt['normal_fit_vs_selected_base'] = compare_phase8_to_base(basev)
+    receipt['incumbent_search_eligible'] = True
+    pending_complete = {}
+    last_frontier = None
+    evaluated = {}
+    if complete and (settings.get("joint_source_pool") or {}).get("base_sha256") != baseb.get("before_docx_sha256"):
+        receipt["stop_reason"] = "verification_or_artifact_integrity_failure"
+        return receipt
     while len(receipt['probes'])<limit:
-        extended=len(receipt['probes'])>=INITIAL_REQUESTS
-        if extended and best_rank<=tuple(receipt['incumbent_rank']):
+        if complete and perf_counter() - started >= elapsed_limit:
+            receipt["stop_reason"] = "elapsed_time_budget_exhausted"
+            break
+        extended=len(receipt['probes'])>=(initial if complete else INITIAL_REQUESTS)
+        if not complete and extended and best_rank<=tuple(receipt['incumbent_rank']):
             receipt['stop_reason']='initial_search_no_verified_improvement';break
-        reqs=cv['after_stable_analysis']['canonical_requirements']; proposals,diagnostic=propose(source_projects,current,reqs,settings,extended=extended)
-        pending=[c for c in proposals if c['signature'] not in seen]
-        size=min(3,limit-len(receipt['probes']))
-        wave=_continuation_wave(pending,_geometry(current),size) if extended else pending[:size]
-        receipt['rounds'].append({'index':len(receipt['rounds'])+1,'stage':'space_reinvestment' if extended else 'initial_search','diagnostic':diagnostic,'unseen_candidates':len(pending),'incumbent_free_pt':_geometry(current),'selected_strategies':[c['strategy'] for c in wave]})
-        if not wave:receipt['stop_reason']='no_unseen_eligible_candidates';break
-        winner=None
+        size = min(3, limit - len(receipt["probes"]))
+        if complete and not extended:
+            size = min(size, initial - len(receipt["probes"]))
+        if complete:
+            diagnostic = {}
+            if current is not last_frontier:
+                proposals, diagnostic = propose_complete(
+                    settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
+                    basev["selected_base_analysis"]["stable_analysis"], settings)
+                last_frontier = current
+                receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
+                receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
+                receipt.setdefault("initial_pool", diagnostic)
+                # Reuse verdicts for visited signatures and carry unexplored
+                # moves into later rounds, including across a layout frontier.
+                unseen = {}
+                for candidate in proposals:
+                    key = candidate["signature"]
+                    if key in evaluated:
+                        receipt["candidate_cache_hits"] += 1
+                    else:
+                        unseen[key] = candidate
+                pending_complete = {**unseen, **{key: c for key, c in pending_complete.items() if key not in unseen}}
+            pending = list(pending_complete.values())
+            wave = pending[:size]
+            callback = settings.get("joint_search_progress")
+            if callback and diagnostic:
+                callback(f'Joint optimization: screened {diagnostic["counts"]["skills"]["total"]} skills and '
+                         f'{diagnostic["counts"]["bullets"]["total"]} bullets. '
+                         f'{len(pending)} distinct candidates queued, {len(evaluated)} evaluated.')
+        else:
+            reqs=cv['after_stable_analysis']['canonical_requirements']; proposals,diagnostic=propose(source_projects,current,reqs,settings,extended=extended)
+            pending=[c for c in proposals if c['signature'] not in seen]
+            wave=_continuation_wave(pending,_geometry(current),size) if extended else pending[:size]
+        receipt['rounds'].append({'index':len(receipt['rounds'])+1,'stage':'space_reinvestment' if extended else 'initial_search',
+            'diagnostic':({key: value for key, value in diagnostic.items() if key not in {"skills", "bullets", "projects"}} if complete else diagnostic),
+            'unseen_candidates':len(pending),'incumbent_free_pt':_geometry(current),'selected_strategies':[c['strategy'] for c in wave]})
+        if not wave:
+            receipt["stop_reason"] = (("candidate_space_exhausted" if evaluated else "no_promising_candidates")
+                                      if complete else "no_unseen_eligible_candidates")
+            break
+        winner = neutral = None
         for c in wave:
+            if complete and perf_counter() - started >= elapsed_limit:
+                receipt["stop_reason"] = "elapsed_time_budget_exhausted"
+                break
             seen.add(c['signature']);p={k:v for k,v in c.items() if k not in ('projects','skills')};receipt['probes'].append(p)
+            if complete:
+                pending_complete.pop(c["signature"])
+                evaluated[c["signature"]] = p
             try:
                 f=render(c['projects'],c['skills'],c['header_layout'])
+                if complete:
+                    for target, metric in (("actual_renders", "candidate_states_rendered"),
+                                           ("render_cache_hits", "render_cache_hits")):
+                        if type(f.get(metric)) is int:
+                            receipt[target] += f[metric]
+                        else:
+                            receipt["render_cache_measurement_available"] = False
+                    p["rendered_docx_sha256"] = sha256(Path(f["docx_path"]).read_bytes()).hexdigest()
+                    p["pages"] = count_pdf_pages(f["pdf_path"])
                 v,s,b,digest=bound(f)
+                if complete and any(v.get(key) != basev.get(key) for key in ("application_id", "generation_id")):
+                    raise ValueError("live_phase8_document_identity_failed")
                 if _project_signature(f.get('tailored_projects_used') or {})!=_project_signature(c['projects']) or _skill_lines(f.get('tailored_skills_used') or {})!=_skill_lines(c['skills']):raise ValueError('requested_candidate_not_exactly_retained')
                 if f.get('project_header_layout_used')!=c['header_layout']:raise ValueError('requested_header_not_retained')
-                for baseline in (basev,cv):
-                    ok,reason,details=native_floors(baseline,v)
-                    if not ok:raise ValueError(reason)
-                for left in (bases,cs):
-                    for rid,r in left['requirements'].items():
-                        rr=s['requirements'][rid]
-                        if r['importance'] in {'preferred','supporting'} and (RANK.get(rr['label'],-1)<RANK.get(r['label'],-1) or rr['strength']<r['strength']):raise ValueError('preferred_or_supporting_regression:'+rid)
-                if not bonus_safe(baseb,b) or not bonus_safe(cb,b):raise ValueError('native_bonus_regression')
-                candidate_rank=rank(f,s);p.update(status='verified_feasible',rank=candidate_rank,native=details,docx_sha256=digest,pdf_sha256=sha256(Path(f['pdf_path']).read_bytes()).hexdigest(),unused_bottom_body_pt=_geometry(f),bonus_lanes=b['lanes'])
+                after = v['after_stable_analysis']
+                normal = compare_native_evidence(basev['after_stable_analysis'], after)
+                previous = compare_native_evidence(cv['after_stable_analysis'], after)
+                selected = compare_phase8_to_base(v)
+                floor = assess_phase9f_approval_floor(v, generation_id=f.get('generation_id') or v.get('generation_id'),
+                                                      docx_sha256=digest)
+                p.update(normal_fit_comparison=normal, round_comparison=previous,
+                         selected_base_comparison=selected, final_approval_floor=floor)
+                if not bonus_safe(baseb,b):
+                    raise ValueError('native_bonus_regression')
+                if complete:
+                    p["native_component_scores"] = {key: after[key] for key in
+                        ("deterministic_alignment_score", "required_core_coverage_score", "evidence_strength_score")
+                        if key in after}
+                    p["retained_skills"] = _skill_lines(f["tailored_skills_used"])
+                    p["retained_projects"] = _project_signature(f["tailored_projects_used"])
+                if (complete and normal["status"] in {"equivalent", "improved"}
+                        and previous["status"] == "equivalent" and bonus_safe(cb, b)
+                        and _geometry(f) > _geometry(current) + 1
+                        and (neutral is None or _geometry(f) > _geometry(neutral[0]))):
+                    neutral = (f, v, s, b)
+                if normal['status'] != 'improved':
+                    raise ValueError('normal_fit:' + normal['reason'])
+                if selected['status'] == 'unavailable':
+                    raise ValueError('selected_base:' + selected['reason'])
+                eligible = selected['status'] == 'improved' and floor['ready']
+                candidate_rank=rank(s)
+                p.update(status='verified_feasible' if eligible else 'verified_intermediate',
+                         reason='clears_both_document_comparisons' if eligible else
+                                'selected_base:' + selected['reason'] if selected['status'] != 'improved' else floor['reason'],
+                         rank=candidate_rank, native={'incumbent': normal['before_score'],
+                                                      'challenger': normal['after_score'],
+                                                      'score_delta': normal['score_delta'],
+                                                      'claim_reviews': s['claim_review_required_count']}, docx_sha256=digest,
+                         pdf_sha256=sha256(Path(f['pdf_path']).read_bytes()).hexdigest(),
+                         unused_bottom_body_pt=_geometry(f), bonus_lanes=b['lanes'])
                 p.update(requirement_deltas_from_baseline=_requirement_deltas(bases,s),requirement_deltas_from_round_incumbent=_requirement_deltas(cs,s),project_bullet_count=_bullet_count(f),skill_count=sum(len(items) for _,items in _skill_lines(f.get('tailored_skills_used') or {})),skill_category_count=len(_skill_lines(f.get('tailored_skills_used') or {})),space_consumed_vs_round_incumbent_pt=round(_geometry(current)-_geometry(f),2),content_expansion_without_score_gain=(s['score']==cs['score'] and _bullet_count(f)>_bullet_count(current)))
-                if candidate_rank>best_rank:
-                    best_rank=candidate_rank;winner=(f,v,s,b,p)
-            except Exception as exc:p.update(status='held',reason=str(exc),error_type=type(exc).__name__)
+                best = receipt['best_feasible']
+                if eligible and (best is None or candidate_rank > tuple(best['rank'])):
+                    receipt['best_feasible'] = {**p, 'docx_path': str(Path(f['docx_path']).resolve()),
+                                                'pdf_path': str(Path(f['pdf_path']).resolve())}
+                    receipt['status']='review_available'
+                if previous['status'] == 'improved' and bonus_safe(cb,b) and candidate_rank > best_rank:
+                    best_rank=candidate_rank;winner=(f,v,s,b)
+            except Exception as exc:
+                p.update(status='held',reason=str(exc),error_type=type(exc).__name__)
+                if complete and str(exc) in {"phase8_identity_or_claim_gate", "live_phase8_document_identity_failed",
+                                            "native_bonus_identity_unavailable", "incumbent_artifact_changed"}:
+                    receipt["stop_reason"] = "verification_or_artifact_integrity_failure"
+                    receipt.update(status="hold_incumbent", best_feasible=None)
+                    break
+            finally:
+                if complete:
+                    p["elapsed_seconds"] = round(perf_counter() - started, 3)
+        if complete and receipt.get("stop_reason"):
+            break
         if winner:
             stagnant=0
-            current,cv,cs,cb,p=winner;receipt['best_feasible']={**p,'docx_path':str(Path(current['docx_path']).resolve()),'pdf_path':str(Path(current['pdf_path']).resolve())};receipt['status']='review_available'
+            current,cv,cs,cb=winner
+        elif complete:
+            if neutral:
+                current,cv,cs,cb=neutral
+                receipt["neutral_frontiers_explored"] = receipt.get("neutral_frontiers_explored", 0) + 1
         else:
             stagnant+=1
             if stagnant>=2:
                 receipt['stop_reason']='two_rounds_without_strict_improvement';break
-    receipt.setdefault('stop_reason','render_request_limit_reached');receipt['elapsed_seconds']=round(perf_counter()-started,3)
-    receipt['render_requests_used']=len(receipt['probes']);receipt['space_reinvestment_requests']=sum(len(r['selected_strategies']) for r in receipt['rounds'] if r['stage']=='space_reinvestment')
+    receipt.setdefault('stop_reason', 'render_budget_exhausted' if complete else 'render_request_limit_reached')
+    receipt['elapsed_seconds']=round(perf_counter()-started,3)
+    receipt['render_requests_used']=len(receipt['probes'])
+    if complete:
+        receipt["challenger_native_verifications"] = max(0, receipt["native_verifications"] - 1)
+        receipt["verified_feasible_candidates"] = sum(p["status"] == "verified_feasible" for p in receipt["probes"])
+        receipt["distinct_rendered_candidate_count"] = len(evaluated)
+        receipt["unexplored_shortlist_count"] = len(pending_complete)
+    receipt['space_reinvestment_requests']=sum(len(r['selected_strategies']) for r in receipt['rounds'] if r['stage']=='space_reinvestment')
     return receipt

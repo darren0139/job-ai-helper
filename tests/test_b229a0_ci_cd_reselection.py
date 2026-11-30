@@ -3,7 +3,7 @@ from copy import deepcopy
 import unittest
 
 from analysis_stability import stable_evidence_scoring as s
-from tailoring.phase9f_scoring_policy_registry_v312b2190 import B219C, B229A0, policy_path
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import B219C, B229A0, DEFAULT_NATIVE_SCORER, policy_path
 
 REQ = 'Support CI/CD, automation, and cloud data platform activities'
 BULLET = 'Automated frontend builds, backend tests, GHCR image publishing, and Trivy security scans with GitHub Actions; added Prometheus metrics, alerts, and Grafana dashboards.'
@@ -74,7 +74,7 @@ class CiCdReselection(unittest.TestCase):
             self.assertEqual(len(rows),1)
             self.assertEqual(rows[0]['match_label'],'direct')
             self.assertEqual(rows[0]['evidence'][0]['text'],BULLET)
-            self.assertEqual(result['scoring_version'],B229A0)
+            self.assertEqual(result['scoring_version'],DEFAULT_NATIVE_SCORER)
             self.assertEqual(result['native_ci_cd_reselection_b229a0']['selection_count'], int(with_skill))
         self.assertEqual(policy_path(B219C,B229A0),(B219C,B229A0))
 

@@ -20,12 +20,22 @@ B222D1 = B219B + '-' + GENERAL_SOFTWARE_TESTING_VERSION
 APPLICATION_DEVELOPMENT_VERSION = 'v312b219c-application-development-v1'
 B219C = B222D1 + '-' + APPLICATION_DEVELOPMENT_VERSION
 B229A0 = B219C + '-v312b229a0-ci-cd-single-witness-v1'
-POLICY_ONLY_EDGES = frozenset({(B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0)})
+B229A1 = B229A0 + '-v312b229a1-jd-context-v1'
+B229B = B229A1 + '-v312b229b-linux-unix-v1'
+B229C = B229B + '-v312b229c-data-activity-v1'
+B229D = B229C + "-v312b229d-interpersonal-evidence-v1"
+DEFAULT_NATIVE_SCORER = B229D
+ROLLBACK_SCORER = 'stable-evidence-v1.16-phase6d20-v312b219a-software-testing-v1'
+POLICY_ONLY_EDGES = frozenset({
+    (B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0),
+    (B229A1, B229B), (B229B, B229C), (B229C, B229D),
+})
+JD_SCOPE_EDGES = frozenset({(B229A0, B229A1)})
 
 def policy_path(old, new):
     if not isinstance(old,str) or not isinstance(new,str) or old == new:
         return None
-    edges = POLICY_ONLY_EDGES | frozenset((x,B215) for x in LEGACY)
+    edges = POLICY_ONLY_EDGES | JD_SCOPE_EDGES | frozenset((x,B215) for x in LEGACY)
     queue = [(old,)]
     while queue:
         path = queue.pop(0)
@@ -37,6 +47,10 @@ def policy_path(old, new):
                 return extended
             queue.append(extended)
     return None
+
+def changes_jd_scope(path):
+    return bool(path and any(edge in JD_SCOPE_EDGES for edge in zip(path, path[1:])))
+
 
 def needs_exact_recheck(decision, active):
     stable = (decision.get('effective_starting_comparison') or decision.get('comparison') or {}).get('stable_analysis_snapshot') or {}

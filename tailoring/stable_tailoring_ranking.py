@@ -23,6 +23,7 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any, Iterable
 
+from analysis_stability import b229_recognition
 from analysis_stability.stable_evidence_scoring import (
     requirement_is_tailoring_eligible,
 )
@@ -788,6 +789,25 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    scoped = b229_recognition.evidence_requirement(requirement)
+    if scoped:
+        hits = []
+        for record in project_profile.get("evidence_records", []):
+            if record["source"] not in {"resume", "evidence_library"} or record["kind"] not in {"bullet", "impact", "skill", "tool"}:
+                continue
+            hit = b229_recognition.evaluate(scoped, record["text"], experience=record["kind"] in {"bullet", "impact"})
+            if hit:
+                hits.append((hit, record))
+        best = min(hits, key=lambda item: (-b229_recognition.LABEL_ORDER[item[0][0]], item[1]["evidence_id"]),
+                   default=None)
+        label, reason = best[0] if best else ("none", "no_scoped_project_witness")
+        record = best[1] if best else None
+        return label, [record["evidence_id"]] if record else [], [record["text"]] if record else [], {
+            "recognised": True, "family": scoped.kind, "capability_id": None, "rule": reason,
+            "source": "python_b229_single_project_witness",
+            "b229_context": {key: requirement.get(key) for key in ("text", "atomic_focus", "parent_text", "is_atomic")},
+        }
+
     if PROJECT_DEVELOPMENT_ENABLED:
         spec = development.requirement(requirement)
         if spec is not None:
@@ -1100,6 +1120,7 @@ def _apply_deterministic_requirement_overrides(
                if rule_debug.get("application_development_version") else {}),
             **({"technology_evidence_version": rule_debug["technology_evidence_version"]}
                if rule_debug.get("technology_evidence_version") else {}),
+            **({"b229_context": rule_debug["b229_context"]} if rule_debug.get("b229_context") else {}),
             "capability_id": rule_debug.get("capability_id"),
             "capability_taxonomy_version": rule_debug.get(
                 "taxonomy_version"
@@ -1117,6 +1138,11 @@ def _bullet_supports_requirement_match(
     match: dict[str, Any],
 ) -> bool:
     """Return whether one bullet carries the matched requirement capability."""
+    if match.get("b229_context"):
+        spec = b229_recognition.evidence_requirement(match["b229_context"], include_unmarked_data=True)
+        hit = b229_recognition.evaluate(spec, bullet)
+        return bool(hit and b229_recognition.LABEL_ORDER[hit[0]] >=
+                    b229_recognition.LABEL_ORDER.get(match.get("match_label"), 1))
     if match.get("application_development_version") == development.VERSION:
         spec = development.requirement({"text": match.get("requirement_text")})
         return development.evaluate(spec, bullet) is not None
@@ -2825,17 +2851,24 @@ def _skill_requirement_relevance(
         importance = _normalise_key(requirement.get("importance"))
         if qualification_first and importance not in _IMPORTANCE_POINTS:
             continue
-        decision = match_requirement_to_candidate(
-            requirement=requirement,
-            candidate_evidence_text=skill,
-        )
+        scoped = b229_recognition.evidence_requirement(requirement)
+        if scoped:
+            hit = b229_recognition.evaluate(scoped, skill, experience=False)
+            if not hit:
+                continue
+            decision = {"label": hit[0], "b229": True}
+        else:
+            decision = match_requirement_to_candidate(
+                requirement=requirement,
+                candidate_evidence_text=skill,
+            )
         taxonomy_label = decision.get("label")
         # frozen_baseline_exact_selected_skill_v1: The scorer already credited
         # this *exact* skill in the saved initial document. Preserve its JD
         # relevance for Skills selection when an isolated skill/requirement
         # ranking comparison misses a transferable relationship (e.g. cuDF/CUDA).
         # This changes no canonical requirement, match label, or score.
-        if taxonomy_label not in {"direct", "transferable"}:
+        if scoped is None and taxonomy_label not in {"direct", "transferable"}:
             baseline_label = (
                 _frozen_baseline_skill_match(key, requirement)
                 if importance in {"required", "core", "deal_breaker", "preferred"}
@@ -2875,7 +2908,7 @@ def _skill_requirement_relevance(
                 relevance = 2 if importance in {"core", "deal_breaker", "required"} else 1
             else:
                 continue
-            strategy = "phase6d_capability_taxonomy"
+            strategy = scoped.version if scoped else "phase6d_capability_taxonomy"
             capability_id = _clean_text(decision.get("capability_id"))
             overlap = 1.0
         else:

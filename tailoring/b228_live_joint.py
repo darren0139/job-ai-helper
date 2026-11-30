@@ -4,8 +4,9 @@ from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
 
-VERSION = 'b228d6-live-joint-v1'
-LIMITS = {'balanced': 9, 'thorough': 15}
+from tailoring.b228h_settings import CUSTOM_MAXIMUM, EFFORTS, LEGACY_LIMITS as LIMITS
+
+VERSION = 'b228d6-live-joint-v2'
 
 
 def _digest(path):
@@ -35,10 +36,14 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
     incumbent = deepcopy(incumbent_fit)
     receipt = {'version': VERSION, 'effort': effort, 'status': 'hold_incumbent',
                'adopted': False, 'requires_normal_phase8_verification': True}
-    if effort not in LIMITS:
+    complete = settings.get("joint_screening_mode") == "complete"
+    if effort == "fast" or effort not in EFFORTS or (not complete and effort not in LIMITS):
         receipt['reason'] = 'fast_or_unsupported_effort'
         return incumbent, receipt
     if (settings.get('lock_projects') or settings.get('lock_skills')
+            or settings.get('adaptive_projects_mode') == 'manual'
+            or (complete and (settings.get('adaptive_skills_mode') == 'manual'
+                              or (incumbent.get('tailored_skills_used', {}).get('adaptive_fit_selection') or {}).get('mode') == 'manual'))
             or not settings.get('allow_skills_compaction')
             or incumbent.get('margin_compaction_used')
             or incumbent.get('fit_one_page') is not True):
@@ -47,7 +52,10 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
     if campaign is None:
         from tailoring.joint_gap_campaign_b228d5 import review as campaign
     rendered = {}
-    limit = LIMITS[effort]
+    limit = settings.get("joint_max_render_limit", LIMITS.get(effort, 0)) if complete else LIMITS[effort]
+    if type(limit) is not int or not 1 <= limit <= CUSTOM_MAXIMUM:
+        receipt["reason"] = "invalid_joint_render_budget"
+        return incumbent, receipt
     count = 0
     base_id = None
     try:
@@ -69,11 +77,15 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             rendered[identity] = fit
             return deepcopy(fit)
         _progress(progress, 'Joint optimization: verifying the exact fitted incumbent')
+        search_settings = deepcopy(settings)
+        if complete:
+            search_settings["joint_search_progress"] = lambda message: _progress(progress, message)
         result = campaign(source_projects=deepcopy(source_projects),
                           incumbent_fit=deepcopy(incumbent), render=render_trial,
-                          verify=verify, bonus=bonus, settings=deepcopy(settings), limit=limit)
+                          verify=verify, bonus=bonus, settings=search_settings, limit=limit)
         receipt['campaign'] = result
         receipt['render_requests'] = count
+        receipt['adopted_candidates'] = 0
         if _identity(incumbent) != base_id:
             raise RuntimeError('incumbent_artifact_changed')
         best = result.get('best_feasible') or {}
@@ -81,7 +93,11 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
-        if best.get('status') != 'verified_feasible' or tuple(best.get('rank') or ()) <= tuple(result.get('incumbent_rank') or ()):
+        if (best.get('status') != 'verified_feasible'
+                or tuple(best.get('rank') or ()) <= tuple(result.get('incumbent_rank') or ())
+                or (best.get('normal_fit_comparison') or {}).get('status') != 'improved'
+                or (best.get('selected_base_comparison') or {}).get('status') != 'improved'
+                or (best.get('final_approval_floor') or {}).get('ready') is not True):
             raise ValueError('winner_not_strictly_verified_improvement')
         winner_id = (str(Path(best['docx_path']).resolve()), str(Path(best['pdf_path']).resolve()),
                      best['docx_sha256'], best['pdf_sha256'])
@@ -91,7 +107,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         snap = winner.get('fitting_input_snapshot') or {}
         if not winner.get('fitting_input_fingerprint') or snap.get('fitting_input_fingerprint') != winner['fitting_input_fingerprint']:
             raise ValueError('winner_snapshot_identity_missing')
-        receipt.update(status='adopted_verified_challenger', adopted=True,
+        receipt.update(status='adopted_verified_challenger', adopted=True, adopted_candidates=1,
                        reason='native_campaign_verified_strict_improvement',
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])

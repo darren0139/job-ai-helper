@@ -13,7 +13,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, B215, LEGACY
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, changes_jd_scope, B215, B229A1, LEGACY
 
 VERSION = 'v312b215c-historical-phase8-preview-v1'
 CURRENT_SCORER = 'stable-evidence-v1.16-phase6d20-v312b215-jd-eligibility-v312a17-fullstack-single-row'
@@ -56,7 +56,7 @@ def _canonical_rows(snapshot: dict) -> dict:
 
 
 def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str) -> dict:
-    """Bounded first release: exact D-bound, removal-only B2.15 handoffs."""
+    """Authenticate the exact JD and the registered route between scoring policies."""
     stable = (decision.get('effective_starting_comparison') or decision.get('comparison') or {}).get('stable_analysis_snapshot') or {}
     path = policy_path(stable.get('scoring_version'), active_scorer)
     _require(path is not None, 'The scoring policy transition is not registered.')
@@ -73,13 +73,33 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
         _require(historical.get(key) == stored.get(key), 'Historical JD scope is not bound: '+key)
     old = _canonical_rows(historical)
     new = _canonical_rows(current_jd)
-    if active_scorer == B215:
+    scope_changed = changes_jd_scope(path)
+    prior_ids = set(new)
+    if scope_changed:
+        from analysis_stability.stable_evidence_scoring import canonicalise_requirements, pre_b229_jd_scope
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+
+        with pre_b229_jd_scope():
+            previous = canonicalise_requirements(historical['jd_profile'], raw)['requirements']
+        fresh = canonicalise_requirements(current_jd['jd_profile'], raw)['requirements']
+        prior_ids = {row['requirement_id'] for row in previous}
+        if stable.get('scoring_version') in LEGACY:
+            _require(prior_ids <= set(old), 'The pre-transition eligibility scope added requirements.')
+        else:
+            _require(prior_ids == set(old), 'The prior JD parser did not reproduce the frozen scope.')
+        geometry = ('text', 'importance', 'atomic_group_id', 'group_weight_fraction')
+        _require(all(all(old[row['requirement_id']].get(key) == row.get(key) for key in geometry) for row in previous),
+                 'The prior JD parser did not reproduce frozen requirement geometry.')
+        _require(canonical_requirement_scope_fingerprint(fresh) == current_jd['canonical_requirement_fingerprint'],
+                 'The current JD parser did not reproduce the proposed scope.')
+    elif active_scorer == B215:
         _require(set(new) < set(old), 'Only a strict removal-only JD eligibility transition is supported.')
     elif stable.get('scoring_version') in LEGACY:
         _require(set(new) <= set(old), 'Only removal-only or unchanged JD scope is supported.')
     else:
         _require(set(new) == set(old), 'A scoring-only upgrade requires identical canonical scope.')
-    _require(all(old[rid] == row for rid, row in new.items()), 'A surviving canonical requirement changed; scope review is required.')
+    if not scope_changed:
+        _require(all(old[rid] == row for rid, row in new.items()), 'A surviving canonical requirement changed; scope review is required.')
     _require(not stable.get('matching_policy_identity') and not stable.get('effective_requirement_scope'), 'Reviewed or custom requirement scopes need separate migration.')
     stable_rows = stable.get('canonical_requirements') or []
     _require(len(stable_rows) == len(old) and sorted(r.get('requirement_id') for r in stable_rows) == sorted(old), 'Historical scoring scope does not match the bound JD.')
@@ -88,7 +108,9 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
             'old_scope_fingerprint': historical['canonical_requirement_fingerprint'],
             'new_scope_fingerprint': current_jd['canonical_requirement_fingerprint'],
             'removed_requirements': [{'requirement_id': rid, 'text': old[rid].get('text'), 'importance': old[rid].get('importance')} for rid in sorted(set(old)-set(new))],
-            'surviving_requirement_ids': sorted(new), 'historical_requirement_ids': sorted(old)}
+            'surviving_requirement_ids': sorted(new), 'historical_requirement_ids': sorted(old),
+            **({'pre_b229_requirement_ids': sorted(prior_ids), 'added_requirement_ids': sorted(set(new) - set(old))}
+               if scope_changed else {})}
 
 
 def authenticate_execution(execution: dict, scope: dict) -> None:
@@ -142,13 +164,16 @@ def build_preview(*, transition: dict, baseline_report: dict, generation: dict, 
         prior_version = previous.get('scoring_version')
         scoring_policy_path = policy_path(transition['old_scorer'], transition['new_scorer']) or ()
         allowed_ids = transition['historical_requirement_ids'] if prior_version in LEGACY else transition['surviving_requirement_ids']
+        if transition.get('pre_b229_requirement_ids') and prior_version in scoring_policy_path and B229A1 in scoring_policy_path:
+            if scoring_policy_path.index(prior_version) < scoring_policy_path.index(B229A1) and prior_version not in LEGACY:
+                allowed_ids = transition['pre_b229_requirement_ids']
         _require((prior_version in scoring_policy_path[:-1] or (transition['old_scorer'] in LEGACY and prior_version in LEGACY)) and sorted(r.get('requirement_id') for r in previous.get('canonical_requirements') or []) == allowed_ids, 'Prior native receipt does not belong to the historical scoring scope: '+key)
     _require(prior['before_stable_analysis'].get('scoring_version') == prior['after_stable_analysis'].get('scoring_version'), 'Prior native receipt mixes scoring versions.')
     stable = baseline_report.get('stable_analysis') or {}
     _require(stable.get('scoring_version') == transition['old_scorer'] and sorted(r.get('requirement_id') for r in stable.get('canonical_requirements') or []) == transition['historical_requirement_ids'], 'Frozen baseline scoring scope does not reproduce.')
     sealed, contract = build_frozen_selected_base_document_report(baseline_report=deepcopy(baseline_report), jd_text=raw, source_artifact=source_artifact)
     refresh = contract.get('scoring_scope_refresh') or {}
-    _require(refresh.get('removed_ids') == [r['requirement_id'] for r in transition['removed_requirements']] and refresh.get('added_ids') == [] and refresh.get('current_count') == transition['current_count'], 'Actual selected-base scoring scope did not reproduce the transition.')
+    _require(refresh.get('removed_ids') == [r['requirement_id'] for r in transition['removed_requirements']] and refresh.get('added_ids') == transition.get('added_requirement_ids', []) and refresh.get('current_count') == transition['current_count'], 'Actual selected-base scoring scope did not reproduce the transition.')
     result = build_phase8_verification(baseline_report=sealed, generation_state=deepcopy(generation), raw_jd_text=raw)
     _require(result.get('comparison_valid') is True, 'Fresh native Phase 8 comparison is not comparable.')
     for key in ('before_stable_analysis', 'after_stable_analysis'):

@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
 from tailoring.stable_tailoring_ranking import (
     _requirement_index,
     build_bullet_evidence_priorities,
@@ -548,7 +549,12 @@ class StableTailoringRankingTests(unittest.TestCase):
             for match in query["requirement_matches"]
         }
         self.assertEqual(labels.get("req_config"), "weak")
-        self.assertEqual(labels.get("req_cross_functional"), "weak")
+        if NATIVE_POLICY_ACTIVE:
+            # Building workflows on a four-person team supplies no evidence
+            # about the functions represented or collaboration across them.
+            self.assertNotIn("req_cross_functional", labels)
+        else:
+            self.assertEqual(labels.get("req_cross_functional"), "weak")
         self.assertEqual(labels.get("req_detail"), "weak")
 
     def test_bullet_evidence_priority_protects_queryai_security_bullet(self) -> None:

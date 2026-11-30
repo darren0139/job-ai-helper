@@ -88,22 +88,30 @@ def _heading_shape(value: Any) -> bool:
 
     return True
 
-def _signals(value: Any) -> dict[str, int]:
+_UNDERSTANDING_RE = re.compile(
+    r"^(?:an?\s+)?(?:(?:basic|demonstrated|good|solid|sound|strong|working)\s+)?"
+    r"understanding\s+(?:of|in)\s+[\w.]+", re.I,
+)
+
+
+def is_understanding_requirement(value: Any) -> bool:
+    return bool(_UNDERSTANDING_RE.match(_clean(value)))
+
+
+def _signals(value: Any, *, recognise_understanding: bool = False) -> dict[str, int]:
     text = _clean(value).strip(" ,;:.-")
     return {
         "responsibilities": 1 if _TASK_VERB_RE.search(text) else 0,
-        "requirements": 1 if _QUALIFICATION_RE.search(text) else 0,
+        "requirements": int(bool(_QUALIFICATION_RE.search(text))
+                            or (recognise_understanding and is_understanding_requirement(text))),
         "stop": 1 if _EMPLOYER_OFFER_RE.search(text) else 0,
     }
-
-def _has_signal(value: Any) -> bool:
-    return any(_signals(value).values())
-
 
 def _following_items(
     lines: list[str],
     heading_index: int,
     *,
+    recognise_understanding: bool,
     max_items: int = 10,
 ) -> tuple[list[str], bool]:
     items: list[str] = []
@@ -131,7 +139,7 @@ def _following_items(
         if saw_marked:
             break
 
-        if _heading_shape(raw) and not _has_signal(text):
+        if _heading_shape(raw) and not any(_signals(text, recognise_understanding=recognise_understanding).values()):
             break
 
         if len(text) > 260 or len(_tokens(text)) > 42:
@@ -149,6 +157,8 @@ def _following_items(
 def infer_semantic_list_heading(
     raw_lines: list[str],
     heading_index: int,
+    *,
+    recognise_understanding: bool = False,
 ) -> dict[str, Any]:
     if heading_index < 0 or heading_index >= len(raw_lines):
         return {
@@ -167,7 +177,7 @@ def infer_semantic_list_heading(
 
     heading = raw_heading.strip("-•* \t")
 
-    heading_signals = _signals(heading)
+    heading_signals = _signals(heading, recognise_understanding=recognise_understanding)
     if (
         heading_signals["responsibilities"]
         or heading_signals["requirements"]
@@ -178,7 +188,7 @@ def infer_semantic_list_heading(
             "reason": "requirement_like_line",
         }
 
-    items, marked = _following_items(raw_lines, heading_index)
+    items, marked = _following_items(raw_lines, heading_index, recognise_understanding=recognise_understanding)
     if not items:
         return {
             "is_heading_candidate": False,
@@ -189,7 +199,7 @@ def infer_semantic_list_heading(
     scores = {"responsibilities": 0, "requirements": 0, "stop": 0}
     item_debug = []
     for item in items:
-        signals = _signals(item)
+        signals = _signals(item, recognise_understanding=recognise_understanding)
         for key in scores:
             scores[key] += signals[key]
         item_debug.append({"text": item, **signals})

@@ -4,6 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
+from analysis_stability.b229_interpersonal import VERSION as INTERPERSONAL_EVIDENCE_VERSION
 from analysis_stability.stable_evidence_scoring import (
     SCORING_VERSION,
     build_deterministic_keyword_match,
@@ -12,7 +13,8 @@ from analysis_stability.stable_evidence_scoring import (
     requirement_is_score_eligible,
 )
 from job_discovery.matching import build_profile_evidence_context
-from tests.b213_policy_support import ACTIVE_B219C, ROLLBACK_B219A, EXPECTED_SCORING_VERSION
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D
+from tests.b213_policy_support import DEFAULT_NATIVE_SCORER, ROLLBACK_B219A, EXPECTED_SCORING_VERSION
 
 
 FIXTURE_PATH = (
@@ -139,12 +141,13 @@ class TQD2732RealJobRegressionTests(unittest.TestCase):
         # does not alter any row. No full implementation claim is permitted.
         self.assertEqual(baseline["deterministic_alignment_score"], 12)
         self.assertEqual(SCORING_VERSION, EXPECTED_SCORING_VERSION)
-        self.assertIn(SCORING_VERSION, (ACTIVE_B219C, ROLLBACK_B219A))
+        self.assertIn(SCORING_VERSION, (DEFAULT_NATIVE_SCORER, ROLLBACK_B219A))
+        interpersonal_policy = SCORING_VERSION == B229D
         for key, expected in {
-            "deterministic_alignment_score": 20,
-            "required_core_coverage_score": 14,
+            "deterministic_alignment_score": 24 if interpersonal_policy else 20,
+            "required_core_coverage_score": 19 if interpersonal_policy else 14,
             "preferred_coverage_score": 18,
-            "evidence_strength_score": 73,
+            "evidence_strength_score": 72 if interpersonal_policy else 73,
         }.items():
             self.assertEqual(result.get(key), expected, key)
         fields = ("requirement_id", "importance", "match_label", "match_value", "evidence_strength", "match_source")
@@ -165,6 +168,26 @@ class TQD2732RealJobRegressionTests(unittest.TestCase):
          ('req_ba468f2924d8', 'supporting', 'none', 0.0, 0, 'missing'),
          ('req_b57c19e5162c', 'preferred', 'none', 0.0, 0, 'missing'),
          ('req_193aa89d8bb0', 'preferred', 'none', 0.0, 0, 'missing')]
+        if interpersonal_policy:
+            # The actual collaboration supports teamwork. It does not identify
+            # the requested developer and engineer roles, so the related
+            # software-delivery collaboration is Weak.
+            adjusted = {
+                "req_26d895b9a27f": ("weak", 0.2, 2),
+                "req_ba468f2924d8": ("direct", 1.0, 5),
+            }
+            expected_rows = [
+                (rid, importance, *adjusted[rid], INTERPERSONAL_EVIDENCE_VERSION)
+                if rid in adjusted else (rid, importance, *rest)
+                for rid, importance, *rest in expected_rows
+            ]
+            witness = (
+                "Collaborated with a custom-engine team to integrate systems "
+                "across asset loading, audio, and gameplay workflows."
+            )
+            for row in rows:
+                if row["requirement_id"] in adjusted:
+                    self.assertEqual([item["text"] for item in row["evidence"]], [witness])
         self.assertEqual([tuple(row.get(key) for key in fields) for row in rows], expected_rows)
         testing = [row for row in rows if row.get("requirement_id") == "req_3f3b3d88b57d"]
         self.assertEqual(len(testing), 1)

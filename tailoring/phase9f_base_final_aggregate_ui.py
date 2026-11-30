@@ -19,6 +19,12 @@ from tailoring.phase9f_v39_final_bullet_review import render_strengths_limits
 from tailoring.project_title_resolution_v1 import clean, full_title, title_key
 
 
+PROJECT_PRESENCE = {
+    'Removed': 'Removed from Final Tailored',
+    'Added': 'Added in Final Tailored',
+}
+
+
 def _lineage(events):
     sources = {}
     for event in events:
@@ -107,7 +113,7 @@ def _comparison_for_scope(scope, base, final, projects, report, raw_jd, policy, 
 def render_saved_comparison(st, *, application_id, generation_id, generation, execution, decision,
                             baseline_report, raw_jd, native_score, repo_root):
     key = f'phase9f_base_final_{application_id}_{generation_id}'
-    panel = st.expander('Selected Base vs Final Tailored', key=key, on_change='rerun')
+    panel = st.expander('Selected Base vs Final Tailored', expanded=True, key=key, on_change='rerun')
     if not panel.open:
         return
     with panel:
@@ -178,6 +184,38 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
         render_comparison(st, comparison, current, key=key + '_' + digest)
 
 
+def render_historical_comparison(st, *, application_id, decision, workspace,
+                                 baseline_report, raw_jd, repo_root):
+    """Display a saved fit for the same frozen decision while its policy is stale."""
+    from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
+
+    fingerprint = (decision or {}).get('decision_fingerprint')
+    if not fingerprint:
+        return
+    versions = (workspace.get('loaded_generation'), workspace.get('application_approved_generation'),
+                *workspace.get('browsable_versions', ()))
+    for generation in versions:
+        if (not generation or generation.get('application_id') != application_id
+                or generation.get('phase9e_decision_fingerprint') != fingerprint
+                or not generation.get('generation_id')
+                or (generation.get('fit_result') or {}).get('fit_one_page') is not True):
+            continue
+        generation_id = generation['generation_id']
+        try:
+            execution = get_phase9f_tailoring_execution(application_id, generation_id=generation_id)
+        except (OSError, SQLiteError, ValueError):
+            return
+        if execution:
+            st.markdown('### R\u00e9sum\u00e9 Changes & Selection Decisions')
+            st.caption(f'Saved fitting generation {generation_id[:8]} \u00b7 Read-only')
+            render_saved_comparison(
+                st, application_id=application_id, generation_id=generation_id, generation=generation,
+                execution=execution, decision=decision, baseline_report=baseline_report, raw_jd=raw_jd,
+                native_score=None, repo_root=repo_root,
+            )
+        return
+
+
 def _fmt(points, *, signed=False):
     if points is None:
         return 'Unavailable'
@@ -237,8 +275,12 @@ def render_comparison(st, comparison, current, *, key):
         st.caption('No verified project wording available for comparison.')
         return
     names = [row['project'] for row in rows]
+    labels = {
+        row['project']: f"{row['project']} — {PROJECT_PRESENCE[row['status']]}"
+        for row in rows if row['status'] in PROJECT_PRESENCE
+    }
     st.markdown('#### Inspect projects')
-    selected = set(project_checkboxes(st, names, key=key, default=names[:1], actions=True))
+    selected = set(project_checkboxes(st, names, key=key, default=names[:1], actions=True, labels=labels))
     checked = [row for row in rows if row['project'] in selected]
     st.markdown('#### Selected projects — saved JD-link coverage points (not Job Match)')
     st.caption(f'{len(checked)} of {len(rows)} projects selected')
@@ -259,8 +301,12 @@ def render_comparison(st, comparison, current, *, key):
         summary = coverage_summary([row], weights)
         with st.container(border=True):
             st.markdown('#### ' + escape(row['project']))
-            st.caption(f"{row['status']} project · Project point change {_fmt(summary['delta'], signed=True)}"
-                       if row['status'] != 'Comparison unavailable' else row['status'])
+            status = row['status']
+            if status == 'Comparison unavailable':
+                st.caption(status)
+            else:
+                presence = PROJECT_PRESENCE.get(status, 'Retained project')
+                st.caption(f"{presence} · Project point change {_fmt(summary['delta'], signed=True)}")
             _changes(st, summary, comparison)
             for column, side, label in zip(st.columns(2), ('base', 'final'), ('Selected Base', 'Final Tailored')):
                 with column:

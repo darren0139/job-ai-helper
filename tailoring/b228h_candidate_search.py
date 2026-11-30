@@ -1,0 +1,347 @@
+"""Deterministic bounded combination search over the complete eligible pool."""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from hashlib import sha256
+from itertools import combinations, product
+import json
+
+from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _remap, _skill_lines
+from tailoring.project_title_resolution_v1 import full_title, title_key
+
+VERSION = "b228h-complete-pool-search-v1"
+# Limits only the number of moves combined per frontier. All individual moves
+# can compete for a native render, including those outside the combination beam.
+BEAM_WIDTH = 16
+_HEADER_FIELDS = ("title", "display_title", "subtitle", "period", "date", "canonical_tools",
+                  "resume_header_tools", "resume_header_context")
+
+
+def signature(projects, skills, header):
+    slate = [[*[row.get(key) for key in _HEADER_FIELDS], row["draft_bullets"]]
+             for row in projects.get("recommended_projects", [])]
+    return sha256(json.dumps([VERSION, slate, _skill_lines(skills), header],
+                             ensure_ascii=False, separators=(",", ":")).encode()).hexdigest()
+
+
+def _hits_key(hits):
+    unique = {}
+    for hit in hits:
+        rid = hit["requirement_id"]
+        value = (bool(hit["restores_base"]), hit["reason"] != "retrieval_signal", hit["importance"] in HARD)
+        unique[rid] = max(value, unique.get(rid, (False, False, False)))
+    return (
+        -sum(restore and hard for restore, _, hard in unique.values()),
+        -sum(restore for restore, _, _ in unique.values()),
+        -sum((3 if exact else 1) * (3 if hard else 1) for _, exact, hard in unique.values()),
+    )
+
+
+def _skill_variant(skills, item=None, removed=None, compact=False):
+    out = {**skills}
+    lines = [{"category": cat, "items": [text for text in values if _key(text) != removed]}
+             for cat, values in _skill_lines(skills)]
+    if item:
+        category = item["category"]
+        line = next((row for row in lines if row["category"] == category), None)
+        if line is None:
+            lines.append({"category": category, "items": [item["text"]]})
+        else:
+            line["items"].append(item["text"])
+    lines = [line for line in lines if line["items"]]
+    if compact:
+        names = {row["category"]: i for i, row in enumerate(lines)}
+        if {"Programming", "Web & App"} <= names.keys() and "Languages & Frontend" not in names:
+            a, b = names["Programming"], names["Web & App"]
+            lines[a] = {"category": "Languages & Frontend", "items": [*lines[a]["items"], *lines[b]["items"]]}
+            del lines[b]
+    out["skill_lines"] = lines
+    if item:
+        # Keep existing ranked records for prior visible claims, while attaching
+        # the fresh source ranking for a newly displayed skill.
+        prior = [row for row in skills.get("deterministic_skill_ranking", [])
+                 if _key(row.get("skill")) != item["key"]]
+        out["deterministic_skill_ranking"] = [*prior, item["ranking"]]
+    return out
+
+
+def _project_variant(projects, rows, position, metadata, texts, records):
+    changed = _remap(rows[position], texts, metadata)
+    changed["evidence_records"] = [
+        *rows[position].get("evidence_records", []),
+        *({"text": item["text"], "source": "resume" if "base" in item["sources"] else "evidence_library",
+           "kind": "bullet"} for item in records),
+    ]
+    return {**projects, "recommended_projects": [*rows[:position], changed, *rows[position + 1:]]}
+
+
+def _geometry_cost(projects, skills, header):
+    # Conservative line estimate for ordering only. Native PDF geometry owns fit.
+    bullet_lines = sum((len(text) + 105) // 106 for project in projects["recommended_projects"]
+                       for text in project["draft_bullets"])
+    skill_lines = sum((len(cat) + 2 + len(", ".join(values)) + 105) // 106
+                      for cat, values in _skill_lines(skills))
+    headings = len(projects["recommended_projects"]) * (2 if header == "stacked" else 1)
+    return bullet_lines + skill_lines + headings
+
+
+def propose_complete(pool, source_projects, fit, normal, base, settings):
+    from tailoring.b228h_evidence_pool import screen_pool
+
+    admission, ranking = screen_pool(pool, fit, normal, base, source_projects, settings)
+    projects, skills = fit["tailored_projects_used"], fit["tailored_skills_used"]
+    rows = projects["recommended_projects"]
+    if (settings.get("lock_projects") or settings.get("lock_skills")
+            or settings.get("adaptive_projects_mode") == "manual"
+            or settings.get("adaptive_skills_mode") == "manual"
+            or (skills.get("adaptive_fit_selection") or {}).get("mode") == "manual"):
+        admission.update(constructed_candidate_count=0, cheap_evaluation_count=0,
+                         shortlisted_candidate_count=0, candidate_families={}, reason="locked_or_manual")
+        return [], admission
+    header = fit.get("project_header_layout_used") or "stacked"
+    initial_key = signature(projects, skills, header)
+    initial_cost = _geometry_cost(projects, skills, header)
+    minimum_skills = int(settings.get("minimum_total_skills") or 0)
+    max_bullets = int(settings.get("max_bullets_per_project") or 30)
+    max_projects = int(settings.get("max_projects") or len(rows))
+    visible_skills = {_key(item): item for _, items in _skill_lines(skills) for item in items}
+    protected_skills = {_key(item) for item in (skills.get("adaptive_fit_selection") or {}).get("protected_skill_keys", [])}
+    witnesses = {str(ev.get("text") or "").strip() for requirement in normal["canonical_requirements"]
+                 if requirement.get("match_label") != "none" for ev in requirement.get("evidence", [])}
+    skill_donors = sorted(
+        ((key, text) for key, text in visible_skills.items()
+         if key in ranking and key not in protected_skills and text not in witnesses),
+        key=lambda item: (ranking[item[0]]["jd_relevance"], -len(item[1]), item[0]),
+    )
+    coverage = Counter(rid for row in rows for meta in (_meta(row) or {}).values()
+                       for rid in meta.get("supported_requirement_ids", []))
+    bullet_donors = {}
+    for pos, row in enumerate(rows):
+        metadata = _meta(row)
+        if not metadata:
+            # Exact incumbent bullets may be preserved when older metadata is
+            # missing, but the search cannot authorize their removal.
+            bullet_donors[pos] = []
+            continue
+        bullet_donors[pos] = sorted(
+            (text for i, (text, meta) in enumerate(metadata.items())
+             if i and text not in witnesses and not meta.get("protect_during_fitting")
+             and not meta.get("protected_requirement_ids") and not meta.get("unique_required_core_count")
+             and all(coverage[rid] > 1 for rid in meta.get("supported_requirement_ids", []))),
+            key=lambda text: (float(metadata[text].get("evidence_value") or 0), -len(text), text),
+        )
+
+    def trial(family, p=projects, s=skills, h=header, hits=(), *, edit_count=0, **details):
+        cost = _geometry_cost(p, s, h) - initial_cost
+        return {
+            "strategy": family, "projects": p, "skills": s, "header_layout": h,
+            "gap_hits": list(hits), "layout_line_estimate_delta": cost,
+            "signature": signature(p, s, h), "edit_count": edit_count, **details,
+        }
+
+    def order(candidate):
+        cost = candidate["layout_line_estimate_delta"]
+        return (*_hits_key(candidate["gap_hits"]), max(0, cost), cost,
+                candidate.get("edit_count", 0), candidate["signature"])
+
+    skill_moves, project_moves, standalone, jointly = [], [], [], []
+    skill_items = [item for item in admission["skills"] if item["admission"] == "eligible" and item["hits"]]
+    for item in skill_items:
+        item = {**item, "ranking": ranking[item["key"]]}
+        for donor in [(None, None), *skill_donors]:
+            key, text = donor
+            for compact in (False, True) if settings.get("allow_skills_compaction") else (False,):
+                result = _skill_variant(skills, item, key, compact)
+                if len({_key(x) for _, values in _skill_lines(result) for x in values}) < minimum_skills:
+                    continue
+                skill_moves.append(trial("exchange_skill" if key else "restore_skill", s=result,
+                                         hits=item["hits"], skill_added=item["text"], skill_removed=text,
+                                         skill_compacted=compact, edit_count=1 + bool(key)))
+    for key, text in skill_donors:
+        if len(visible_skills) > minimum_skills:
+            standalone.append(trial("trim_skill", s=_skill_variant(skills, removed=key),
+                                    skill_removed=text, edit_count=1))
+    if settings.get("allow_skills_compaction"):
+        standalone.append(trial("consolidate_skill_categories", s=_skill_variant(skills, compact=True)))
+    if settings.get("project_header_layout") == "auto" and header == "stacked":
+        standalone.append(trial("compact_project_headers", h="inline"))
+
+    for pos, row in enumerate(rows):
+        metadata = _meta(row)
+        if metadata is None:
+            continue
+        available = [item for item in admission["bullets"] if item.get("current_project") == full_title(row)
+                     and item["admission"] == "eligible" and item["hits"]]
+        available.sort(key=lambda item: (*_hits_key(item["hits"]), len(item["text"]), item["text"]))
+        for item in available:
+            text = item["text"]
+            for donor in [None, *bullet_donors[pos]]:
+                texts = [t for t in row["draft_bullets"] if t != donor] + [text]
+                if len(texts) > max_bullets:
+                    continue
+                p = _project_variant(projects, rows, pos, {**metadata, text: item["metadata"]}, texts, [item])
+                project_moves.append(trial("exchange_bullet" if donor else "restore_bullet", p=p, hits=item["hits"],
+                                           bullet_added=text, bullet_removed=donor, project=full_title(row),
+                                           edit_count=1 + bool(donor)))
+        for donor in bullet_donors[pos]:
+            p = _project_variant(projects, rows, pos, metadata,
+                                 [t for t in row["draft_bullets"] if t != donor], [])
+            standalone.append(trial("trim_project_depth", p=p, bullet_removed=donor,
+                                    project=full_title(row), edit_count=1))
+        # The single-project beam also covers two distinct requirements in
+        # complementary bullets without rendering an intermediate first.
+        for left, right in combinations(available[:BEAM_WIDTH], 2):
+            if {h["requirement_id"] for h in left["hits"]} == {h["requirement_id"] for h in right["hits"]}:
+                continue
+            texts = [*row["draft_bullets"], left["text"], right["text"]]
+            if len(texts) > max_bullets:
+                continue
+            p = _project_variant(projects, rows, pos, {**metadata, **{x["text"]: x["metadata"] for x in (left, right)}},
+                                 texts, [left, right])
+            project_moves.append(trial("restore_complementary_bullets", p=p, hits=left["hits"] + right["hits"],
+                                       project=full_title(row), bullets_added=[left["text"], right["text"]], edit_count=2))
+
+    substitutable = {row["title"] for row in admission["projects"] if row["admission"] == "eligible_substitution"}
+    for source in pool["projects"]:
+        title = full_title(source)
+        if title not in substitutable:
+            continue
+        available = [item for item in admission["bullets"] if item["project"] == title and item["admission"] == "eligible"]
+        available.sort(key=lambda item: (*_hits_key(item["hits"]), len(item["text"]), item["text"]))
+        for depth in (1, 2, 3):
+            subset = available[:min(depth, max_bullets)]
+            if not subset or len(subset) < depth or not any(item["hits"] for item in subset):
+                continue
+            texts = [item["text"] for item in subset]
+            row = {key: source[key] for key in _HEADER_FIELDS if key in source}
+            row["project_id"] = "joint_" + sha256(title_key(title).encode()).hexdigest()[:12]
+            row["evidence_records"] = [{"text": item["text"], "kind": "bullet",
+                                        "source": "resume" if "base" in item["sources"] else "evidence_library"}
+                                       for item in subset]
+            row = _remap(row, texts, {text: {} for text in texts})
+            for pos in [*range(len(rows)), *([len(rows)] if len(rows) < max_projects else [])]:
+                outgoing = rows[pos] if pos < len(rows) else {}
+                if any(text in witnesses for text in outgoing.get("draft_bullets", [])):
+                    continue
+                # A removed project with saved required coverage cannot be
+                # replaced before the native comparison proves retention.
+                if any(meta.get("protect_during_fitting") or meta.get("protected_requirement_ids")
+                       or meta.get("unique_required_core_count") for meta in (_meta(outgoing) or {}).values()):
+                    continue
+                p = {**projects, "recommended_projects": [*rows[:pos], row, *rows[pos + 1:]]}
+                project_moves.append(trial("substitute_project" if outgoing else "add_project", p=p,
+                                           hits=[hit for item in subset for hit in item["hits"]],
+                                           project_added=title, project_removed=full_title(outgoing),
+                                           bullets_added=texts, edit_count=depth))
+
+    # Deduplicate each primitive set before allocating the beam so a single
+    # witness cannot consume the combination slots through repeated layouts.
+    def beam(moves, key):
+        selected = {}
+        for move in sorted(moves, key=order):
+            selected.setdefault(key(move), move)
+        return list(selected.values())[:BEAM_WIDTH]
+
+    def combine(a, b, *, s=None, h=None, family="joint_skill_and_project"):
+        candidate = trial(family, p=b["projects"], s=s or a["skills"], h=h or header,
+                          hits=a["gap_hits"] + b["gap_hits"], edit_count=a["edit_count"] + b["edit_count"])
+        for key in ("skill_added", "skill_removed", "skills_added", "skills_removed", "project", "bullet_added", "bullet_removed",
+                    "project_added", "project_removed", "bullets_added", "skill_compacted"):
+            if key in a or key in b:
+                candidate[key] = (a if key in a else b)[key]
+        return candidate
+
+    skill_beam = beam(skill_moves, lambda c: (c.get("skill_added"), c.get("skill_removed")))
+    project_beam = beam(project_moves, lambda c: (c.get("bullet_added"), c.get("bullet_removed"), c.get("project_added"), c.get("project_removed"), tuple(c.get("bullets_added", []))))
+    multi_skill = []
+    by_skill = {item["text"]: {**item, "ranking": ranking[item["key"]]} for item in skill_items}
+    for left, right in combinations(skill_beam, 2):
+        a, b = left["skill_added"], right["skill_added"]
+        left_drop, right_drop = left.get("skill_removed"), right.get("skill_removed")
+        if a == b or (left_drop and left_drop == right_drop):
+            continue
+        if {hit["requirement_id"] for hit in left["gap_hits"]} == {hit["requirement_id"] for hit in right["gap_hits"]}:
+            continue
+        second = _skill_variant(left["skills"], by_skill[b], _key(right_drop) if right_drop else None,
+                                right.get("skill_compacted", False))
+        if len({_key(x) for _, values in _skill_lines(second) for x in values}) >= minimum_skills:
+            multi_skill.append(trial("restore_complementary_skills", s=second,
+                                    hits=left["gap_hits"] + right["gap_hits"], skills_added=[a, b],
+                                    skills_removed=[x for x in (left_drop, right_drop) if x],
+                                    edit_count=left["edit_count"] + right["edit_count"]))
+    for a, b in product([*skill_beam, *sorted(multi_skill, key=order)[:BEAM_WIDTH]], project_beam):
+        if len({hit["requirement_id"] for hit in a["gap_hits"] + b["gap_hits"]}) > 1:
+            jointly.append(combine(a, b))
+    for layout in standalone:
+        if layout["signature"] != initial_key and layout["strategy"] in {"consolidate_skill_categories", "compact_project_headers"}:
+            for b in project_beam:
+                jointly.append(combine(layout, b, h=layout["header_layout"], family="layout_and_project"))
+    for left, right in combinations(project_beam, 2):
+        a, b = left.get("project"), right.get("project")
+        if not a or not b or a == b or left["gap_hits"] == right["gap_hits"]:
+            continue
+        alternate = {full_title(row): row for row in left["projects"]["recommended_projects"]}
+        p = {**projects, "recommended_projects": [alternate[a] if full_title(row) == a else row
+                                                     for row in right["projects"]["recommended_projects"]]}
+        jointly.append(trial("joint_project_evidence", p=p, hits=left["gap_hits"] + right["gap_hits"],
+                             bullets_added=[t for c in (left, right) for t in c.get("bullets_added", [c.get("bullet_added")]) if t],
+                             edit_count=left["edit_count"] + right["edit_count"]))
+
+    raw = [*jointly, *multi_skill, *skill_moves, *project_moves, *standalone]
+    distinct = {}
+    for candidate in sorted(raw, key=order):
+        if candidate["signature"] != initial_key:
+            distinct.setdefault(candidate["signature"], candidate)
+    # Defer only oversized estimates. Keep two lines of slack for wrap error,
+    # and rescreen from actual PDF geometry when a neutral layout frees room.
+    free = _geometry(fit)
+    line_allowance = 2 + int(free // 10) if free is not None else None
+    useful, deferred = [], []
+    for move in distinct.values():
+        if not move["gap_hits"]:
+            continue
+        if line_allowance is not None and move["layout_line_estimate_delta"] > line_allowance:
+            deferred.append(move)
+        else:
+            useful.append(move)
+    if useful or deferred:
+        useful.extend(c for c in distinct.values() if not c["gap_hits"]
+                      and c["layout_line_estimate_delta"] < 0)
+    shortlisted = Counter(c["strategy"] for c in useful)
+    membership = defaultdict(set)
+    layout_deferred = set()
+    for moves, is_deferred in ((useful, False), (deferred, True)):
+        for move in moves:
+            family = move["strategy"]
+            for kind, single, multiple in (("skills", "skill_added", "skills_added"),
+                                           ("bullets", "bullet_added", "bullets_added"),
+                                           ("projects", "project_added", "")):
+                values = move.get(multiple) or [move.get(single)]
+                for value in values:
+                    if value:
+                        if is_deferred:
+                            layout_deferred.add((kind, value))
+                        else:
+                            membership[kind, value].add(family)
+            if move.get("project") and not is_deferred:
+                membership["projects", move["project"]].add(family)
+    for group in ("skills", "bullets", "projects"):
+        for item in admission[group]:
+            name = item.get("text") or item.get("title")
+            families = sorted(membership[group, name])
+            item["candidate_families"] = families
+            item["shortlisted"] = bool(families)
+            item["shortlist_reason"] = (
+                "candidate_constructed" if families else
+                item["admission"] if item["admission"] not in {"eligible", "eligible_substitution", "retained_project"}
+                else "deferred_by_current_page_space_estimate" if (group, name) in layout_deferred
+                else "no_current_requirement_gain_or_base_recovery_signal" if not item["hits"]
+                else "no_move_within_constraints_or_combination_beam"
+            )
+    admission.update(constructed_candidate_count=len(raw), cheap_evaluation_count=len(raw),
+                     duplicate_candidate_count=len(raw) - len(distinct), shortlisted_candidate_count=len(useful),
+                     candidate_families=dict(shortlisted), combination_beam_width=BEAM_WIDTH,
+                     layout_deferred_candidate_count=len(deferred), layout_line_allowance=line_allowance,
+                     candidate_space="complete_individual_pool_with_bounded_combinations")
+    return useful, admission
+

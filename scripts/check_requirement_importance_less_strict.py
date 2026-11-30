@@ -2,15 +2,11 @@
 from __future__ import annotations
 
 # B1.21.1: independent B2.19b startup identity; legacy opt-out retains B2.19a.
-from os import environ as _smoke_scoring_environ
-
-_EXPECTED_SMOKE_SCORING_VERSION = (
-    "stable-evidence-v1.16-phase6d20-v312b215-jd-eligibility-v312a17-fullstack-single-row-v312b219a-software-testing-v1-v312b219b-technology-database-v1"
-    if _smoke_scoring_environ.get(
-        "JOB_AI_HELPER_V312A17_NATIVE_FULLSTACK_POLICY", "v312a17_fullstack_single_row"
-    ).strip() == "v312a17_fullstack_single_row"
-    else "stable-evidence-v1.16-phase6d20-v312b219a-software-testing-v1"
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
+    DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE, ROLLBACK_SCORER,
 )
+
+_EXPECTED_SMOKE_SCORING_VERSION = DEFAULT_NATIVE_SCORER if NATIVE_POLICY_ACTIVE else ROLLBACK_SCORER
 
 from analysis_stability.stable_evidence_scoring import (
     SCORING_VERSION,

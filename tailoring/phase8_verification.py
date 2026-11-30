@@ -712,6 +712,10 @@ def refresh_phase8_readiness(
         "no_claim_review_risks": claim_risks == 0,
         "score_not_lower": score_delta >= 0,
     }
+    if fit_result.get("b228_base_preservation"):
+        from tailoring.b228_base_preservation import APPROVAL_CHECK, recorded_approval_matches
+
+        approval_reasons[APPROVAL_CHECK] = recorded_approval_matches(result, generation_state)
     approval_ready = all(
         bool(value) for value in approval_reasons.values()
     )

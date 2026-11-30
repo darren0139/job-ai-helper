@@ -7,7 +7,9 @@ from copy import deepcopy
 import hashlib
 import re
 
-from analysis_stability.reviewed_jd_exclusions import project_requirement_scope, verify_effective_analysis
+from analysis_stability.reviewed_jd_exclusions import (
+    project_requirement_scope, reviewed_exact_source_legacy_parser_active, verify_effective_analysis,
+)
 from analysis_stability.stable_evidence_scoring import (
     build_deterministic_keyword_match, build_stable_analysis, canonicalise_requirements,
 )
@@ -104,7 +106,8 @@ def analyze_actual_resume_against_jd(*, resume_text, jd_text, jd_profile,
         jd_text, canonical_requirements if canonical_requirements is not None else canonical['requirements'])
     keyword_rows = expected if scope else canonical['requirements']
     keyword = build_deterministic_keyword_match(requirements=keyword_rows,
-        acronym_map=canonical['acronym_map'], resume_profile=profile, raw_resume_text=resume_text)
+        acronym_map=canonical['acronym_map'], resume_profile=profile, raw_resume_text=resume_text,
+        include_interpersonal=not reviewed_exact_source_legacy_parser_active(jd_text))
     stable = build_stable_analysis(jd_profile=jd_profile, keyword_match=keyword,
         raw_jd_text=jd_text, raw_resume_text=resume_text, resume_profile=profile,
         retrieval_mode_override='lexical')

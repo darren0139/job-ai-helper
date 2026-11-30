@@ -807,6 +807,29 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         self.assertEqual(len(project_calls[1]["evidence_items"]), 1)
         self.assertEqual(self._count("application_tailoring_versions", application_id), 2)
 
+    def test_equivalent_full_generation_can_reach_actual_fit_and_verification(self) -> None:
+        state = self._session("full")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        decision = get_current_application_blueprint_decision(application_id)
+        sections = execution_manager.materialise_phase9e_starting_sections(decision)
+        with (
+            patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot),
+            patch.object(execution_manager, "resolve_exact_phase9f_d_source", return_value=self._source_bundle()),
+        ):
+            result = execution_manager.run_phase9f_normal_generation(
+                application_id=application_id,
+                projects_writer=lambda **_: copy.deepcopy(sections["projects"]),
+                skills_writer=lambda **_: copy.deepcopy(sections["skills"]),
+                generation_model="model-a",
+            )
+        generation = result["generation"]
+        lifecycle = generation["generation_settings"]["phase9f_f_normal_lifecycle"]
+        self.assertEqual(result["cache_status"], "normal_generation_equivalent_ready_for_fit")
+        self.assertEqual(lifecycle["generation_status"], "completed")
+        self.assertFalse(lifecycle["content_identity"]["content_changed"])
+        self.assertFalse(execution_manager._normal_generation_is_approvable(generation))
+
     def test_normal_full_generation_uses_complete_frozen_evidence_pool(self) -> None:
         state = self._session("full")
         application_id = state["application_id"]

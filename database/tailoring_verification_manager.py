@@ -306,6 +306,11 @@ def get_tailoring_verification_approval_gate(
             reasons.append("phase8_version_mismatch")
         if verification.get("approval_ready") is not True:
             reasons.append("approval_readiness_failed")
+        if generation and (generation.get("fit_result") or {}).get("b228_base_preservation"):
+            from tailoring.b228_base_preservation import recorded_approval_matches
+
+            if not recorded_approval_matches(verification, generation):
+                reasons.append("meaningful_improvement_or_original_base_unverified")
         if (
             str(verification.get("approval_gate_version") or "").strip()
             != PHASE8_PREAPPROVAL_GATE_VERSION

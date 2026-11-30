@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 from copy import deepcopy
+
+from analysis_stability import b229_recognition
 import re
 
 from tailoring import application_development_evidence_v312b219c as application
@@ -41,6 +43,13 @@ def _classify(skill, entry, approved_capability, row, spec):
     text = technology.norm(spec["text"])
     capability = spec.get("capability_id") or ""
     label = technology.norm(skill)
+    scoped = b229_recognition.evidence_requirement(spec)
+    if scoped:
+        hit = b229_recognition.evaluate(scoped, skill, experience=False)
+        if hit and hit[0] in {"direct", "transferable"}:
+            return ("accepted_alternative_technology" if hit[0] == "direct"
+                    else "strong_transferable_technical_skill", scoped.version)
+        return None
     if spec["technology"]:
         domain, accepted = spec["technology"]
         family = technology.DB if domain == "database" else technology.ALL
@@ -85,6 +94,7 @@ def recognize_skill_relevance(ranked, stable_analysis):
             continue
         specs.append({**requirement, "technology": technology.requirement(text),
                       "application": application.requirement(requirement)})
+    scoped_ids = {spec["requirement_id"] for spec in specs if b229_recognition.evidence_requirement(spec)}
     registry = _registry_index()
     result = deepcopy(ranked)
     for row in result:
@@ -100,7 +110,8 @@ def recognize_skill_relevance(ranked, stable_analysis):
                 associations.append({"requirement_id": spec["requirement_id"], "text": spec["text"],
                                      "importance": spec.get("importance"), "classification": kind, "rule": rule})
         frozen_matches = [detail for detail in row.get("requirement_match_details") or []
-                          if detail.get("match_label") in {"direct", "transferable"} and (
+                          if detail.get("requirement_id") not in scoped_ids
+                          and detail.get("match_label") in {"direct", "transferable"} and (
                               detail.get("capability_id")
                               or detail.get("strategy") == "frozen_baseline_exact_selected_skill_v1")]
         classification = max((item["classification"] for item in associations), key=_LEVELS.get, default=None)

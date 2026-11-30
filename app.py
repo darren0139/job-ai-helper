@@ -7846,33 +7846,74 @@ elif page == "Application Sessions":
                     )
                     review_joint_skills = False
                     joint_optimization_effort = "fast"
-                    if phase9f_f_normal_lifecycle and adaptive_projects_mode == "portfolio_quality":
-                        joint_efforts = ["fast", "balanced", "thorough"]
+                    joint_search_controls = {}
+                    if phase9f_f_normal_lifecycle:
+                        from tailoring.b228h_settings import CUSTOM_MAXIMUM, EFFORTS, joint_budget
+
                         saved_joint_effort = fit_control_defaults.get("joint_optimization_effort", "fast")
-                        joint_optimization_effort = st.selectbox(
-                            "Joint Skills and Projects optimization effort",
-                            joint_efforts,
-                            index=joint_efforts.index(saved_joint_effort) if saved_joint_effort in joint_efforts else 0,
-                            format_func=lambda mode: {"fast": "Fast — normal fit", "balanced": "Balanced — up to 9 challengers", "thorough": "Thorough — up to 15 challengers"}[mode],
+                        joint_controls_disabled = (phase9f_f_fit_settings_locked or not allow_skills_compaction
+                                                   or adaptive_projects_mode == "manual"
+                                                   or adaptive_skills_mode == "manual")
+                        joint_optimization_effort = _b214_settings_widget(
+                            st, current_application_id, "selectbox",
+                            "Joint Skills and Projects optimization effort", list(EFFORTS),
+                            index=EFFORTS.index(saved_joint_effort) if saved_joint_effort in EFFORTS else 0,
+                            format_func=str.title,
                             key=f"b228_joint_effort_{current_application_id}",
-                            disabled=phase9f_f_fit_settings_locked or not allow_skills_compaction,
-                            help="Balanced and Thorough can adopt a verified improvement into the saved draft. No automatic approval or paid regeneration.",
+                            disabled=joint_controls_disabled,
+                            help="The search uses frozen evidence and can select a verified one-page challenger for the draft.",
                         )
                         if joint_optimization_effort == "fast":
-                            review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
-                                "Review a joint Skills and Projects challenger",
-                                value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
-                                key=f"review_joint_skill_bullet_refinement_{current_application_id}",
-                                disabled=phase9f_f_fit_settings_locked or not allow_skills_compaction,
-                                help="Legacy review only: up to three additional native renders.",
-                            )
+                            st.caption("Fast uses the normal fit with zero additional live joint renders.")
+                            if adaptive_projects_mode == "portfolio_quality":
+                                review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
+                                    "Review a joint Skills and Projects challenger",
+                                    value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
+                                    key=f"review_joint_skill_bullet_refinement_{current_application_id}",
+                                    disabled=joint_controls_disabled,
+                                    help="Separate review-only comparison with up to three native requests.",
+                                )
                         else:
-                            st.caption("The selected effort runs after normal fitting. Only verified one-page improvements can replace the draft; Phase 8 and approval remain separate.")
+                            required_complete = joint_optimization_effort in {"extended", "custom"}
+                            complete = _b214_settings_widget(
+                                st, current_application_id, "checkbox",
+                                "Screen the complete eligible evidence pool",
+                                value=required_complete or fit_control_defaults.get("joint_screening_mode") == "complete",
+                                key=f"b228_joint_complete_{current_application_id}",
+                                disabled=joint_controls_disabled or required_complete,
+                            ) or required_complete
+                            custom_limit = None
+                            if joint_optimization_effort == "custom":
+                                custom_limit = int(_b214_settings_widget(
+                                    st, current_application_id, "number_input", "Maximum challenger requests",
+                                    min_value=1, max_value=CUSTOM_MAXIMUM, step=1,
+                                    value=int(fit_control_defaults.get("joint_custom_render_limit", 30)),
+                                    key=f"b228_joint_custom_limit_{current_application_id}",
+                                    disabled=joint_controls_disabled,
+                                ))
+                                joint_search_controls["joint_custom_render_limit"] = custom_limit
+                            initial, maximum, time_limit = joint_budget(
+                                joint_optimization_effort, complete=complete, custom_limit=custom_limit
+                            )
+                            if complete:
+                                joint_search_controls["joint_screening_mode"] = "complete"
+                                st.caption(f"Complete pool · {initial} initial requests · up to {maximum} requests "
+                                           f"or {time_limit // 60} min {time_limit % 60:02d} sec. "
+                                           "Search continues while promising candidates remain.")
+                            else:
+                                st.caption(f"Saved shortlist · up to {maximum} requests. "
+                                           "Search can stop after two rounds without a verified improvement.")
+                        if joint_controls_disabled and not phase9f_f_fit_settings_locked:
+                            st.caption("Joint search requires automatic Projects and Skills selection and Skills compaction.")
                         previous_joint = (st.session_state.get(tailored_fit_result_key) or {}).get("b228_live_joint") or {}
                         if previous_joint:
-                            st.caption("Last joint optimization: " + str(previous_joint.get("status", "unknown"))
-                                       + " | " + str(previous_joint.get("render_requests", 0)) + " challenger requests"
-                                       + " | " + str(previous_joint.get("reason", "")))
+                            campaign = previous_joint.get("campaign") or {}
+                            counts = [f'{previous_joint.get("render_requests", 0)} challenger requests']
+                            if campaign.get("screening_mode") == "complete":
+                                counts.extend([f'{campaign.get("cheap_evaluation_count", 0)} candidates screened',
+                                               f'{campaign.get("challenger_native_verifications", 0)} verified'])
+                            reason = campaign.get("stop_reason") or previous_joint.get("reason") or ""
+                            st.caption("Last joint optimization · " + " · ".join([*counts, reason.replace("_", " ")]))
 
                     page_density_options = [
                         "Fit only",
@@ -8226,6 +8267,7 @@ elif page == "Application Sessions":
                                                 "allow_skills_compaction": allow_skills_compaction,
                                                 "review_joint_skill_bullet_refinement": review_joint_skills,
                                                 **({"joint_optimization_effort": joint_optimization_effort} if joint_optimization_effort != "fast" else {}),
+                                                **joint_search_controls,
                                                 "adaptive_skills_mode": adaptive_skills_mode,
                                                 "adaptive_skill_keys": adaptive_manual_keys,
                                                 **({
@@ -8269,7 +8311,8 @@ elif page == "Application Sessions":
                                 )
                                 # One automatic actual-DOCX A/B trial after the
                                 # existing explicit Build and Fit action.
-                                if (generation.get("fit_result") or {}).get("fit_one_page") is True:
+                                if (v312b12_fit_result.get("fit_one_page") is True
+                                        and not v312b12_fit_result.get("retained_selected_base")):
                                     from tailoring.phase9f_automatic_bestof_v30_ui import mark_fit_request
                                     mark_fit_request(st, int(current_application_id), generation.get("generation_id"), requested_mode=_b214_requested_optimizer)
                                 # Mark complete only after the generation was restored and
@@ -8683,6 +8726,21 @@ elif page == "Application Sessions":
                 page_count = fit_result.get("page_count")
                 if page_count is not None:
                     st.caption(f"Detected PDF page count: {page_count}")
+                selection = fit_result.get("b228_base_preservation") or {}
+                outcome = selection.get("outcome")
+                if outcome == "retained_original_base":
+                    st.info("Retained the original Selected Base. It fits one page and no verified challenger improved it.")
+                elif outcome == "equivalent_draft_for_review":
+                    st.info("Equivalent fitted draft available for review. No meaningful improvement was verified.")
+                elif outcome == "fitted_draft_requires_review":
+                    st.warning("Fitted draft requires review. The Selected Base preservation check did not pass.")
+                elif outcome == "no_eligible_one_page_candidate":
+                    st.warning("No eligible one-page candidate was verified.")
+                campaign = (fit_result.get("b228_live_joint") or {}).get("campaign") or {}
+                if not campaign:
+                    campaign = ((selection.get("replaced_fit_audit") or {}).get("b228_live_joint") or {}).get("campaign") or {}
+                if campaign.get("stop_reason") == "render_request_limit_reached":
+                    st.caption("Joint search exhausted its render budget.")
 
 
 
@@ -8915,6 +8973,18 @@ elif page == "Application Sessions":
                                       else score_approved_for_phase8 if score_approved_is_current_scope
                                       else None),
                     exact_jd_text=str(score_phase8_jd_record.get("raw_text") or ""),
+                )
+            elif phase9e_context.get("status") == "stale":
+                from tailoring.phase9f_base_final_aggregate_ui import render_historical_comparison
+
+                render_historical_comparison(
+                    st,
+                    application_id=int(current_application_id),
+                    decision=phase9e_context.get("decision"),
+                    workspace=workspace_message_context,
+                    baseline_report=persisted_application_report,
+                    raw_jd=str(phase9a_jd_record.get("raw_text") or ""),
+                    repo_root=Path.cwd(),
                 )
 
 

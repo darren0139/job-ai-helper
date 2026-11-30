@@ -18,6 +18,8 @@ class LiveJoint(unittest.TestCase):
     def campaign(self,**kw):
         self.assertEqual(kw['limit'],9);f=kw['render']({}, {}, 'stacked')
         return {'status':'review_available','incumbent_rank':[37], 'best_feasible':{'status':'verified_feasible','rank':[40],
+            'normal_fit_comparison': {'status':'improved'}, 'selected_base_comparison': {'status':'improved'},
+            'final_approval_floor': {'ready':True},
             **{k:f[k] for k in ('docx_path','pdf_path')},'docx_sha256':sha256(Path(f['docx_path']).read_bytes()).hexdigest(),
             'pdf_sha256':sha256(Path(f['pdf_path']).read_bytes()).hexdigest()}}
     def run_joint(self,campaign=None,**kwargs):
@@ -38,6 +40,16 @@ class LiveJoint(unittest.TestCase):
         f,r=self.run_joint(wrong);self.assertEqual(f,self.base);self.assertFalse(r['adopted'])
         self.challenger['fitting_input_snapshot']={}
         f,r=self.run_joint();self.assertEqual(f,self.base);self.assertFalse(r['adopted'])
+    def test_challenger_better_than_fitted_draft_but_below_base_is_not_adopted(self):
+        def below_base(**kw):
+            result = self.campaign(**kw)
+            result['best_feasible']['selected_base_comparison']['status'] = 'regressed'
+            return result
+        fit, receipt = self.run_joint(below_base)
+        self.assertEqual(fit, self.base)
+        self.assertFalse(receipt['adopted'])
+        self.assertEqual(receipt['error'], 'winner_not_strictly_verified_improvement')
+
     def test_thorough_budget_and_progress(self):
         messages=[]
         def campaign(**kw):
