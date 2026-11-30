@@ -156,7 +156,8 @@ def requirement_delta_rows(before: dict[str, Any], after: dict[str, Any]) -> lis
     return rows
 
 
-def render_selected_base_vs_tailored(st: Any, application_id: int, *, preview_only: bool = False, comparison_only: bool = False, verified_result: dict[str, Any] | None = None) -> bool:
+def render_selected_base_vs_tailored(st: Any, application_id: int, *, preview_only: bool = False, comparison_only: bool = False, verified_result: dict[str, Any] | None = None,
+                                     historical: bool = False) -> bool:
     """Show selected-base analysis before tailoring or its exact verified Phase 8 comparison."""
     from tailoring.phase9f_session_handoff import load_confirmed_source_view
     from analysis_stability.requirement_presentation import score_text, score_value
@@ -181,7 +182,7 @@ def render_selected_base_vs_tailored(st: Any, application_id: int, *, preview_on
         st.warning("Saved Base requirement-level receipt unavailable: " + str(exc))
         return True
     if not comparison_only:
-        st.subheader("Selected Base Analysis")
+        st.subheader("Historical Selected Base Analysis" if historical else "Selected Base Analysis")
         st.caption(
             "This is the confirmed Phase 9F Base/Blueprint selected for tailoring "
             "against the exact JD. It is separate from an explicitly frozen Initial Résumé Analysis."
@@ -195,7 +196,7 @@ def render_selected_base_vs_tailored(st: Any, application_id: int, *, preview_on
             ("deterministic_alignment_score", "required_core_coverage_score",
              "preferred_coverage_score", "evidence_strength_score"),
         ):
-            column.metric(label, score_text(score_value(base["analysis"], field)))
+            column.metric(("Historical " if historical else "") + label, score_text(score_value(base["analysis"], field)))
 
         with st.expander("Preview: Selected Base analysis (requirements and evidence)", expanded=False):
             rows = [{

@@ -3529,7 +3529,11 @@ elif page == "Application Sessions":
                 # This is distinct from a frozen Initial Resume Analysis.
                 from tailoring.phase9f_base_vs_tailored_explainer import render_selected_base_vs_tailored
                 # Step 4 shows the source analysis; the saved delta belongs in Phase 8.
-                render_selected_base_vs_tailored(st, int(current_application_id), preview_only=True)
+                render_selected_base_vs_tailored(
+                    st, int(current_application_id), preview_only=True,
+                    historical=(selected_decision.get("current_scope_status") == "stale"
+                                or bool(selected_decision.get("scoring_policy_transition"))),
+                )
             st.subheader("Step 5 — Tailor résumé")
             if (
                 phase9e_context.get("status")

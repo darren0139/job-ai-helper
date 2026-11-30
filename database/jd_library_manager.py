@@ -1245,37 +1245,41 @@ def get_exact_job_description_for_application(
     profile, hashes, and canonical requirements in the returned snapshot are
     therefore derived from that one immutable linked version.
     """
-    from analysis_stability.stable_evidence_scoring import (
-        canonicalise_requirements,
-    )
-
     connection = _connect()
     try:
-        row = connection.execute(
-            """
-            SELECT
-                link.application_id,
-                link.job_description_id,
-                link.source_version_id AS linked_source_version_id,
-                link.linked_at,
-                link.updated_at AS link_updated_at,
-                version.raw_text AS version_raw_text,
-                version.jd_profile_json AS version_jd_profile_json,
-                version.created_at AS version_created_at,
-                jd.canonical_jd_id
-            FROM application_job_links AS link
-            JOIN job_descriptions AS jd
-              ON jd.id = link.job_description_id
-            JOIN job_description_versions AS version
-              ON version.job_description_id = link.job_description_id
-             AND version.source_version_id = link.source_version_id
-            WHERE link.application_id = ?
-            LIMIT 1
-            """,
-            (int(application_id),),
-        ).fetchone()
+        return exact_job_description_for_application_with_connection(connection, application_id)
     finally:
         connection.close()
+
+
+def exact_job_description_for_application_with_connection(
+    connection: sqlite3.Connection, application_id: int,
+) -> dict[str, Any] | None:
+    from analysis_stability.stable_evidence_scoring import canonicalise_requirements
+
+    row = connection.execute(
+        """
+        SELECT
+            link.application_id,
+            link.job_description_id,
+            link.source_version_id AS linked_source_version_id,
+            link.linked_at,
+            link.updated_at AS link_updated_at,
+            version.raw_text AS version_raw_text,
+            version.jd_profile_json AS version_jd_profile_json,
+            version.created_at AS version_created_at,
+            jd.canonical_jd_id
+        FROM application_job_links AS link
+        JOIN job_descriptions AS jd
+          ON jd.id = link.job_description_id
+        JOIN job_description_versions AS version
+          ON version.job_description_id = link.job_description_id
+         AND version.source_version_id = link.source_version_id
+        WHERE link.application_id = ?
+        LIMIT 1
+        """,
+        (int(application_id),),
+    ).fetchone()
 
     if row is None:
         return None
