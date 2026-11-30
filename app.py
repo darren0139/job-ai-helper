@@ -2592,6 +2592,12 @@ with st.sidebar:
         st.caption("The active session shows its verified fitted score when current; other sessions show saved scores. Draft verification is not approval.")
         if current_application_id is not None and not active_score_projection and score_display_diagnostics.get('reason'):
             st.caption('Active score: ' + score_display_diagnostics['reason'])
+        if active_score_projection:
+            from tailoring.phase9f_v37_bonus_view import native_bonus_line
+
+            active_bonus = native_bonus_line(active_score_projection.get('native_bonus'), 'after')
+            if active_bonus:
+                st.caption(active_bonus + ' · Verified coverage units')
 
         if show_all_application_sessions:
             st.caption(f"Showing all {len(recent_applications)} stored application sessions.")
@@ -3523,7 +3529,11 @@ elif page == "Application Sessions":
                 # This is distinct from a frozen Initial Resume Analysis.
                 from tailoring.phase9f_base_vs_tailored_explainer import render_selected_base_vs_tailored
                 # Step 4 shows the source analysis; the saved delta belongs in Phase 8.
-                render_selected_base_vs_tailored(st, int(current_application_id), preview_only=True)
+                render_selected_base_vs_tailored(
+                    st, int(current_application_id), preview_only=True,
+                    historical=(selected_decision.get("current_scope_status") == "stale"
+                                or bool(selected_decision.get("scoring_policy_transition"))),
+                )
             st.subheader("Step 5 — Tailor résumé")
             if (
                 phase9e_context.get("status")
@@ -5794,33 +5804,16 @@ elif page == "Application Sessions":
                         "Bullet quality validation found no warnings."
                     )
 
-                with st.expander("Projects to remove or deprioritize"):
-                    st.json(project_result.get("projects_to_remove_or_deprioritize", []))
+                from tailoring.phase9f_decision_explorer_ui import render_project_tailoring_explorers
 
-
-                with st.expander("All candidate projects scored"):
-                    st.json(project_result.get("candidate_project_ranking", []))
-
-                allocation_debug = (
-                    project_result.get(
-                        "deterministic_rule_debug",
-                        {},
-                    ).get(
-                        "bullet_allocation",
-                        {},
-                    )
+                render_project_tailoring_explorers(
+                    st, project_result,
+                    st.session_state.get(f"project_candidate_pool_{current_application_id}") or [],
+                    application_id=current_application_id,
+                    generation_id=st.session_state.get(tailored_generation_id_key),
                 )
-                if allocation_debug:
-                    with st.expander(
-                        "Phase 6B.2 bullet allocation"
-                    ):
-                        st.json(allocation_debug)
-
                 with st.expander("Unsupported JD skills"):
                     st.json(project_result.get("unsupported_jd_skills", []))
-
-                with st.expander("Full tailored projects JSON"):
-                    st.json(project_result)
 
             if skills_result:
                 st.write("### Recommended Skills Section")
@@ -7450,6 +7443,7 @@ elif page == "Application Sessions":
                 adaptive_projects_mode = "legacy"
                 adaptive_project_keys = []
                 adaptive_project_selection_valid = True
+                preview_projects_fit = project_result
                 with st.expander("Adaptive Projects selection (no AI calls)", expanded=True):
                     try:
                         generated_project_pool = generated_project_options(project_result)
@@ -7515,6 +7509,10 @@ elif page == "Application Sessions":
                             )
                             count_projects_fit = len(preview_projects_fit.get("recommended_projects") or [])
                             if adaptive_projects_mode == "portfolio_quality":
+                                from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
+                                preview_projects_fit = improve_portfolio_fit_input(
+                                    preview_projects_fit, mode="portfolio_quality", stage="caller"
+                                )
                                 pq = preview_projects_fit.get("portfolio_quality_selection") or {}
                                 with st.expander("Portfolio quality — provisional project comparisons", expanded=True):
                                     st.caption("Projects are compared using saved JD-linked evidence and document-depth estimates. "
@@ -7608,10 +7606,10 @@ elif page == "Application Sessions":
                             disabled=adaptive_controls_locked,
                             help=(
                                 "The saved evidence-backed ranking supplies the candidates. "
-                                "Balanced sends up to 30; Preserve all sends the entire "
-                                "supported pool; JD-focused prioritizes canonical JD matches; "
-                                "Manual selects exact supported skills. The one-page fitter "
-                                "may still remove lower-priority skills when allowed."
+                                "Balanced weighs JD relevance and project evidence. Preserve all "
+                                "keeps the supported pool available during fitting. JD-focused "
+                                "prioritizes JD relevance. Manual sets exact input skills. "
+                                "The Skills section lock protects it against fit changes."
                             ),
                         )
                         adaptive_skills_mode = adaptive_choices[adaptive_label]
@@ -7642,10 +7640,23 @@ elif page == "Application Sessions":
                                 disabled=adaptive_controls_locked,
                             )
                         try:
+                            preview_project_cap = None
+                            if phase9f_f_normal_lifecycle and phase9f_f_section_scope.get("projects_addressable"):
+                                preview_project_cap = int(_b214_recorded["generation"].get("max_projects") or max_projects)
+                            elif not phase9f_f_active and not (phase9e_projects_locked or phase7_control.get("lock_projects")):
+                                if adaptive_projects_mode == "legacy":
+                                    preview_project_cap = max_projects
                             adaptive_preview = apply_adaptive_skill_selection(
                                 skills_result,
                                 mode=adaptive_skills_mode,
                                 selected_keys=adaptive_manual_keys,
+                                fit_projects=preview_projects_fit,
+                                fit_max_projects=preview_project_cap,
+                                stable_analysis=report.get("stable_analysis"),
+                                allow_skills_compaction=bool(st.session_state.get(
+                                    f"allow_skills_compaction_{current_application_id}",
+                                    fit_control_defaults.get("allow_skills_compaction", True),
+                                )),
                             )
                         except ValueError as adaptive_error:
                             adaptive_selection_valid = False
@@ -7663,9 +7674,8 @@ elif page == "Application Sessions":
                             )
                             if adaptive_skills_mode == "preserve_supported":
                                 st.caption(
-                                    "The fitter can remove lower-priority skills only if "
-                                    "its Skills compaction setting allows it. For a very "
-                                    "large skill pool, fitting may take longer."
+                                    "With Skills compaction enabled, remaining supported "
+                                    "skills stay available for fit-time restoration."
                                 )
 
                 with st.expander("Fitting strategy", expanded=True):
@@ -7838,6 +7848,76 @@ elif page == "Application Sessions":
                             "is better than reducing project evidence."
                         ),
                     )
+                    review_joint_skills = False
+                    joint_optimization_effort = "fast"
+                    joint_search_controls = {}
+                    if phase9f_f_normal_lifecycle:
+                        from tailoring.b228h_settings import CUSTOM_MAXIMUM, EFFORTS, joint_budget
+
+                        saved_joint_effort = fit_control_defaults.get("joint_optimization_effort", "fast")
+                        joint_controls_disabled = (phase9f_f_fit_settings_locked or not allow_skills_compaction
+                                                   or adaptive_projects_mode == "manual"
+                                                   or adaptive_skills_mode == "manual")
+                        joint_optimization_effort = _b214_settings_widget(
+                            st, current_application_id, "selectbox",
+                            "Joint Skills and Projects optimization effort", list(EFFORTS),
+                            index=EFFORTS.index(saved_joint_effort) if saved_joint_effort in EFFORTS else 0,
+                            format_func=str.title,
+                            key=f"b228_joint_effort_{current_application_id}",
+                            disabled=joint_controls_disabled,
+                            help="The search uses frozen evidence and can select a verified one-page challenger for the draft.",
+                        )
+                        if joint_optimization_effort == "fast":
+                            st.caption("Fast uses the normal fit with zero additional live joint renders.")
+                            if adaptive_projects_mode == "portfolio_quality":
+                                review_joint_skills = _b214_settings_widget(st, current_application_id, "checkbox",
+                                    "Review a joint Skills and Projects challenger",
+                                    value=bool(fit_control_defaults.get("review_joint_skill_bullet_refinement")),
+                                    key=f"review_joint_skill_bullet_refinement_{current_application_id}",
+                                    disabled=joint_controls_disabled,
+                                    help="Separate review-only comparison with up to three native requests.",
+                                )
+                        else:
+                            required_complete = joint_optimization_effort in {"extended", "custom"}
+                            complete = _b214_settings_widget(
+                                st, current_application_id, "checkbox",
+                                "Screen the complete eligible evidence pool",
+                                value=required_complete or fit_control_defaults.get("joint_screening_mode") == "complete",
+                                key=f"b228_joint_complete_{current_application_id}",
+                                disabled=joint_controls_disabled or required_complete,
+                            ) or required_complete
+                            custom_limit = None
+                            if joint_optimization_effort == "custom":
+                                custom_limit = int(_b214_settings_widget(
+                                    st, current_application_id, "number_input", "Maximum challenger requests",
+                                    min_value=1, max_value=CUSTOM_MAXIMUM, step=1,
+                                    value=int(fit_control_defaults.get("joint_custom_render_limit", 30)),
+                                    key=f"b228_joint_custom_limit_{current_application_id}",
+                                    disabled=joint_controls_disabled,
+                                ))
+                                joint_search_controls["joint_custom_render_limit"] = custom_limit
+                            initial, maximum, time_limit = joint_budget(
+                                joint_optimization_effort, complete=complete, custom_limit=custom_limit
+                            )
+                            if complete:
+                                joint_search_controls["joint_screening_mode"] = "complete"
+                                st.caption(f"Complete pool · {initial} initial requests · up to {maximum} requests "
+                                           f"or {time_limit // 60} min {time_limit % 60:02d} sec. "
+                                           "Search continues while promising candidates remain.")
+                            else:
+                                st.caption(f"Saved shortlist · up to {maximum} requests. "
+                                           "Search can stop after two rounds without a verified improvement.")
+                        if joint_controls_disabled and not phase9f_f_fit_settings_locked:
+                            st.caption("Joint search requires automatic Projects and Skills selection and Skills compaction.")
+                        previous_joint = (st.session_state.get(tailored_fit_result_key) or {}).get("b228_live_joint") or {}
+                        if previous_joint:
+                            campaign = previous_joint.get("campaign") or {}
+                            counts = [f'{previous_joint.get("render_requests", 0)} challenger requests']
+                            if campaign.get("screening_mode") == "complete":
+                                counts.extend([f'{campaign.get("cheap_evaluation_count", 0)} candidates screened',
+                                               f'{campaign.get("challenger_native_verifications", 0)} verified'])
+                            reason = campaign.get("stop_reason") or previous_joint.get("reason") or ""
+                            st.caption("Last joint optimization · " + " · ".join([*counts, reason.replace("_", " ")]))
 
                     page_density_options = [
                         "Fit only",
@@ -8183,11 +8263,15 @@ elif page == "Application Sessions":
                                         normal_fit = run_phase9f_normal_fit(
                                             application_id=int(current_application_id),
                                             generation_id=current_generation_id,
+                                            **({"joint_progress": v312b17_progress_status.write} if joint_optimization_effort != "fast" else {}),
                                             fit_settings={
                                                 "use_compact_before_delete": use_compact_before_delete,
                                                 "allow_bullet_fusion": allow_bullet_fusion,
                                                 "prefer_balanced_bullets": prefer_balanced_bullets,
                                                 "allow_skills_compaction": allow_skills_compaction,
+                                                "review_joint_skill_bullet_refinement": review_joint_skills,
+                                                **({"joint_optimization_effort": joint_optimization_effort} if joint_optimization_effort != "fast" else {}),
+                                                **joint_search_controls,
                                                 "adaptive_skills_mode": adaptive_skills_mode,
                                                 "adaptive_skill_keys": adaptive_manual_keys,
                                                 **({
@@ -8231,7 +8315,8 @@ elif page == "Application Sessions":
                                 )
                                 # One automatic actual-DOCX A/B trial after the
                                 # existing explicit Build and Fit action.
-                                if (generation.get("fit_result") or {}).get("fit_one_page") is True:
+                                if (v312b12_fit_result.get("fit_one_page") is True
+                                        and not v312b12_fit_result.get("retained_selected_base")):
                                     from tailoring.phase9f_automatic_bestof_v30_ui import mark_fit_request
                                     mark_fit_request(st, int(current_application_id), generation.get("generation_id"), requested_mode=_b214_requested_optimizer)
                                 # Mark complete only after the generation was restored and
@@ -8349,18 +8434,22 @@ elif page == "Application Sessions":
                             and adaptive_projects_mode != "legacy"
                             else max_projects
                         )
-                        if not fit_lock_skills:
-                            skills_for_fit = apply_adaptive_skill_selection(
-                                skills_for_fit,
-                                mode=adaptive_skills_mode,
-                                selected_keys=adaptive_manual_keys,
-                            )
                         # V3.12-B1: improve the ACTUAL Portfolio fit inputs.
                         # Balanced and other policies retain their original path.
                         if adaptive_projects_mode == "portfolio_quality" and not fit_lock_projects:
                             from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
                             projects_for_fit = improve_portfolio_fit_input(
                                 projects_for_fit, mode="portfolio_quality", stage="caller"
+                            )
+                        if not fit_lock_skills:
+                            skills_for_fit = apply_adaptive_skill_selection(
+                                skills_for_fit,
+                                mode=adaptive_skills_mode,
+                                selected_keys=adaptive_manual_keys,
+                                fit_projects=projects_for_fit,
+                                fit_max_projects=None if fit_lock_projects else fit_effective_max_projects,
+                                stable_analysis=report.get("stable_analysis"),
+                                allow_skills_compaction=allow_skills_compaction,
                             )
 
                         fit_max_bullets_per_project = (
@@ -8641,6 +8730,21 @@ elif page == "Application Sessions":
                 page_count = fit_result.get("page_count")
                 if page_count is not None:
                     st.caption(f"Detected PDF page count: {page_count}")
+                selection = fit_result.get("b228_base_preservation") or {}
+                outcome = selection.get("outcome")
+                if outcome == "retained_original_base":
+                    st.info("Retained the original Selected Base. It fits one page and no verified challenger improved it.")
+                elif outcome == "equivalent_draft_for_review":
+                    st.info("Equivalent fitted draft available for review. No meaningful improvement was verified.")
+                elif outcome == "fitted_draft_requires_review":
+                    st.warning("Fitted draft requires review. The Selected Base preservation check did not pass.")
+                elif outcome == "no_eligible_one_page_candidate":
+                    st.warning("No eligible one-page candidate was verified.")
+                campaign = (fit_result.get("b228_live_joint") or {}).get("campaign") or {}
+                if not campaign:
+                    campaign = ((selection.get("replaced_fit_audit") or {}).get("b228_live_joint") or {}).get("campaign") or {}
+                if campaign.get("stop_reason") == "render_request_limit_reached":
+                    st.caption("Joint search exhausted its render budget.")
 
 
 
@@ -8754,6 +8858,7 @@ elif page == "Application Sessions":
                     "baseline_report": report,
                     "raw_jd_text": score_phase8_raw_jd_text,
                     "historical_baseline_report": persisted_application_report,
+                    "historical_source_decision": (phase9e_context or {}).get("decision"),
                     "phase9f_execution": (
                         phase9f_f_execution
                         if phase9f_f_active
@@ -8824,11 +8929,12 @@ elif page == "Application Sessions":
                     st, "Open Best-of résumé comparison",
                     value=bool(pending_bestof or saved_bestof), key=open_key,
                 )
+                score_optimizer_context = None
                 if st.session_state.get(f"phase9f_auto_bestof_pending_{int(current_application_id)}") or bestof_visible:
                     st.caption("Best-of reads its saved trial receipts. A starting-document comparison missing from that trial "
                                "does not invalidate the separately bound Phase 8 verification above; the receipts are not interchangeable.")
                     from tailoring.phase9f_automatic_bestof_v30_ui import render_automatic_bestof
-                    render_automatic_bestof(
+                    score_optimizer_context = render_automatic_bestof(
                         st,
                         application_id=int(current_application_id),
                         generation_id=str(
@@ -8844,6 +8950,7 @@ elif page == "Application Sessions":
                         execution=phase9f_f_execution if phase9f_f_active else None,
                         decision=(phase9e_context.get("decision")
                                   if isinstance(phase9e_context, dict) else None),
+                        native_score=active_score_projection,
                         repo_root=Path.cwd(),
                     )
 
@@ -8861,6 +8968,26 @@ elif page == "Application Sessions":
                     decision=(phase9e_context.get("decision")
                               if isinstance(phase9e_context, dict) else None),
                     generation_id=score_preferred_generation_id,
+                    repo_root=Path.cwd(),
+                    baseline_report=report,
+                    raw_jd_text=score_phase8_raw_jd_text,
+                    native_score=active_score_projection,
+                    optimizer_context=score_optimizer_context,
+                    saved_generation=(score_workspace_generation if score_workspace_is_draft
+                                      else score_approved_for_phase8 if score_approved_is_current_scope
+                                      else None),
+                    exact_jd_text=str(score_phase8_jd_record.get("raw_text") or ""),
+                )
+            elif phase9e_context.get("status") == "stale":
+                from tailoring.phase9f_base_final_aggregate_ui import render_historical_comparison
+
+                render_historical_comparison(
+                    st,
+                    application_id=int(current_application_id),
+                    decision=phase9e_context.get("decision"),
+                    workspace=workspace_message_context,
+                    baseline_report=persisted_application_report,
+                    raw_jd=str(phase9a_jd_record.get("raw_text") or ""),
                     repo_root=Path.cwd(),
                 )
 
@@ -9137,6 +9264,7 @@ elif page == "Application Sessions":
                         "baseline_report": report,
                         "raw_jd_text": phase8_raw_jd_text,
                         "historical_baseline_report": persisted_application_report,
+                        "historical_source_decision": (phase9e_context or {}).get("decision"),
                         "phase9f_execution": (
                             phase9f_f_execution
                             if phase9f_f_active

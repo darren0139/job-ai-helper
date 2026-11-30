@@ -47,15 +47,15 @@ def scenario(*,globally_new=True,overlap=False):
     return source, {'tailored_projects_used':fitted,'fit_one_page':True,'page_count':1}
 
 
-def verified(score=32,core=3,claims=0):
+def verified(score=32,core=3,claims=0,security=2):
     return {'comparison_valid':True,'job_match_ab':{'comparable':True},
         'after_stable_analysis':{'scoring_version':'stable-evidence-test',
           'deterministic_alignment_score':score,
           'canonical_requirements':[
             {'requirement_id':'core','importance':'core','match_label':'direct',
              'evidence_strength':core},
-            {'requirement_id':'security','importance':'preferred','match_label':'weak',
-             'evidence_strength':2}]},
+            {'requirement_id':'security','importance':'preferred','match_label':'weak' if security == 2 else 'direct',
+             'evidence_strength':security}]},
          'claim_lineage':{'claim_review_required_count':claims}}
 
 
@@ -89,7 +89,9 @@ class B141Tests(unittest.TestCase):
         def render(candidate):
             calls['render']+=1
             return {'tailored_projects_used':candidate,'fit_one_page':True,'page_count':1}
-        def verify(_):calls['verify']+=1;return verified()
+        def verify(_):
+            calls['verify'] += 1
+            return verified(security=2 if calls['verify'] == 1 else 3)
         with patch('tailoring.portfolio_quality_v312b141._docx_authority',return_value=True):
             selected,receipt=compare_and_select(source_projects=source,incumbent_fit=fit,
                                                  render=render,verify=verify)
@@ -99,6 +101,17 @@ class B141Tests(unittest.TestCase):
         self.assertIn('comparison_elapsed_seconds',receipt)
         self.assertIn('render_elapsed_seconds',receipt['probes'][0])
         self.assertEqual(receipt['render_probes_attempted'],1)
+
+    def test_proxy_novelty_and_depth_without_native_gain_preserve_incumbent(self):
+        source, fit = scenario()
+        with patch('tailoring.portfolio_quality_v312b141._docx_authority', return_value=True):
+            selected, receipt = compare_and_select(
+                source_projects=source, incumbent_fit=fit,
+                render=lambda projects: {'tailored_projects_used': projects},
+                verify=lambda _: verified(),
+            )
+        self.assertIs(selected, fit)
+        self.assertEqual(receipt['probes'][0]['reason'], 'no_verified_meaningful_gain')
 
     def test_native_score_regression_preserves_incumbent(self):
         source,fit=scenario()

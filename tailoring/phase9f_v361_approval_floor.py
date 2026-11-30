@@ -161,7 +161,22 @@ def verify_current_phase9f_floor(application_id: int, generation_id: str,
     except OSError:
         return _fail('Actual fitted DOCX could not be read')
     source_contract = (result or {}).get('starting_document_contract') or {}
-    if source_contract.get('mode') == 'selected_base_docx_only':
+    if fit.get('b228_base_preservation'):
+        from database.jd_library_manager import get_exact_job_description_for_application
+        from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
+        from tailoring.job_match_ab_analysis import current_ab_identity
+
+        receipt = (result or {}).get('b228_base_preservation') or {}
+        execution = get_phase9f_tailoring_execution(int(application_id), generation_id=generation_id) or {}
+        source_sha256 = (execution.get('source_artifact') or {}).get('sha256')
+        jd = get_exact_job_description_for_application(int(application_id)) or {}
+        raw = jd.get('raw_text')
+        if (not source_sha256 or receipt.get('base_docx_sha256') != source_sha256
+                or not raw or receipt.get('jd_sha256') != jd.get('raw_jd_sha256')
+                or receipt.get('canonical_requirement_fingerprint') != jd.get('canonical_requirement_fingerprint')
+                or receipt.get('native_identity') != current_ab_identity(raw)):
+            return _fail('Selected Base, linked JD or current scoring policy differs from the selection receipt')
+    elif source_contract.get('mode') == 'selected_base_docx_only':
         from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
         execution = get_phase9f_tailoring_execution(int(application_id), generation_id=generation_id)
         saved_source_sha = ((execution or {}).get('source_artifact') or {}).get('sha256')

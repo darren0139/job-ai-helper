@@ -7,7 +7,7 @@ from __future__ import annotations
 from typing import Any
 
 
-def project_checkboxes(st, names, *, key, default=(), actions=False):
+def project_checkboxes(st, names, *, key, default=(), actions=False, labels=None):
     """Shared, inspection-only checkbox pattern with durable scoped identities."""
     from hashlib import sha256
     from tailoring.phase9f_navigation_state import navigation_checkbox, STATE_KEY
@@ -22,7 +22,10 @@ def project_checkboxes(st, names, *, key, default=(), actions=False):
         left, right = st.columns(2)
         left.button('Select all', key=key+'_all', on_click=set_all, args=(True,))
         right.button('Clear all', key=key+'_none', on_click=set_all, args=(False,))
-    return [name for name in names if navigation_checkbox(st, name, key=keys[name], value=name in default)]
+    labels = labels or {}
+    return [name for name in names if navigation_checkbox(
+        st, labels.get(name, name), key=keys[name], value=name in default,
+    )]
 
 
 def comparison_rows(final_audit:dict)->list[dict]:

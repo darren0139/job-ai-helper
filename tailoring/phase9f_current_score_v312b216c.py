@@ -37,6 +37,26 @@ def project_current_scores(*, application_id, historical_report, decision, gener
                            application_id=application_id, generation_id=gid, expected_decision=expected)
     require(diag['selected_base_docx_sha256'] == source_sha256, 'Base DOCX identity differs')
     doc = receipt['document_analysis']
+    accepted = decision.get('scoring_policy_transition')
+    if accepted:
+        transition = accepted.get('transition') or {}
+        base = accepted.get('current_base') or {}
+        require(accepted.get('source_sha256') == source_sha256
+                and transition.get('raw_jd_sha256') == exact_jd['raw_jd_sha256']
+                and transition.get('new_scorer') == (runtime_identity or {}).get('scoring_version'),
+                'Accepted scoring policy scope differs')
+        require(base.get('stable_analysis') == receipt.get('before_stable_analysis')
+                and base.get('document_analysis') == doc.get('initial'),
+                'Accepted Selected Base document authority differs')
+        if accepted.get('verification_id') == receipt.get('verification_id'):
+            require(accepted.get('generation_id') == gid
+                    and bool(accepted.get('verification_fingerprint'))
+                    and bool(accepted.get('verified_generation_snapshot_fingerprint'))
+                    and accepted.get('verification_fingerprint') == receipt.get('verification_fingerprint')
+                    and accepted.get('verified_generation_snapshot_fingerprint') ==
+                        receipt.get('verified_generation_snapshot_fingerprint')
+                    and accepted.get('final_docx_sha256') == doc.get('final_document_sha256'),
+                    'Accepted fitted verification identity differs')
     for key, stable_key in (('initial', 'before_stable_analysis'), ('final', 'after_stable_analysis')):
         authority = doc[key]
         stable = receipt[stable_key]
@@ -51,10 +71,14 @@ def project_current_scores(*, application_id, historical_report, decision, gener
     return {'version': VERSION, 'application_id': application_id, 'generation_id': gid,
             'generation_status': status, 'verification_id': receipt['verification_id'],
             'decision_fingerprint': expected,
+            'base_docx_sha256': diag['selected_base_docx_sha256'],
+            'jd_sha256': diag['exact_jd_sha256'],
+            'final_docx_sha256': diag['final_docx_sha256'],
             'base': {k: receipt['before_stable_analysis'][k] for k in METRICS},
             'final': {k: receipt['after_stable_analysis'][k] for k in METRICS},
             'historical': deepcopy(diag['historical_to_current_base']['before_metrics']),
-            'delta': diag['native_score_delta'], 'scoring_version': runtime_identity['scoring_version']}
+            'delta': diag['native_score_delta'], 'scoring_version': runtime_identity['scoring_version'],
+            'starting_document_contract': deepcopy(receipt.get('starting_document_contract'))}
 
 
 def load_active_score(application_id, workspace, diagnostics=None):
@@ -90,14 +114,40 @@ def load_active_score(application_id, workspace, diagnostics=None):
             return hold('The frozen confirmation or exact linked JD is unavailable.')
         source = _resolve_prepared_source_artifact(decision=decision, confirmation=confirmation,
                                                   expected_identity=execution['source_artifact'])
-        return project_current_scores(application_id=application_id, historical_report=report,
+        raw = exact['raw_text']
+        from tailoring.phase9f_score_authority_v312b216a import bind_historical_source_report
+
+        report = bind_historical_source_report(report, decision, receipt, raw)
+        projection = project_current_scores(application_id=application_id, historical_report=report,
             decision=decision, generation=generation, receipt=receipt, exact_jd=exact,
-            runtime_identity=current_ab_identity(exact['raw_text']), source_sha256=source['sha256'],
+            runtime_identity=current_ab_identity(raw), source_sha256=source['sha256'],
             verification_current=True)
+        final_path = (generation.get('fit_result') or {}).get('docx_path')
+        if final_path:
+            from pathlib import Path
+            from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
+
+            projection['native_bonus'] = phase8_native_bonus(receipt, raw_jd=raw,
+                final_path=Path(final_path), selected_base_sha256=source['sha256'])
+        return projection
     except Exception as exc:
         # Presentation must never prevent application access or promote a partial receipt.
         # Show known validation errors, not raw traceback/database details.
         return hold(str(exc) if isinstance(exc, ValueError) else f'Score authority unavailable ({type(exc).__name__}).')
+
+
+def matching_fitted_projection(projection, *, application_id, generation_id, decision,
+                               raw_jd, base_sha256, final_sha256):
+    """Keep a current score view tied to the exact displayed fitted document."""
+    if not isinstance(projection, dict) or not decision or not base_sha256 or not final_sha256:
+        return None
+    expected = {
+        'application_id': application_id, 'generation_id': generation_id,
+        'decision_fingerprint': decision.get('decision_fingerprint'),
+        'jd_sha256': sha256(raw_jd.encode()).hexdigest(),
+        'base_docx_sha256': base_sha256, 'final_docx_sha256': final_sha256,
+    }
+    return projection if all(projection.get(key) == value for key, value in expected.items()) else None
 
 
 def sidebar_score_label(saved_score, projection):
@@ -107,11 +157,25 @@ def sidebar_score_label(saved_score, projection):
     return f'Saved score {saved_score}/100' if saved_score is not None else ''
 
 
+def render_base_to_fitted(st, projection):
+    score = METRICS[0]
+    with st.container(horizontal=True, gap='medium'):
+        st.metric('Selected Base Job Match', projection['base'][score])
+        st.metric('Fitted résumé Job Match', projection['final'][score])
+        st.metric('Job Match change', f"{projection['delta']:+g}")
+    st.caption('Current Phase 8 actual-document comparison.')
+
+
 def render_current_base(st, projection):
+    from tailoring.phase9f_v37_bonus_view import native_bonus_line
+
     st.markdown('**Current verified Selected Base DOCX**')
     cols = st.columns(4)
     for col, label, key in zip(cols, ('Base Job Match', 'Required/Core', 'Preferred', 'Evidence strength'), METRICS):
         col.metric(label, projection['base'][key])
+    bonus = native_bonus_line(projection.get('native_bonus'), 'before')
+    if bonus:
+        st.caption(bonus + ' · Verified coverage units')
     kind = 'working draft' if projection['generation_status'] == 'draft' else 'approved résumé'
     st.caption(f"Saved current native comparison for {kind} {projection['generation_id'][:8]}: "
                f"Base {projection['base'][METRICS[0]]} → Final {projection['final'][METRICS[0]]} "

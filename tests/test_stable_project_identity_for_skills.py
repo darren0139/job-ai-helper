@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import unittest
+from copy import deepcopy
 
+from tailoring.adaptive_skill_selection_v2 import apply_adaptive_skill_selection
 from tailoring.project_identity import (
     PROJECT_IDENTITY_VERSION,
     build_selected_project_identity_index,
@@ -171,6 +173,53 @@ class StableProjectIdentityForSkillsTests(unittest.TestCase):
             match_evidence_project_to_selected(evidence[1], index),
             (False, ""),
         )
+
+    def test_saved_unmatched_support_is_recomputed_against_selected_slate(self):
+        generated = _build({"title": "QueryAI"})
+        # Emulate a historical ranking missing the detailed join metadata.
+        for row in generated["deterministic_skill_ranking"]:
+            row.pop("supporting_project_evidence")
+            row["selected_project_support"] = False
+        snapshot = deepcopy(generated)
+        selected = apply_adaptive_skill_selection(
+            generated, mode="balanced",
+            fit_projects={"recommended_projects": [{"title": "Workout Buddy"}]},
+        )
+        postgres = _ranking_row(selected, "PostgreSQL")
+        kotlin = _ranking_row(selected, "Kotlin")
+        self.assertTrue(postgres["generated_project_support"])
+        self.assertFalse(postgres["fit_selected_project_support"])
+        self.assertFalse(kotlin["generated_project_support"])
+        self.assertTrue(kotlin["fit_selected_project_support"])
+        self.assertEqual(kotlin["supporting_project_evidence"][0]["fit_selected_match_method"], "unique_base_title")
+        self.assertEqual(generated, snapshot)
+
+    def test_fit_reconciliation_rejects_conflicting_ids_and_foreign_titles(self):
+        generated = _build({"title": "QueryAI"})
+        archived = generated["selected_project_identity_debug"]["evidence_projects"]
+        archived[0]["project_id"] = "owned-queryai"
+        selected = apply_adaptive_skill_selection(
+            generated, mode="balanced",
+            fit_projects={"recommended_projects": [
+                {"title": "QueryAI", "project_id": "different-project"},
+                {"title": "Foreign Project", "tools": ["Invented Skill"]},
+            ]},
+        )
+        row = _ranking_row(selected, "PostgreSQL")
+        self.assertFalse(row["fit_selected_project_support"])
+        self.assertEqual(row["supporting_project_evidence"][0]["fit_selected_match_method"],
+                         "conflicting_project_identity")
+        self.assertNotIn("Invented Skill", [row["skill"] for row in selected["deterministic_skill_ranking"]])
+
+    def test_render_ceiling_excludes_project_from_fit_time_support(self):
+        saved = _build({"title": "QueryAI"})
+        selected = apply_adaptive_skill_selection(
+            saved, mode="balanced", fit_max_projects=1,
+            fit_projects={"recommended_projects": [{"title": "Workout Buddy"}, {"title": "QueryAI"}]},
+        )
+        self.assertTrue(_ranking_row(selected, "PostgreSQL")["generated_project_support"])
+        self.assertFalse(_ranking_row(selected, "PostgreSQL")["fit_selected_project_support"])
+        self.assertTrue(_ranking_row(selected, "Kotlin")["fit_selected_project_support"])
 
 
 if __name__ == "__main__":

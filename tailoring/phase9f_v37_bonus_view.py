@@ -142,3 +142,95 @@ def render_bonus_view(st, view, project, ranked):
                 st.caption(f'Isolated addition · {len(wording.split())} words · Native Job Match {delta:+g}.')
             elif not kept and not reviews:
                 st.caption('Outside the selected combination.')
+
+
+def native_bonus_label(receipt, lane, side):
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        return 'Unavailable'
+    result = (receipt.get('lanes') or {}).get(lane) or {}
+    if result.get('status') == 'not_applicable':
+        return 'N/A'
+    if result.get('status') != 'applicable':
+        return 'Unavailable'
+    return f"{result[side + '_units']:g}/{result['available_units']:g}"
+
+
+def native_bonus_line(receipt, side):
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        return None
+    return ' · '.join(f"{lane.capitalize()} Bonus {native_bonus_label(receipt, lane, side)}"
+                      for lane in ('preferred', 'supporting'))
+
+
+def render_native_bonus_summary(st, receipt, before_label, after_label, *, compact=False):
+    """Present existing verified coverage units; never infer a score or authority."""
+    if not compact:
+        st.markdown('#### Bonus qualification coverage')
+        st.caption(f'{before_label} vs {after_label}. Coverage units, not extra Job Match points.')
+    if not isinstance(receipt, dict) or receipt.get('status') != 'verified':
+        reason = (receipt or {}).get('reason') if isinstance(receipt, dict) else None
+        st.caption('Coverage unavailable. ' + (reason or 'No verified native comparison.'))
+        return
+    cols = st.columns(2)
+    for col, lane in zip(cols, ('preferred', 'supporting')):
+        result = (receipt.get('lanes') or {}).get(lane) or {}
+        label = lane.capitalize() + ' Bonus'
+        status = result.get('status')
+        if status == 'applicable':
+            available = result['available_units']
+            before = result['before_units']
+            delta = result['delta_units']
+            value = native_bonus_label(receipt, lane, 'after')
+            col.metric(label, f'{before:g}/{available:g} → {value}' if compact else value, delta=f'{delta:+g} units')
+            if not compact:
+                col.caption(f'{before_label}: {before:g}/{available:g}')
+        elif status == 'not_applicable':
+            col.metric(label, 'N/A')
+            if not compact:
+                col.caption('No applicable requirements.')
+        else:
+            col.metric(label, 'Unavailable')
+            if not compact:
+                col.caption('Native evidence could not be verified for this lane.')
+    if compact:
+        st.caption(f'{before_label} to {after_label} · Verified Bonus coverage units')
+    else:
+        st.caption('Verified actual-document coverage. Preferred is already represented in the existing Job Match formula; no additional points are added here.')
+
+
+def render_native_bonus(st, receipt, before_label, after_label, *, key, show_summary=True):
+    """Display the current native receipt alongside the independent research view."""
+    if show_summary:
+        render_native_bonus_summary(st, receipt, before_label, after_label)
+    with st.expander('Preferred and Supporting coverage', expanded=False):
+        if receipt['status'] != 'verified':
+            st.caption('Coverage unavailable. ' + receipt['reason'])
+            return
+        table = []
+        for lane in ('preferred', 'supporting'):
+            result = receipt['lanes'][lane]
+            status = result['status']
+            if status == 'applicable':
+                available = result['available_units']
+                before = f"{result['before_units']:g}/{available:g}"
+                after = f"{result['after_units']:g}/{available:g}"
+                delta = f"{result['delta_units']:+g} units"
+            else:
+                before = after = status.replace('_', ' ').capitalize()
+                delta = '—'
+            table.append({'Lane': lane.capitalize(), before_label: before, after_label: after, 'Change': delta})
+        st.table(table)
+        for row in receipt['requirements']:
+            st.write(f"**{row['importance'].capitalize()}** · {row['text']}")
+            if row['status'] != 'verified':
+                st.caption(row['status'].capitalize() + ' · ' + row['exclusion'].replace('_', ' '))
+                continue
+            for label, side in ((before_label, 'before'), (after_label, 'after')):
+                observed = row[side]
+                st.caption(f"{label} · {observed['match_label'].capitalize()} · strength {observed['evidence_strength']}/5")
+                if not observed['evidence']:
+                    st.caption('Uncovered opportunity')
+                for item in observed['evidence']:
+                    st.text(item['text'])
+        st.download_button('Download native coverage (JSON)', json.dumps(receipt, ensure_ascii=False, indent=2),
+                           file_name='native_bonus_coverage.json', mime='application/json', key=key, on_click='ignore')

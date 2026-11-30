@@ -36,7 +36,7 @@ REUSE_EVIDENCE_MINIMUM = 60
 
 IMPORTANT_REQUIREMENTS = {"deal_breaker", "required", "core"}
 RATIO_SCOPE_REQUIREMENTS = {"required", "core"}
-VALID_IMPORTANCE = IMPORTANT_REQUIREMENTS | {"preferred"}
+VALID_IMPORTANCE = IMPORTANT_REQUIREMENTS | {"preferred", "supporting"}
 VALID_MATCH_LABELS = {"direct", "transferable", "weak", "none"}
 
 INTENSITY_LABELS = {
@@ -214,7 +214,8 @@ def _canonical_outcomes(candidate: dict[str, Any]) -> list[dict[str, Any]]:
             )
         if importance not in VALID_IMPORTANCE:
             raise Phase9FCTailoringIntensityError(
-                "A canonical requirement has unsupported importance.",
+                f"Canonical requirement {requirement_id!r} has unsupported "
+                f"importance {importance!r}.",
                 code="canonical_requirement_importance_invalid",
             )
         if match_label not in VALID_MATCH_LABELS:

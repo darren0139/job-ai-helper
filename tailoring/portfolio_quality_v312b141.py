@@ -19,12 +19,13 @@ from copy import deepcopy
 from time import perf_counter
 from typing import Any, Callable
 
+from tailoring.b228_base_preservation import compare_native_evidence
 from tailoring.portfolio_quality_v312b14 import (
     B1_TAG, _count_one, _docx_authority, _identity, _metadata,
     _remap_metadata, _score_receipt, _source_rows, _title, native_floors,
 )
 
-VERSION = 'portfolio-quality-v312b141-fast-quality-native-gated-v1'
+VERSION = 'portfolio-quality-v312b141-fast-quality-native-gated-v2'
 MAX_RENDER_PROBES = 1
 SOFT_COMPARISON_BUDGET_SECONDS = 45.0
 _STOPWORDS = frozenset(('a an and as at be been but by can for from had has have in into is its it of on or '
@@ -263,6 +264,12 @@ def compare_and_select(*, source_projects: dict[str, Any], incumbent_fit: dict[s
             row['native'] = details
             row['reason'] = reason
             if not okay:
+                continue
+            meaningful = compare_native_evidence(baseline_verification['after_stable_analysis'],
+                                                 verification['after_stable_analysis'])
+            row['native_improvement'] = meaningful
+            if meaningful['status'] != 'improved':
+                row['reason'] = meaningful['reason']
                 continue
             row['status'] = 'VERIFIED_FEASIBLE'
             row['one_bullet_projects'] = _count_one(alternative_projects)

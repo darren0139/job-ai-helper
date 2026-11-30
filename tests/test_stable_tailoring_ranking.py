@@ -3,6 +3,7 @@ from __future__ import annotations
 from copy import deepcopy
 import unittest
 
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
 from tailoring.stable_tailoring_ranking import (
     _requirement_index,
     build_bullet_evidence_priorities,
@@ -548,7 +549,12 @@ class StableTailoringRankingTests(unittest.TestCase):
             for match in query["requirement_matches"]
         }
         self.assertEqual(labels.get("req_config"), "weak")
-        self.assertEqual(labels.get("req_cross_functional"), "weak")
+        if NATIVE_POLICY_ACTIVE:
+            # Building workflows on a four-person team supplies no evidence
+            # about the functions represented or collaboration across them.
+            self.assertNotIn("req_cross_functional", labels)
+        else:
+            self.assertEqual(labels.get("req_cross_functional"), "weak")
         self.assertEqual(labels.get("req_detail"), "weak")
 
     def test_bullet_evidence_priority_protects_queryai_security_bullet(self) -> None:
@@ -615,6 +621,24 @@ class StableTailoringRankingTests(unittest.TestCase):
         )
         self.assertEqual(first["skill_lines"], second["skill_lines"])
 
+
+
+class ProjectRankingAttributionTests(unittest.TestCase):
+    def test_project_match_does_not_assign_the_project_grade_to_its_first_record(self):
+        from tailoring.stable_tailoring_ranking import _project_ranking_explanation
+
+        match = {
+            'requirement_id': 'fullstack', 'requirement_text': 'Frontend and backend web development',
+            'importance': 'preferred', 'match_label': 'direct', 'capability_id': 'fullstack.integration',
+            'evidence_snippets': ['Built CI tooling for UI workflows.', 'OpenAI API', 'database design'],
+            'evidence_ids': ['ev-ci', 'ev-api', 'ev-db'],
+        }
+        explanation, receipt = _project_ranking_explanation([match])
+        self.assertIn('Direct project-level match', explanation)
+        self.assertIn('fullstack.integration', explanation)
+        self.assertNotIn(match['evidence_snippets'][0], explanation)
+        self.assertEqual(receipt['primary_requirement_id'], 'fullstack')
+        self.assertEqual(receipt['evidence_ids'], ['ev-api', 'ev-ci', 'ev-db'])
 
 if __name__ == "__main__":
     unittest.main()

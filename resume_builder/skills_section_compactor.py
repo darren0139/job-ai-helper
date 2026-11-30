@@ -21,7 +21,7 @@ def _normalise_key(value: Any) -> str:
     return "".join(
         character.lower()
         for character in _clean_text(value)
-        if character.isalnum()
+        if character.isalnum() or character in "+#"
     )
 
 
@@ -51,6 +51,7 @@ def _priority_map(skills_result: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "evidence_strength": _safe_score(raw_row.get("evidence_strength")),
             "required_match": bool(raw_row.get("required_match")),
             "preferred_match": bool(raw_row.get("preferred_match")),
+            "selection_relevance_band": raw_row.get("selection_relevance_band"),
             "reason": _clean_text(raw_row.get("reason")),
         }
 
@@ -71,6 +72,10 @@ def skill_priority_score(
         {},
     )
 
+    return _retention_score(priority)
+
+
+def _retention_score(priority):
     jd_relevance = _safe_score(priority.get("jd_relevance", 1))
     evidence_strength = _safe_score(priority.get("evidence_strength", 2))
     required_match = bool(priority.get("required_match"))
@@ -124,6 +129,8 @@ def compact_skills_one_step(
         )
 
     candidates: list[dict[str, Any]] = []
+    priorities = _priority_map(compacted)
+    adaptive = (compacted.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version")
 
     for category_index, row in enumerate(skill_lines):
         if not isinstance(row, dict):
@@ -136,11 +143,16 @@ def compact_skills_one_step(
             if _clean_text(item)
         ]
 
-        if len(items) <= minimum_items_per_category:
-            continue
-
         for item_index, skill in enumerate(items):
-            value_score = skill_priority_score(skill, compacted)
+            priority = priorities.get(_normalise_key(skill), {})
+            # An unrelated singleton can consume an entire line. Preserve
+            # category breadth for relevant or user-selected content.
+            if len(items) <= minimum_items_per_category and not (
+                adaptive and priority.get("selection_relevance_band") == 0
+                and not (priority.get("required_match") or priority.get("preferred_match"))
+            ):
+                continue
+            value_score = _retention_score(priority)
             candidates.append(
                 {
                     "category_index": category_index,
@@ -263,11 +275,15 @@ def restore_skill_change(
     )
 
     if target_row is None:
-        return restored, False, {
-            "section": "skills",
-            "change_type": "restore_unavailable",
-            "reason": "The original Skills category is unavailable.",
-        }
+        if not change.get("initially_deferred"):
+            return restored, False, {
+                "section": "skills",
+                "change_type": "restore_unavailable",
+                "reason": "The original Skills category is unavailable.",
+            }
+        target_row = {"category": category, "items": []}
+        rows = restored.setdefault("skill_lines", [])
+        rows.append(target_row)
 
     items = [
         _clean_text(item)
@@ -293,6 +309,7 @@ def restore_skill_change(
         "restored_change_type": "remove_skill",
         "category": category,
         "restored_skill": removed_skill,
+        "initially_deferred": bool(change.get("initially_deferred")),
     }
 
     restored.setdefault("notes", []).append(

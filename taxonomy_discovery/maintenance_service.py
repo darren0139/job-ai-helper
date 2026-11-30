@@ -13,6 +13,7 @@ import csv
 import hashlib
 import io
 import json
+import os
 import re
 from pathlib import Path
 import subprocess
@@ -58,7 +59,9 @@ ROUTE_LAYERS = {
 
 def production_identity():
     """Reuse production versions/fingerprints; schema version is audit-only."""
-    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT,
+    # Windows environment mocking can drop empty values from the native
+    # process environment. Pass the Python mapping to preserve Git's config pairs.
+    head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=REPO_ROOT, env=dict(os.environ),
                           capture_output=True, text=True, check=True).stdout.strip()
     from taxonomy_discovery.source_authority import load_source_authority_registry
     return {

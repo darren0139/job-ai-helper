@@ -123,12 +123,25 @@ def native_replay(*, report, receipt, base_docx):
             'limitations':'Historical-to-fresh may include changes in scorer/runtime/knowledge. Other stages vary one input or scoring entry point at a time. Intermediate unbounded results are diagnostics, not document scores.'}
 
 
-def render_diagnostic(st, historical, receipt, generation, raw_jd_text):
+def bind_historical_source_report(report, decision, receipt, raw_jd):
+    if (not decision or (receipt.get('starting_document_contract') or {}).get('mode') != 'selected_base_docx_only'
+            or (report.get('meta') or {}).get('phase9e_starting_context')):
+        return report
+    # The original application report predates the frozen source decision.
+    # Rebuild its historical source report from that immutable decision.
+    require(report.get('raw_jd_text') == raw_jd, 'Exact linked JD differs')
+    from tailoring.phase9e_blueprint_selection import build_effective_tailoring_report
+
+    return build_effective_tailoring_report(report, decision)
+
+
+def render_diagnostic(st, historical, receipt, generation, raw_jd_text, *, source_decision=None):
     if (receipt.get('starting_document_contract') or {}).get('mode') != 'selected_base_docx_only' or not historical:
         return
     try:
         require(historical.get('raw_jd_text') == raw_jd_text, 'Active JD differs from original report')
         require(bool(generation.get('phase9e_decision_fingerprint')), 'Fitted decision identity missing')
+        historical = bind_historical_source_report(historical, source_decision, receipt, raw_jd_text)
         result = inspect_receipt(historical_report=historical, receipt=receipt, application_id=generation['application_id'], generation_id=generation['generation_id'], expected_decision=generation.get('phase9e_decision_fingerprint'))
     except (ValueError, KeyError, TypeError) as exc:
         st.caption('Historical/current score audit unavailable: '+str(exc))
