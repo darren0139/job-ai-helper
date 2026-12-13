@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 
 import streamlit as st
 from streamlit import runtime as streamlit_runtime
@@ -11,6 +12,7 @@ from browser_integration.bridge_runtime import (
     BrowserBridgeRuntime,
     start_browser_bridge_runtime,
 )
+from browser_integration.bridge_server import DEFAULT_PORT
 from database.browser_bridge_settings import rotate_browser_bridge_token
 
 
@@ -24,16 +26,31 @@ class StreamlitBrowserBridgeResource:
         return bool(self.runtime is not None and self.runtime.is_alive)
 
 
+def _configured_bridge_port() -> int:
+    raw = os.environ.get("JOB_AI_HELPER_BROWSER_BRIDGE_PORT", "").strip()
+    if not raw:
+        return DEFAULT_PORT
+    try:
+        port = int(raw)
+    except ValueError as exc:
+        raise ValueError("JOB_AI_HELPER_BROWSER_BRIDGE_PORT must be an integer from 1 to 65535.") from exc
+    if not 1 <= port <= 65535:
+        raise ValueError("JOB_AI_HELPER_BROWSER_BRIDGE_PORT must be an integer from 1 to 65535.")
+    return port
+
+
 @st.cache_resource(show_spinner=False)
 def _cached_browser_bridge_resource() -> StreamlitBrowserBridgeResource:
     try:
-        runtime = start_browser_bridge_runtime()
+        port = _configured_bridge_port()
+        runtime = (start_browser_bridge_runtime() if port == DEFAULT_PORT
+                   else start_browser_bridge_runtime(port=port))
         return StreamlitBrowserBridgeResource(runtime=runtime)
     except OSError as exc:
         return StreamlitBrowserBridgeResource(
             runtime=None,
             error=(
-                "Could not start the local browser bridge on 127.0.0.1:8765. "
+                f"Could not start the local browser bridge on 127.0.0.1:{port}. "
                 f"{exc}"
             ),
         )

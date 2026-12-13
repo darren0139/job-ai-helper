@@ -34,16 +34,15 @@ def render_optimizer_mode_selector(st: Any, application_id: int) -> str:
         st.session_state.pop(key, None)
     settings_widget(st, application_id, 'radio', 'JD-aware bullet optimization (for the next Generate and Fit)',
         options=ACTIVE_MODES, key=key, index=ACTIVE_MODES.index('v37-same-work'), horizontal=False,
-        format_func=lambda mode: ('V3.5 — JD-aware comparison (existing behavior)'
+        format_func=lambda mode: ('V3.5 — JD coverage comparison'
                                   if mode=='v35-relevance' else
                                   'V3.7 — Prefer one wording per same-work Base/Library pair'
                                   if mode=='v37-same-work' else
                                   'V2.6 — Original fixed-count comparison'))
     if configured_mode(st, application_id) in ('v35-relevance','v37-same-work'):
-        st.caption('Rank exact grounded Base + Library bullets by saved JD coverage, '
-                   'JD terminology and evidence overlap; test up to three complete '
-                   'one-page DOCX challengers with native Job Match. Library wording '
-                   'only breaks otherwise equal source ties.')
+        st.caption('Shortlist source-grounded bullets for Required/Core, Preferred and Supporting coverage. '
+                   'A one-page alternative can be recommended when it preserves every Required/Core floor '
+                   'and improves verified coverage.')
     if configured_mode(st, application_id)=='v37-same-work':
         st.caption('V3.7 adds an at-most-one rule for confidently overlapping Base/Library work within the same project. A safe, independently verified alternative is required; otherwise the existing fitted résumé stays unchanged.')
     st.caption('The existing fitted résumé is built first. '
@@ -160,6 +159,8 @@ def _render_source_comparison(st: Any, *, application_id: int, context: str,
         'independent_bullet_scores': independent_scores,
         'proposal': exported_proposal,
         'actual_a_vs_starting': result.get('a_vs_starting'),
+        'native_bonus': result.get('native_bonus'),
+        'native_selection': result.get('native_selection'),
         'v35_trial_receipts': result.get('v35_trial_receipts') or [],
         'optimizer_execution_cache': result.get('_optimizer_cache'),
         'source_wording_is_causal_proof': False,
@@ -180,11 +181,103 @@ def _render_source_comparison(st: Any, *, application_id: int, context: str,
         on_click='ignore')
 
 
+def _render_comparison_cards(st, result, current):
+    from tailoring.phase9f_v37_bonus_view import native_bonus_label
+
+    info = decision_summary({}, result)
+    trial_bonus = result.get('native_bonus') if info['native_delta'] is not None else None
+    status = result.get('status')
+    recommended = info['native_delta'] is not None and result.get('winner') == 'optimized_candidate'
+    current_score = current['final']['deterministic_alignment_score'] if current else info['a_score']
+    current_bonus = current.get('native_bonus') if current else None
+    if not current_bonus or current_bonus.get('status') != 'verified':
+        current_bonus, bonus_side = trial_bonus, 'before'
+    else:
+        bonus_side = 'after'
+
+    st.markdown('### Résumé optimization comparison')
+    st.caption('Generate & Fit already selects JD evidence and fits the résumé to one page. '
+               'Best-of checks whether further optimization can improve that fitted document.')
+    incumbent, challenger = st.columns(2, border=True)
+    incumbent.markdown('**Existing fitted résumé (A)**')
+    if current:
+        kind = 'draft' if current['generation_status'] == 'draft' else 'approved résumé'
+        incumbent.caption(f'Verified current {kind} · Phase 8')
+    elif current_score is not None:
+        incumbent.caption('Verified document · Best-of trial')
+    else:
+        incumbent.caption('Current Job Match verification unavailable')
+    incumbent.metric('Job Match', f'{current_score:g}/100' if current_score is not None else '—')
+    for lane in ('preferred', 'supporting'):
+        incumbent.caption(f"{lane.capitalize()} Bonus {native_bonus_label(current_bonus, lane, bonus_side)}")
+    incumbent.caption('Existing document retained in the workspace.')
+
+    challenger.markdown('**Further optimization candidate (B)**')
+    if info['b_score'] is not None:
+        challenger.caption('Independently verified · Best-of trial')
+        challenger.metric('Job Match', f"{info['b_score']:g}/100")
+        for lane in ('preferred', 'supporting'):
+            challenger.caption(f"{lane.capitalize()} Bonus {native_bonus_label(trial_bonus, lane, 'after')}")
+        challenger.caption('Recommended · approval is separate' if recommended else 'Verified · existing résumé preferred')
+    else:
+        challenger.caption({'needs_review': 'Needs factual review', 'withheld': 'Verification withheld',
+                            'not_run': 'Comparison not run', 'no_challenger': 'No challenger found'}.get(
+                                status, 'Comparison unavailable'))
+        challenger.metric('Job Match', '—')
+        challenger.caption('No independently verified score or Bonus coverage.')
+
+    if info['native_delta'] is not None:
+        st.info(f"{info['verdict']} Verified A/B Job Match change {info['native_delta']:+g} points. "
+                'Both documents passed the one-page check.')
+    elif status == 'needs_review':
+        st.info('Keep the existing fitted résumé while the candidate’s claims await factual review.')
+    elif status in ('withheld', 'no_challenger'):
+        st.info(resume_terms(result.get('reason') or 'Keep the existing fitted résumé.'))
+    elif status != 'not_run' and result.get('reason'):
+        st.info(resume_terms(result['reason']))
+    if (current_bonus or trial_bonus):
+        st.caption('Bonus values are coverage units. Job Match is shown separately.')
+
+
+def _render_starting_comparison(st, result, current):
+    from tailoring.phase9f_current_score_v312b216c import render_base_to_fitted
+
+    st.markdown('#### Did the fitted résumé improve over its starting document?')
+    starting = result.get('a_vs_starting') or {}
+    contract = (current or {}).get('starting_document_contract') or {}
+    initial_not_applicable = (contract.get('mode') == 'selected_base_docx_only'
+                              and contract.get('initial_status') == 'not_a_separately_uploaded_initial_document')
+    if current:
+        render_base_to_fitted(st, current)
+    if initial_not_applicable:
+        st.caption('Separate Initial résumé comparison: not applicable. '
+                   'This session has a frozen Selected Base document and no separately uploaded Initial résumé.')
+    if starting.get('status') == 'verified':
+        for label, title in (('initial', 'Initial résumé'), ('selected_base', 'Selected Base résumé')):
+            if (label == 'initial' and initial_not_applicable) or (label == 'selected_base' and current):
+                continue
+            comparison = starting.get(label+'_comparison_status') or 'unavailable'
+            if comparison == 'unavailable':
+                reason = starting.get(label+'_comparison_reason') or 'No verified same-JD, same-scorer starting document evidence.'
+                st.caption(f'{title} comparison unavailable. ' + resume_terms(reason))
+            else:
+                losses = starting.get(label+'_required_core_losses') or []
+                st.caption(f"{title} · {comparison} · {starting.get(label+'_baseline_score'):g} → "
+                           f"{starting.get('a_score'):g} · Δ {starting.get(label+'_delta', 0):+g}"
+                           + (' · Required/Core regressions: '+', '.join(losses) if losses else ''))
+    elif not current:
+        st.caption('Comparison with starting documents is unavailable. '+resume_terms(
+            starting.get('reason') or 'This generation has no independent native-document receipt.'))
+    elif not initial_not_applicable:
+        st.caption('Initial résumé comparison unavailable. '+resume_terms(
+            starting.get('reason') or 'No independently verified Initial résumé comparison is recorded.'))
+
+
 def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
                             projects:dict|None, fit:dict|None, baseline_report:dict,
                             raw_jd_text:str, execution:dict|None, decision:dict|None,
                             repo_root:Path, trusted_offline_trial:dict|None=None,
-                            trusted_offline_bonus:dict|None=None) -> None:
+                            trusted_offline_bonus:dict|None=None, native_score:dict|None=None) -> dict | None:
     """Render comparison plus explicitly supplied, read-only receipt bindings."""
     from tailoring.phase9f_automatic_bestof_v30 import evaluate_auto,hold,verify_fitted_a_against_baselines
     from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
@@ -194,6 +287,7 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
     from tailoring.phase9f_evidence_optimizer_v33 import build_evidence_aware_optimization
     from tailoring.phase9f_certified_selection_v36 import (
         build_certified_optimization, selected_base_floor_gate)
+    from tailoring.phase9f_current_score_v312b216c import matching_fitted_projection
     from database.tailoring_generation_control import get_tailoring_generation
     st.caption('Verified Best-of tests complete, one-page optimized alternatives after Build and Fit.')
     mode_receipt = st.session_state.get(f'phase9f_auto_bestof_run_mode_{int(application_id)}')
@@ -294,18 +388,40 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
     context=context_for(run_mode,tie_preference,manual_mode_receipt)
     key=f'phase9f_auto_bestof_receipt_{int(application_id)}_{context}'
 
+    def check_starting(checked, mode, docx, generation):
+        bonus_mode = mode in ('v35-relevance','v37-same-work')
+        starting = verify_fitted_a_against_baselines(
+            audit=audit,fit=fit,generation=generation,baseline_report=baseline_report,
+            raw_jd_text=raw_jd_text,source_docx=docx,require_hard_strength=bonus_mode)
+        if bonus_mode and checked.get('status') == 'verified':
+            from database.tailoring_verification_manager import get_latest_tailoring_verification
+            from sqlite3 import Error as DatabaseError
+            from tailoring.phase8_auto_verification import phase8_verification_is_current
+            from tailoring.phase9f_native_bonus_v312b220 import checked_phase8_base_floor
+
+            artifact = (execution or {}).get('source_artifact') or {}
+            if artifact.get('artifact_type') == 'docx':
+                try:
+                    receipt = get_latest_tailoring_verification(application_id, generation_id)
+                except DatabaseError:
+                    receipt = None
+                if phase8_verification_is_current(receipt, generation):
+                    starting.update(checked_phase8_base_floor(receipt, checked, raw_jd=raw_jd_text,
+                        final_path=docx, selected_base_sha256=artifact.get('sha256')))
+        checked['a_vs_starting'] = starting
+        if bonus_mode:
+            checked=selected_base_floor_gate(checked,checked.get('a_vs_starting'))
+        return checked
+
     def execute_trial(mode, docx, generation, optimizer, *, tie=False, force=False):
         def fresh():
+            bonus_mode = mode in ('v35-relevance','v37-same-work')
             checked=evaluate_auto(audit=audit,projects=projects,fit=fit,
                 generation=generation,baseline_report=baseline_report,raw_jd_text=raw_jd_text,
                 source_docx=docx,repo_root=repo_root,application_id=application_id,
-                optimizer=optimizer,generator=materialize_verified_candidate)
-            checked['a_vs_starting']=verify_fitted_a_against_baselines(
-                audit=audit,fit=fit,generation=generation,baseline_report=baseline_report,
-                raw_jd_text=raw_jd_text,source_docx=docx)
-            if mode in ('v35-relevance','v37-same-work'):
-                checked=selected_base_floor_gate(checked,checked.get('a_vs_starting'))
-            return checked
+                optimizer=optimizer,generator=materialize_verified_candidate,native_bonus_policy=bonus_mode,
+                rank_native_bonus=bonus_mode)
+            return check_starting(checked, mode, docx, generation)
         return run_cached_trial(execute=fresh,application_id=application_id,generation=generation,
             audit=audit,projects=projects,fit=fit,baseline_report=baseline_report,raw_jd_text=raw_jd_text,
             source_docx=docx,repo_root=repo_root,mode=mode,tie=tie,force=force,identity=live_identity)
@@ -326,6 +442,13 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
         if not same_policy or not scope or value.get('scoring_version')!=scorer_version:
             return False
         if value.get('a_docx_sha256')!=audit.get('docx_sha256') or value.get('generation_id')!=str(generation_id):
+            return False
+        bonus = value.get('native_bonus') or {}
+        if bonus.get('status') == 'verified' and (
+                bonus.get('native_identity') != live_identity
+                or bonus.get('jd_sha256') != hashlib.sha256(raw_jd_text.encode()).hexdigest()
+                or bonus.get('before_docx_sha256') != value.get('a_docx_sha256')
+                or bonus.get('after_docx_sha256') != value.get('b_docx_sha256')):
             return False
         try:
             owned=(Path(repo_root)/'outputs'/'tailored_resumes'/'optimizations').resolve()
@@ -477,63 +600,15 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
     # persisted receipts merely by inspecting an old result.
     if run_mode in ('v35-relevance','v37-same-work'):
         result=selected_base_floor_gate(result,result.get('a_vs_starting'))
+    execution_base = ((execution or {}).get('source_artifact') or {}).get('sha256')
+    fitter_base = ((fit.get('fitting_input_snapshot') or {}).get('source_artifact') or {}).get('sha256')
+    current = matching_fitted_projection(native_score, application_id=int(application_id),
+        generation_id=str(generation_id), decision=decision, raw_jd=raw_jd_text,
+        base_sha256=execution_base if execution_base == fitter_base else None, final_sha256=audit['docx_sha256'])
+    _render_comparison_cards(st, result, current)
+    _render_starting_comparison(st, result, current)
     saved_proposal = result.get('proposal') or {}
-    has_selection_receipt = run_mode in ('v35-relevance','v37-same-work') or saved_proposal.get('source_comparison')
-    from tailoring.phase9f_independent_bullet_scores_v312b214b import build_independent_bullet_scores
-    independent_scores = build_independent_bullet_scores(audit, projects, baseline_report, raw_jd_text)
-    if has_selection_receipt:
-        from tailoring.phase9f_v363_selection_receipts import build_bullet_selection_calculation
-        from tailoring.phase9f_v364_decision_explorer import render_compact_decision_explorer
-        calculation = build_bullet_selection_calculation(saved_proposal, result)
-        render_compact_decision_explorer(st, calc=calculation, result=result,
-                                         proposal=saved_proposal, audit=audit,
-                                         projects=projects, application_id=int(application_id),
-                                         context=context, baseline_report=baseline_report, raw_jd_text=raw_jd_text,
-                                         offline_trial=trusted_offline_trial, offline_bonus=trusted_offline_bonus,
-                                         repo_root=repo_root, independent_scores=independent_scores)
-    elif independent_scores.get('status') == 'available':
-        # V2.6, older receipts and not-yet-run trials still have a verified
-        # fitted source audit. Display standalone points without a proposal.
-        from tailoring.phase9f_bullet_inspector import inspector_evidence
-        from tailoring.phase9f_v39_final_bullet_review import render_verified_final_bullets
-        rows, _, catalog = inspector_evidence(calc={}, audit=audit, result={},
-            baseline_report=baseline_report, raw_jd_text=raw_jd_text, projects=projects)
-        render_verified_final_bullets(st, audit=audit, result=result, proposal={},
-            ranked=rows, catalog=catalog, application_id=int(application_id), context=context,
-            repo_root=repo_root, prefit_receipt=projects.get('_v39_auto_dedupe'),
-            independent_scores=independent_scores)
-    else:
-        st.caption('JD points unavailable: '+str(independent_scores.get('reason') or 'Independent score inputs unavailable.'))
-    if not has_selection_receipt and (trusted_offline_trial is not None or trusted_offline_bonus is not None):
-        from tailoring.phase9f_v364_decision_explorer import _render_offline_receipts
-        from tailoring.phase9f_v365_jd_evidence import requirement_catalog
-
-        _render_offline_receipts(
-            st, trial=trusted_offline_trial, bonus=trusted_offline_bonus, audit=audit,
-            catalog=requirement_catalog(baseline_report, projects), raw_jd=raw_jd_text,
-            scorer=(baseline_report.get('stable_analysis') or {}).get('scoring_version'),
-            project_rows=[], project='All projects', key=f'v37_read_only_receipts_{application_id}_{context}',
-        )
-    if result.get('status')=='verified':
-        if not has_selection_receipt:
-            info = decision_summary({}, result)
-            st.info(info['verdict'])
-            if info['native_delta'] is not None:
-                st.caption(f"Existing fitted résumé {info['a_score']} · Optimized alternative {info['b_score']} "
-                           f"({info['native_delta']:+g} Job Match points).")
-            _render_legacy_changes(st, result.get('proposal') or {}, application_id, context)
-        st.caption('Scorer · ' + str(result.get('scoring_version') or 'unavailable'))
-        if result.get('winner')=='optimized_candidate':
-            doc=Path(result.get('candidate_file') or '');pdf=Path(result.get('candidate_pdf') or '')
-            if (doc.is_file() and pdf.is_file() and doc.suffix.lower()=='.docx'
-                and hashlib.sha256(doc.read_bytes()).hexdigest()==result.get('b_docx_sha256')
-                and hashlib.sha256(pdf.read_bytes()).hexdigest()==result.get('candidate_pdf_sha256')):
-                st.download_button('Download recommended résumé (unapproved DOCX)',
-                    data=doc.read_bytes(),file_name=doc.name,mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
-                    key=f'phase9f_auto_bestof_docx_{application_id}_{context}',on_click='ignore')
-                st.download_button('Download recommended résumé PDF',data=pdf.read_bytes(),file_name=pdf.name,
-                    mime='application/pdf',key=f'phase9f_auto_bestof_pdf_{application_id}_{context}',on_click='ignore')
-    elif result.get('status')=='needs_review':
+    if result.get('status')=='needs_review':
         st.warning(resume_terms(result.get('reason') or 'The optimized alternative requires factual evidence review.'))
         variants = saved_proposal.get('candidate_variants') or [saved_proposal]
         claims = sorted({
@@ -558,35 +633,76 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
                         generation=generation,baseline_report=baseline_report,
                         raw_jd_text=raw_jd_text,source_docx=docx,repo_root=repo_root,
                         application_id=application_id,optimizer=lambda _audit, _projects: freeze_reviewed_slate(reviewed_snapshot)[0],
-                        generator=materialize_verified_candidate,base_reviewed=True)
-                    reviewed['a_vs_starting']=verify_fitted_a_against_baselines(
-                        audit=audit,fit=fit,generation=generation,baseline_report=baseline_report,
-                        raw_jd_text=raw_jd_text,source_docx=docx)
-                    reviewed = (selected_base_floor_gate(reviewed, reviewed['a_vs_starting'])
-                                if run_mode=='v35-relevance' else reviewed)
+                        generator=materialize_verified_candidate,base_reviewed=True,
+                        native_bonus_policy=run_mode in ('v35-relevance','v37-same-work'))
+                    reviewed = check_starting(reviewed, run_mode, docx, generation)
                     save_manual_result(reviewed_core_floor(reviewed, baseline_report),run_mode,tie=tie_preference)
                     st.rerun()
-    elif run_mode not in ('v35-relevance','v37-same-work') and result.get('status') != 'not_run':
-        st.info(resume_terms(result.get('reason') or 'Native résumé comparison unavailable.'))
-
-    st.markdown('#### Did the existing fitted résumé improve over the starting résumé?')
-    starting=result.get('a_vs_starting') if isinstance(result.get('a_vs_starting'),dict) else {}
-    if starting.get('status')=='verified':
-        st.caption('Existing fitted résumé native Job Match score **'+str(starting.get('a_score'))+
-                   '** · Scorer: '+str(starting.get('scoring_version'))+'.')
-        for label,title in (('initial','Initial résumé'),('selected_base','Selected Base résumé')):
-            status=starting.get(label+'_comparison_status') or 'unavailable'
-            if status=='unavailable':
-                st.caption(title+': **not independently comparable** — no verified same-JD, same-scorer starting document evidence.')
-            else:
-                st.caption(title+': **'+status+'** · baseline '+str(starting.get(label+'_baseline_score'))+
-                    ' → existing fitted résumé '+str(starting.get('a_score'))+' · Δ '+
-                    f'{starting.get(label+"_delta",0):+g}'+
-                    (' · Required/Core regressions: '+', '.join(starting.get(label+'_required_core_losses') or [])
-                     if starting.get(label+'_required_core_losses') else ' · no Required/Core strength loss recorded'))
+    has_selection_receipt = run_mode in ('v35-relevance','v37-same-work') or saved_proposal.get('source_comparison')
+    from tailoring.phase9f_independent_bullet_scores_v312b214b import build_independent_bullet_scores
+    independent_scores = build_independent_bullet_scores(audit, projects, baseline_report, raw_jd_text)
+    if has_selection_receipt:
+        from tailoring.phase9f_v363_selection_receipts import build_bullet_selection_calculation
+        from tailoring.phase9f_v364_decision_explorer import render_compact_decision_explorer
+        calculation = build_bullet_selection_calculation(saved_proposal, result)
+        render_compact_decision_explorer(st, calc=calculation, result=result,
+                                         proposal=saved_proposal, audit=audit,
+                                         projects=projects, application_id=int(application_id),
+                                         context=context, baseline_report=baseline_report, raw_jd_text=raw_jd_text,
+                                         offline_trial=trusted_offline_trial, offline_bonus=trusted_offline_bonus,
+                                         repo_root=repo_root, independent_scores=independent_scores,
+                                         show_comparison=False)
+    elif independent_scores.get('status') == 'available':
+        # V2.6, older receipts and not-yet-run trials still have a verified
+        # fitted source audit. Display standalone points without a proposal.
+        from tailoring.phase9f_bullet_inspector import inspector_evidence
+        from tailoring.phase9f_v39_final_bullet_review import render_verified_final_bullets
+        rows, _, catalog = inspector_evidence(calc={}, audit=audit, result={},
+            baseline_report=baseline_report, raw_jd_text=raw_jd_text, projects=projects)
+        render_verified_final_bullets(st, audit=audit, result=result, proposal={},
+            ranked=rows, catalog=catalog, application_id=int(application_id), context=context,
+            repo_root=repo_root, prefit_receipt=projects.get('_v39_auto_dedupe'),
+            independent_scores=independent_scores)
     else:
-        st.caption('Comparison with starting documents is unavailable. '+
-                   resume_terms(starting.get('reason') or 'This generation has no independent native-document receipt.'))
+        st.caption('JD points unavailable: '+str(independent_scores.get('reason') or 'Independent score inputs unavailable.'))
+        from tailoring.phase9f_bullet_inspector import inspector_evidence
+        from tailoring.phase9f_v39_final_bullet_review import render_verified_final_bullets
+        rows, _, catalog = inspector_evidence(calc={}, audit=audit, result={},
+            baseline_report=baseline_report, raw_jd_text=raw_jd_text, projects=projects)
+        render_verified_final_bullets(st, audit=audit, result=result, proposal={},
+            ranked=rows, catalog=catalog, application_id=int(application_id), context=context,
+            repo_root=repo_root, prefit_receipt=projects.get('_v39_auto_dedupe'),
+            independent_scores=independent_scores)
+    if not has_selection_receipt and (trusted_offline_trial is not None or trusted_offline_bonus is not None):
+        from tailoring.phase9f_v364_decision_explorer import _render_offline_receipts
+        from tailoring.phase9f_v365_jd_evidence import requirement_catalog
+
+        _render_offline_receipts(
+            st, trial=trusted_offline_trial, bonus=trusted_offline_bonus, audit=audit,
+            catalog=requirement_catalog(baseline_report, projects), raw_jd=raw_jd_text,
+            scorer=(baseline_report.get('stable_analysis') or {}).get('scoring_version'),
+            project_rows=[], project='All projects', key=f'v37_read_only_receipts_{application_id}_{context}',
+        )
+    if result.get('status')=='verified':
+        if not has_selection_receipt:
+            _render_legacy_changes(st, result.get('proposal') or {}, application_id, context)
+        st.caption('Scorer · ' + str(result.get('scoring_version') or 'unavailable'))
+        if result.get('winner')=='optimized_candidate':
+            doc=Path(result.get('candidate_file') or '');pdf=Path(result.get('candidate_pdf') or '')
+            if (doc.is_file() and pdf.is_file() and doc.suffix.lower()=='.docx'
+                and hashlib.sha256(doc.read_bytes()).hexdigest()==result.get('b_docx_sha256')
+                and hashlib.sha256(pdf.read_bytes()).hexdigest()==result.get('candidate_pdf_sha256')):
+                st.download_button('Download recommended résumé (unapproved DOCX)',
+                    data=doc.read_bytes(),file_name=doc.name,mime='application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+                    key=f'phase9f_auto_bestof_docx_{application_id}_{context}',on_click='ignore')
+                st.download_button('Download recommended résumé PDF',data=pdf.read_bytes(),file_name=pdf.name,
+                    mime='application/pdf',key=f'phase9f_auto_bestof_pdf_{application_id}_{context}',on_click='ignore')
+    diagnostic_scope = {
+        'application_id': int(application_id),
+        'generation_id': str(generation_id),
+        'docx_sha256': audit['docx_sha256'],
+        'jd_sha256': hashlib.sha256(raw_jd_text.encode()).hexdigest(),
+    } if same_policy and scope and baseline_report.get('raw_jd_text') == raw_jd_text else None
     with st.expander('Advanced fitting and optimizer receipt', expanded=False):
         try:
             history=list_bestof_mode_history(application_id,generation_id,audit['docx_sha256'])
@@ -603,8 +719,10 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
         _render_b214b4_diagnostics(st, application_id=application_id, generation_id=generation_id,
             projects=projects, fit=fit, audit=audit, result=result, run_mode=run_mode,
             baseline_report=baseline_report, raw_jd_text=raw_jd_text, context=context,
-            optimizer_history=history, independent_scores=independent_scores)
+            optimizer_history=history, independent_scores=independent_scores,
+            optimizer_scope=diagnostic_scope)
         # END B2.14b-4 read-only diagnostics
+    return {'result': result, 'scope': diagnostic_scope} if diagnostic_scope else None
 
 
 def freeze_reviewed_slate(proposal: dict) -> tuple[dict | None, str]:

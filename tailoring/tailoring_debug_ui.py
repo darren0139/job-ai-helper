@@ -77,6 +77,27 @@ def render_lazy_fitting_debug(
     if not isinstance(fit_result, dict):
         return
     app_label = str(application_id) if application_id is not None else "unsaved"
+    review = fit_result.get("joint_skill_bullet_review") or {}
+    best = review.get("best_feasible")
+    if best:
+        from hashlib import sha256
+        from pathlib import Path
+
+        added = best.get("skill_added")
+        description = f"adds {added}" if added else "restores source-supported project evidence"
+        st.caption(f"Joint review candidate {description}. The fitted draft remains the active document.")
+        for extension, media_type in (
+            ("docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"),
+            ("pdf", "application/pdf"),
+        ):
+            try:
+                path = Path(best[extension + "_path"])
+                content = path.read_bytes()
+            except (KeyError, OSError):
+                continue
+            if sha256(content).hexdigest() == best.get(extension + "_sha256"):
+                st.download_button(f"Download joint review candidate ({extension.upper()})", data=content,
+                                   file_name=path.name, mime=media_type, key=f"joint_review_{app_label}_{extension}")
     show_technical_debug = st.checkbox(
         "Show technical fitting debug",
         value=False,
@@ -86,6 +107,21 @@ def render_lazy_fitting_debug(
         return
 
     with st.expander("One-page fitting attempts"):
+        skill_receipt = fit_result.get("skill_fit_receipt") or {}
+        if skill_receipt:
+            st.caption(
+                f"Restoration used {skill_receipt['restoration_probes']} of "
+                f"{skill_receipt['restoration_budget']} probes "
+                f"and stopped because {skill_receipt['stop_reason'].replace('_', ' ')}."
+            )
+        geometry = fit_result.get("layout_geometry") or {}
+        if geometry.get("status") == "measured":
+            page = geometry["pages"][0]
+            st.caption(
+                f"Page 1 has {page['unused_bottom_body_pt']:.1f} pt below the final line "
+                f"inside the template margins. The rendered text spans "
+                f"{page['vertical_text_extent_pt']:.1f} pt vertically."
+            )
         st.json(fit_result.get("attempts", []) or [])
 
     with st.expander("Debug: Final projects used in DOCX"):

@@ -1,0 +1,175 @@
+{
+  "version": "b221e-new-employer-holdout-v1",
+  "expectation_authority": "Manual policy rubric labels authored and frozen before candidate evaluation. No external reviewer adjudication. Sample deliberately covers modality boundaries.",
+  "selection": "12 recent exact local JD hashes, one per employer, no employer from the previous 30-job classifier corpus",
+  "jobs": [
+    {
+      "job_id": 6051,
+      "jd_hash": "8b5b624b6ba509a8eea1b8869a138d4bd81f48851c85990b3410a92847b7e582",
+      "title": "Software Developer",
+      "company": "aruvento pte. ltd",
+      "expected": {
+        "req_bd868e1caabb": "supporting",
+        "req_6744cb135be3": "supporting",
+        "req_c5dc3d0cc413": "supporting",
+        "req_fc4d79b71b92": "core",
+        "req_3329679c89c9": "required",
+        "req_841c0514e336": "required",
+        "req_fe11846b37a6": "preferred",
+        "req_6fa38df9717b": "required",
+        "req_38206938a098": "non_assessable"
+      }
+    },
+    {
+      "job_id": 6049,
+      "jd_hash": "6ee248d732e9b4a6a7b9128ff3551464c4203bdf94b3bd7ec0ce26bc1b610ddc",
+      "title": "VP, Software Engineering",
+      "company": "ambition group singapore pte. ltd",
+      "expected": {
+        "req_6a80ba5efdc9": "supporting",
+        "req_39e1b9fb44ea": "supporting",
+        "req_807a3210f3c5": "supporting",
+        "req_445d13434c35": "core",
+        "req_96648c64b903": "core",
+        "req_a6f826a06343": "core"
+      }
+    },
+    {
+      "job_id": 6047,
+      "jd_hash": "25b7ae781d7745e1624fef44d1600c89005d22122c010c146e89224023552135",
+      "title": "Lead Software Engineer (Application Support)(DSC|SN)",
+      "company": "st engineering info-security pte. ltd",
+      "expected": {
+        "req_421321ceee33": "required",
+        "req_88364455b6d8": "preferred",
+        "req_f11d0f03fcee": "supporting",
+        "req_7043a4963301": "core",
+        "req_e47e7e64cafc": "eligibility",
+        "req_68e04f38cb98": "non_assessable"
+      }
+    },
+    {
+      "job_id": 6046,
+      "jd_hash": "ef566f8d402ee7284836a4c8d8c5d0844bc82463d746a3764ff2b26020e97844",
+      "title": "Senior Software Engineer",
+      "company": "ikas international (asia) pte. ltd",
+      "expected": {
+        "req_9e92255e0332": "supporting",
+        "req_5bf535eff8ed": "required",
+        "req_8d2adb521419": "core",
+        "req_e50da0da7ec3": "ambiguous",
+        "req_231f5b077900": "non_assessable"
+      }
+    },
+    {
+      "job_id": 5908,
+      "jd_hash": "38f5216a965f7a5ef51d3ddd7c9132015d7fdf8496ebfe36566a5f8ca5f93fdd",
+      "title": "Senior/Software Engineer (Windows PC Tools)",
+      "company": "merry electronics (singapore) pte. ltd",
+      "expected": {
+        "req_eca703687c1c": "supporting",
+        "req_3c87d686d7bf": "supporting",
+        "req_a8e1218b8126": "supporting",
+        "req_4de2a85f7fd6": "supporting",
+        "req_1dbf39600b57": "non_assessable",
+        "req_2d2414fd59d8": "core",
+        "req_3d86b5c69fbf": "ambiguous",
+        "req_512dd40bee25": "supporting"
+      }
+    },
+    {
+      "job_id": 5826,
+      "jd_hash": "76d5c7a2c28acfd603ff5026cc4c2b0520536aebcd2f87fda1bf930e916c3745",
+      "title": "Software Engineer (Manufacturing System)",
+      "company": "united microelectronics corporation (singapore branch)",
+      "expected": {
+        "req_7414a3e87ec4": "supporting",
+        "req_20b01ee56f0b": "supporting",
+        "req_6c692f5737da": "supporting",
+        "req_999aeb46eb57": "core",
+        "req_39b72af744b5": "supporting",
+        "req_0ec30f51efb7": "preferred",
+        "req_51fb682551f7": "preferred",
+        "req_66d15a85a609": "preferred"
+      }
+    },
+    {
+      "job_id": 4117,
+      "jd_hash": "4b274cf6d3888e245567e7d1c8e1d6763616c608f249710a7f033d8b73c93eef",
+      "title": "Senior Software Engineer, Linux Kernel",
+      "company": "bytedance pte. ltd",
+      "expected": {
+        "req_442785806833": "supporting",
+        "req_6a5c664cbd02": "supporting",
+        "req_36a309cca4fe": "supporting",
+        "req_896f840c31be": "required",
+        "req_73d8b92456a1": "required",
+        "req_af7422d5be58": "preferred",
+        "req_fe30d3dc1f58": "preferred"
+      }
+    },
+    {
+      "job_id": 2448,
+      "jd_hash": "cb037718dae63033d482999dec98a36d58bc124bc821149b4da3d7c3704bff36",
+      "title": "Systems Engineer, Security Systems",
+      "company": "ncs",
+      "expected": {
+        "req_083601aa076a": "supporting",
+        "req_f1f95b5f7635": "core",
+        "req_989e54318fa4": "required"
+      }
+    },
+    {
+      "job_id": 2130,
+      "jd_hash": "0ba235da86b336ccc08acc1480889c89be45abc8abe0ba479bbaafa872c5cb7f",
+      "title": "Senior Analyst Workforce Planning",
+      "company": "delivery hero",
+      "expected": {
+        "req_c78249a6d435": "supporting",
+        "req_67c4e0d21823": "supporting",
+        "req_ca7d344fac96": "required",
+        "req_ff24c24469b3": "core",
+        "req_42a066de9078": "core"
+      }
+    },
+    {
+      "job_id": 2093,
+      "jd_hash": "62dd27fc447b5b5d23951d2f27a86bc22895790293e695cdba53d81eaf53c2e9",
+      "title": "Software Engineer/ Full Stack Engineer",
+      "company": "star career consulting pte. ltd",
+      "expected": {
+        "req_d62d5f655d3a": "core",
+        "req_cc3eb04b55f2": "core",
+        "req_0fa7ba33ca99": "ambiguous",
+        "req_a64cfdf5d347": "core",
+        "req_bbb3eeeee6f5": "non_assessable"
+      }
+    },
+    {
+      "job_id": 2092,
+      "jd_hash": "b7100e23f6ed05fb8107700fe584d5fbd7cf8e80e8129cc6765e0930f4991622",
+      "title": "Software Engineer",
+      "company": "nicoll curtin technology pte. ltd",
+      "expected": {
+        "req_6a26dee55983": "supporting",
+        "req_b9c9ab6454e7": "supporting",
+        "req_f8b8a61b6770": "required",
+        "req_28c423569fad": "core",
+        "req_576c8293a88b": "preferred"
+      }
+    },
+    {
+      "job_id": 2091,
+      "jd_hash": "65998c1ed0e401c5e2c04a44b25f2f778300193391cc792b301f811da785b550",
+      "title": "Senior Software Engineer",
+      "company": "digital place vision pte. ltd",
+      "expected": {
+        "req_d1bdc8562ae4": "supporting",
+        "req_9bf8200a767b": "supporting",
+        "req_fd87e153387b": "required",
+        "req_0e67691a5b1c": "preferred",
+        "req_06af3e714590": "core"
+      }
+    }
+  ]
+}

@@ -347,10 +347,9 @@ class CapabilityNoneRecoveryTests(unittest.TestCase):
             raw_resume_text=evidence,
         )
 
-        from analysis_stability import stable_evidence_scoring as policy
-        self.assertEqual(SCORING_VERSION, policy._BASE_SCORING_VERSION +
-                         ('-v312b215-jd-eligibility-v312a17-fullstack-single-row' if policy._V312A17_RUNTIME_ACTIVE else '') + '-v312b219a-software-testing-v1' +
-                         ('-v312b219b-technology-database-v1' if policy._V312A17_RUNTIME_ACTIVE else ''))
+        from tests.b213_policy_support import EXPECTED_SCORING_VERSION
+        self.assertEqual(SCORING_VERSION, EXPECTED_SCORING_VERSION)
+        self.assertEqual(result["scoring_version"], EXPECTED_SCORING_VERSION)
         self.assertEqual(
             CAPABILITY_NONE_RECOVERY_POLICY_VERSION,
             "capability-single-row-none-recovery-v1.1",

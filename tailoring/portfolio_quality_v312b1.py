@@ -237,6 +237,12 @@ def audit_fitted_portfolio_docx(fit_result: dict[str, Any]) -> dict[str, Any]:
                            and bool(para.runs) and para.runs[0].bold is True)
             if ('entry' in style and 'subentry' not in style) or visual_header:
                 name=_normal(para.text.split('\t',1)[0])
+                if fit_result.get('project_header_layout_used') == 'inline' and para.runs:
+                    # The renderer writes title, inline metadata and date as
+                    # separate runs. Authenticate the literal bold title run.
+                    first, *suffix = para.runs
+                    if first.bold is True and all(run.bold is not True for run in suffix):
+                        name = _normal(first.text)
                 if saved_titles and name not in saved_titles:
                     out['reason']='unexpected_project_heading';return out
                 if name in projects:

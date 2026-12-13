@@ -109,6 +109,7 @@ class StaleGuidanceTests(unittest.TestCase):
         for reason in ("The scoring policy changed. The exact JD scope is unchanged; recheck the existing document and explicitly accept the updated scoring policy.",
                        "The application's canonical JD scope changed. The exact JD text is unchanged; review the current scoring scope and explicitly reconfirm before generating or approving."):
             action=self.overview([reason], {'status':'waiting_for_approval','confirmed_intensity':'full'})['next_action']
+            self.assertIn('Reconfirm existing Tailoring Base', action)
             self.assertIn('Recheck the existing fitted résumé if eligible', action)
             self.assertNotIn('Re-evaluate', action)
             self.assertIn('Do not approve or generate', action)

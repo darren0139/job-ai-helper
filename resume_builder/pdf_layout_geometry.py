@@ -1,0 +1,113 @@
+"""Measurements of rendered résumé geometry. DOCX margins describe the usable box."""
+from __future__ import annotations
+
+from statistics import mean, median
+from zipfile import BadZipFile
+
+from docx.opc.exceptions import OpcError
+
+VERSION = "b228-native-layout-geometry-v1"
+_HEADINGS = {
+    "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
+    "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
+}
+
+
+def measure_resume_layout(pdf_path, docx_path, *, skill_categories=()):
+    if not pdf_path or not docx_path:
+        return {}
+    try:
+        import pymupdf
+        from docx import Document
+
+        sections = Document(str(docx_path)).sections
+        if len(sections) != 1:
+            return {"version": VERSION, "status": "multiple_docx_sections"}
+        section = sections[0]
+        margins = [getattr(section, key) for key in ("left_margin", "top_margin", "right_margin", "bottom_margin")]
+        if any(value is None for value in margins):
+            return {"version": VERSION, "status": "unresolved_docx_margins"}
+        left, top, right, bottom = [value.pt for value in margins]
+        with pymupdf.open(str(pdf_path)) as doc:
+            flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+            pages = [_measure_page(page, left, top, right, bottom, skill_categories, flags) for page in doc]
+        return {"version": VERSION, "status": "measured", "pages": pages}
+    except (ImportError, OSError, RuntimeError, ValueError, AttributeError, BadZipFile, OpcError):
+        return {"version": VERSION, "status": "measurement_unavailable"}
+
+
+def _measure_page(page, left, top, right, bottom, skill_categories, flags):
+    body_right, body_bottom = page.rect.width - right, page.rect.height - bottom
+    width = max(1.0, body_right - left)
+    height = max(1.0, body_bottom - top)
+    layout = page.get_text("dict", flags=flags)
+    lines = []
+    for block in layout["blocks"]:
+        for line in block.get("lines", []):
+            text = "".join(span["text"] for span in line["spans"]).strip()
+            if text and line["dir"][0] > 0.99:
+                lines.append((line["bbox"], text))
+    lines.sort(key=lambda row: (round(row[0][1], 0), row[0][0]))
+    skill_lines = {}
+    previous = None
+    current_section = ""
+    active_category = None
+    gaps = {"between_sections": [], "within_sections": []}
+    text_heights = [box[3] - box[1] for box, _ in lines]
+    gap_threshold = max(4.0, median(text_heights) * 0.55) if text_heights else 4.0
+    for box, text in lines:
+        heading = text.upper().rstrip(":")
+        is_heading = heading in _HEADINGS
+        if previous and box[1] - previous > gap_threshold:
+            lane = "between_sections" if is_heading else "within_sections"
+            gaps[lane].append({"preceding_bottom_pt": round(previous, 2),
+                               "next_top_pt": round(box[1], 2),
+                               "gap_pt": round(box[1] - previous, 2),
+                               "section": heading if is_heading else current_section})
+        previous = max(previous or 0.0, box[3])
+        if is_heading:
+            active_category = None
+            current_section = heading
+        elif current_section in {"SKILLS", "TECHNICAL SKILLS"}:
+            for category in skill_categories:
+                if text.casefold().startswith(category.casefold() + ":"):
+                    active_category = category
+                    break
+            if active_category:
+                skill_lines.setdefault(active_category, []).append({
+                    "width_pt": round(box[2] - box[0], 2),
+                    "right_slack_pt": round(max(0, body_right - box[2]), 2),
+                    "characters": len(text),
+                    "bottom_pt": round(box[3], 2),
+                })
+    top_y = min((box[1] for box, _ in lines), default=top)
+    bottom_y = max((box[3] for box, _ in lines), default=top)
+    return {
+        "page_size_pt": [round(page.rect.width, 2), round(page.rect.height, 2)],
+        "margins_pt": {"left": left, "top": top, "right": right, "bottom": bottom},
+        "usable_width_pt": round(width, 2), "usable_height_pt": round(height, 2),
+        "first_text_top_pt": round(top_y, 2), "last_text_bottom_pt": round(bottom_y, 2),
+        "vertical_text_extent_pt": round(bottom_y - top_y, 2),
+        "unused_top_body_pt": round(max(0, top_y - top), 2),
+        "unused_bottom_body_pt": round(max(0, body_bottom - bottom_y), 2),
+        "text_above_body_pt": round(max(0, top - top_y), 2),
+        "text_below_body_pt": round(max(0, bottom_y - body_bottom), 2),
+        "mean_horizontal_line_utilization": round(mean(min(1.0, (box[2] - box[0]) / width)
+                                                       for box, _ in lines), 4) if lines else None,
+        "line_count": len(lines),
+        "skill_categories": {key: {"line_count": len(rows), "wrapped_lines": len(rows) - 1,
+                                   "last_line": rows[-1]} for key, rows in skill_lines.items()},
+        "observed_internal_gaps": gaps,
+    }
+
+
+def estimate_skill_line_cost(layout, category, label):
+    """Use measured tail width for ordering. Actual renders decide feasibility."""
+    pages = layout.get("pages") or []
+    if not pages:
+        return None
+    line = (pages[0]["skill_categories"].get(category) or {}).get("last_line")
+    if not line:
+        return 1
+    mean_character_width = line["width_pt"] / max(1, line["characters"])
+    return int(mean_character_width * (len(label) + 2) > line["right_slack_pt"])

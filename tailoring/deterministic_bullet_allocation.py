@@ -584,7 +584,11 @@ def _initial_record_key(
     record: dict[str, Any],
     state: dict[str, Any],
 ) -> tuple[Any, ...]:
-    return (
+    qualification = (
+        (len(record.get("required_core_requirement_ids") or ()),)
+        if (state.get("ranking_row") or {}).get("qualification_first_scope_sha256") else ()
+    )
+    return qualification + (
         int(
             record.get(
                 "unique_required_core_count",
@@ -1090,6 +1094,10 @@ def build_deterministic_bullet_allocation(
     that baseline only when another bullet adds uncovered requirement evidence
     or unusually strong distinct evidence.
     """
+    scopes = {row.get("qualification_first_scope_sha256") for _, row in selected_pairs}
+    if any(scopes) and len(scopes) != 1:
+        raise ValueError("Cannot allocate bullets from different qualification scopes")
+    allocation_version = "phase6b2-bullet-allocation-qualification-v2" if any(scopes) else BULLET_ALLOCATION_VERSION
     mode = normalise_bullet_allocation_mode(allocation_mode)
     maximum = max(
         1,
@@ -1348,7 +1356,7 @@ def build_deterministic_bullet_allocation(
                     state["requires_synthesis"]
                 ),
                 "allocation_version": (
-                    BULLET_ALLOCATION_VERSION
+                    allocation_version
                 ),
                 "allocation_mode": mode,
                 "lead_bullet_policy_version": (
@@ -1369,7 +1377,7 @@ def build_deterministic_bullet_allocation(
     return {
         "source_policy_version": COMBINED_BULLET_POLICY_VERSION,
         "allocation_version": (
-            BULLET_ALLOCATION_VERSION
+            allocation_version
         ),
         "allocation_mode": mode,
         "lead_bullet_policy_version": LEAD_BULLET_POLICY_VERSION,
@@ -1588,7 +1596,7 @@ def enforce_writer_plan_allocation(
         target_count
     )
     plan["bullet_allocation_version"] = (
-        BULLET_ALLOCATION_VERSION
+        allocation_plan.get("allocation_version") or BULLET_ALLOCATION_VERSION
     )
     plan["bullet_allocation_mode"] = (
         normalise_bullet_allocation_mode(

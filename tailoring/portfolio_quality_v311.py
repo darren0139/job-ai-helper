@@ -10,8 +10,11 @@ from math import isfinite
 from typing import Any
 
 VERSION = 'portfolio-quality-selection-v311-preview-1'
+QUALIFICATION_VERSION = 'portfolio-quality-selection-v311-qualification-v2'
+LEGACY_HARD = frozenset({'required', 'core'})
 DIRECT = frozenset({'direct', 'transferable'})
-HARD = frozenset({'required', 'core'})
+HARD = frozenset({'required', 'core', 'deal_breaker'})
+_LANE_RANK = {'deal_breaker': 6, 'required': 5, 'core': 4, 'preferred': 3, 'supporting': 2, 'unknown': 1}
 MAX_POOL = 8
 MAX_SHOW = 5
 
@@ -43,7 +46,7 @@ def _pool(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return result
 
 
-def _evidence(project: dict[str, Any]) -> tuple[dict[str, str], bool]:
+def _evidence(project: dict[str, Any], *, qualification_first=True) -> tuple[dict[str, str], bool]:
     """Count one independently identified requirement at most once; weak is never credit."""
     found: dict[str, str] = {}
     had_unknown = False
@@ -62,11 +65,13 @@ def _evidence(project: dict[str, Any]) -> tuple[dict[str, str], bool]:
             had_unknown = True
             continue
         importance = str(m.get('importance') or m.get('requirement_importance') or '').strip().casefold()
-        if importance not in {'required','core','preferred','supporting'}:
-            importance = 'unknown'
+        if (importance not in _LANE_RANK or importance == 'unknown'
+                or (not qualification_first and importance == 'deal_breaker')):
             had_unknown = True
-        rank = {'required':5,'core':4,'preferred':3,'supporting':2,'unknown':1}
-        if rank[importance] > rank.get(found.get(rid), 0):
+            if qualification_first:
+                continue
+            importance = 'unknown'
+        if _LANE_RANK[importance] > _LANE_RANK.get(found.get(rid), 0):
             found[rid] = importance
     return found, had_unknown
 
@@ -79,19 +84,20 @@ def _fit_score(project: dict[str, Any]) -> float:
         return 0.0
 
 
-def _candidate(pool: list[dict[str, Any]], indices: tuple[int, ...], required_set: set[str]) -> dict[str, Any]:
+def _candidate(pool: list[dict[str, Any]], indices: tuple[int, ...], required_set: set[str],
+               *, qualification_first=True) -> dict[str, Any]:
     covered: dict[str, str] = {}
     missing_metadata = False
     for i in indices:
-        evidence, unknown = _evidence(pool[i])
+        evidence, unknown = _evidence(pool[i], qualification_first=qualification_first)
         missing_metadata |= unknown
         for rid, importance in evidence.items():
-            rank = {'required':5,'core':4,'preferred':3,'supporting':2,'unknown':1}
-            if rank[importance] > rank.get(covered.get(rid), 0):
+            if _LANE_RANK[importance] > _LANE_RANK.get(covered.get(rid), 0):
                 covered[rid] = importance
-    protected = {rid for rid, importance in covered.items() if importance in HARD}
+    hard_lanes = HARD if qualification_first else LEGACY_HARD
+    protected = {rid for rid, importance in covered.items() if importance in hard_lanes}
     hard_loss = sorted(required_set - protected)
-    weights = {'required':40.0,'core':40.0,'preferred':10.0,'supporting':3.0,'unknown':1.0}
+    weights = {'deal_breaker':40.0,'required':40.0,'core':40.0,'preferred':10.0,'supporting':3.0,'unknown':1.0}
     coverage = sum(weights[kind] for kind in covered.values())
     depth = sum(2.0 * min(3, len(pool[i]['draft_bullets'])) for i in indices)
     fit_tie = sum(_fit_score(pool[i]) for i in indices) / 30.0
@@ -118,13 +124,19 @@ def optimize_portfolio_projects(projects: dict[str, Any], *, minimum: int=2,
     if type(minimum) is not int or type(maximum) is not int or minimum != 2 or maximum != 5:
         raise ValueError('V3.11 supports default minimum=2 and maximum=5 only')
     pool = _pool(projects)
-    all_evidence = [_evidence(p) for p in pool]
-    hard = {rid for evidence, _ in all_evidence for rid, kind in evidence.items() if kind in HARD}
+    scopes = {p.get('qualification_first_scope_sha256') or projects.get('qualification_first_scope_sha256') for p in pool}
+    qualification_first = any(scopes)
+    if qualification_first and len(scopes) != 1:
+        raise ValueError('Cannot compare portfolios from different qualification scopes')
+    version = QUALIFICATION_VERSION if qualification_first else VERSION
+    all_evidence = [_evidence(p, qualification_first=qualification_first) for p in pool]
+    hard_lanes = HARD if qualification_first else LEGACY_HARD
+    hard = {rid for evidence, _ in all_evidence for rid, kind in evidence.items() if kind in hard_lanes}
     if not any(evidence for evidence,_ in all_evidence):
         raise ValueError('Portfolio quality held: no independently linked direct/transferable JD evidence')
     start = min(minimum, len(pool))
     end = min(maximum, len(pool))
-    candidates = [_candidate(pool, indices, hard)
+    candidates = [_candidate(pool, indices, hard, qualification_first=qualification_first)
                   for count in range(start, end+1)
                   for indices in combinations(range(len(pool)), count)]
     allowed = [c for c in candidates if c['hard_required_core_lost'] == 0]
@@ -140,7 +152,7 @@ def optimize_portfolio_projects(projects: dict[str, Any], *, minimum: int=2,
     excluded = [i for i in range(len(pool)) if i not in chosen]
     uncertainty = sum(1 for _, flag in all_evidence if flag)
     out['portfolio_quality_selection'] = {
-        'version': VERSION, 'mode': 'portfolio_quality', 'status': 'proxy_selected_not_native_verified',
+        'version': version, 'mode': 'portfolio_quality', 'status': 'proxy_selected_not_native_verified',
         'input_project_count': len(pool), 'candidate_count': len(candidates),
         'hard_floor_candidate_count': len(allowed),
         'selected_project_ids': winner['selected_keys'],
@@ -152,7 +164,7 @@ def optimize_portfolio_projects(projects: dict[str, Any], *, minimum: int=2,
         'jd_linked_evidence_unknown_projects': uncertainty,
         'score_kind': 'selection_proxy_not_native_job_match',
         'provisional_utility': winner['proxy_utility'],
-        'baseline': _candidate(pool, tuple(range(len(pool))), hard),
+        'baseline': _candidate(pool, tuple(range(len(pool))), hard, qualification_first=qualification_first),
         'winner': deepcopy(winner),
         'top_candidates': [deepcopy(c) for c in sorted(
             candidates, key=lambda c: (-int(c['hard_required_core_lost']==0),
@@ -165,7 +177,7 @@ def optimize_portfolio_projects(projects: dict[str, Any], *, minimum: int=2,
         'no_candidate_generations_persisted': True,
     }
     out['adaptive_fit_selection'] = {
-        'policy_version': VERSION, 'mode': 'portfolio_quality',
+        'policy_version': version, 'mode': 'portfolio_quality',
         'selected_project_ids': winner['selected_keys'],
         'excluded_project_ids': [_key(pool[i]) for i in excluded],
         'original_generated_count':len(pool), 'selected_count':len(chosen),

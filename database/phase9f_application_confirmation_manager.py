@@ -6,8 +6,10 @@ import json
 import hashlib
 import sqlite3
 import uuid
+from contextlib import closing
 from copy import deepcopy
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from database import db_manager
@@ -414,6 +416,131 @@ def _insert_confirmation_event(
     return event
 
 
+def _same_base_policy_context(connection, *, previous, reviewed, phase9f_a_snapshot):
+    """Reproduce the reviewed stale scope and the bound source in the write transaction."""
+    from analysis_stability.stable_evidence_scoring import SCORING_VERSION
+    from database.application_blueprint_manager import (
+        _get_decision_with_connection, _scope_activation_with_connection,
+    )
+    from database.global_master_resume_manager import _select_version
+    from database.jd_library_manager import exact_job_description_for_application_with_connection
+    from tailoring.phase9e_blueprint_selection import verify_decision_integrity
+    from tailoring.phase9f_application_confirmation import PHASE9E_PHASE9F_D_EXACT_BINDING_VERSION
+    from tailoring.phase9f_policy_adoption_v312b215c2 import _event_details
+    from tailoring.phase9f_policy_transition_v312b215c import classify_transition
+
+    app = int(previous["application_id"])
+    active = _scope_activation_with_connection(connection, application_id=app) or {}
+    decision = _get_decision_with_connection(connection, previous["phase9e_decision_id"])
+    if (not decision or decision.get("phase9e_version") != PHASE9E_PHASE9F_D_EXACT_BINDING_VERSION
+            or decision.get("application_id") != app
+            or decision.get("decision_id") != active.get("active_decision_id")
+            or decision.get("decision_fingerprint") != active.get("active_decision_fingerprint")
+            or decision.get("identity_policy_version") != active.get("compatibility_policy_version")
+            or decision.get("decision_fingerprint") != reviewed["decision_fingerprint"]):
+        raise ValueError("The active Tailoring Base binding changed. Review the current transition again.")
+    verify_decision_integrity(decision)
+    current_jd = exact_job_description_for_application_with_connection(connection, app) or {}
+    transition = classify_transition(
+        decision={**decision, "scope_activation_status": "active", "current_scope_status": "stale"},
+        current_jd=current_jd, active_scorer=SCORING_VERSION,
+    )
+    if transition != reviewed["transition"] or any(
+        phase9f_a_snapshot.get(k) != current_jd.get(k)
+        for k in ("raw_jd_sha256", "canonical_requirement_fingerprint", "source_version_id", "library_jd_id")
+    ):
+        raise ValueError("The reviewed scoring scope changed. Review it again.")
+    accepted = _event_details(connection, app, decision) or {}
+    if (accepted.get("transition") or {}).get("new_scorer") == SCORING_VERSION:
+        raise ValueError("The updated scoring policy has already been accepted. Reload the session.")
+
+    source = decision["starting_snapshot"]["source_identity"]
+    base_id = source["source_id"]
+    base = artifact = None
+    blueprints = []
+    if source["source_type"] == "base_resume":
+        base = _select_version(connection, base_id)
+        if base:
+            artifact = global_master_resume_artifact_with_connection(
+                connection, master_version_id=base_id, artifact_kind="original",
+            )
+        if not artifact or artifact.get("sha256") != reviewed["source_sha256"]:
+            raise ValueError("The immutable Tailoring Base DOCX is missing or changed.")
+    else:
+        blueprints = [row for row in active_global_blueprints_with_connection(connection)
+                      if row.get("blueprint_id") == base_id]
+        path = Path(reviewed["source_path"])
+        if (not blueprints or not path.is_file()
+                or hashlib.sha256(path.read_bytes()).hexdigest() != reviewed["source_sha256"]):
+            raise ValueError("The bound Blueprint DOCX is unavailable or changed.")
+    context = prepare_ranking_context(
+        exact_jd=phase9f_a_snapshot, current_base_resume=base, current_base_artifact=artifact,
+        global_blueprints=blueprints,
+    )
+    sources = context.get("_normalized_sources") or []
+    if (len(sources) != 1
+            or sources[0]["normalized_source_fingerprint"] != source["normalized_source_fingerprint"]):
+        raise ValueError("The original immutable Tailoring Base could not be authenticated.")
+    return context, base, artifact, blueprints
+
+
+def reconfirm_existing_tailoring_base(
+    application_id: int, *, decision_fingerprint: str, transition: dict,
+    explicitly_confirmed: bool, confirmed_intensity: str | None = None,
+    actor_label: str = "Local user",
+) -> dict:
+    """Refresh a guarded source binding independently of fitted generation history."""
+    from analysis_stability.stable_evidence_scoring import SCORING_VERSION
+    from database.application_blueprint_manager import get_current_application_blueprint_decision
+    from database.jd_library_manager import get_exact_job_description_for_application
+    from database.phase9f_tailoring_execution_manager import (
+        get_phase9f_tailoring_execution, _resolve_prepared_source_artifact,
+    )
+    from tailoring.phase9f_jd_intake import build_saved_exact_jd_snapshot
+    from tailoring.phase9f_policy_transition_v312b215c import classify_transition
+    from tailoring.phase9f_starting_source_ranking import rank_prepared_context
+    from tailoring.phase9f_tailoring_intensity import recommend_tailoring_intensity
+
+    if explicitly_confirmed is not True:
+        raise ValueError("Explicit Tailoring Base reconfirmation is required.")
+    app = int(application_id)
+    previous = get_phase9f_application_confirmation(app)
+    decision = get_current_application_blueprint_decision(app) or {}
+    if (not previous or decision.get("decision_fingerprint") != decision_fingerprint
+            or previous["phase9e_decision_fingerprint"] != decision_fingerprint):
+        raise ValueError("The active Tailoring Base binding changed. Review it again.")
+    exact_jd = get_exact_job_description_for_application(app) or {}
+    if classify_transition(decision=decision, current_jd=exact_jd, active_scorer=SCORING_VERSION) != transition:
+        raise ValueError("The reviewed scoring scope changed. Review it again.")
+    phase9f_a_snapshot = build_saved_exact_jd_snapshot(exact_jd)
+    execution = get_phase9f_tailoring_execution(app) or {}
+    source = _resolve_prepared_source_artifact(
+        decision=decision, confirmation=previous, expected_identity=execution.get("source_artifact"),
+    )
+    reviewed = {
+        "decision_fingerprint": decision_fingerprint, "transition": transition,
+        "source_sha256": source["sha256"], "source_path": source.get("source_path") or "",
+    }
+    with closing(_connect()) as connection:
+        connection.execute("BEGIN")
+        context, _, _, _ = _same_base_policy_context(
+            connection, previous=previous, reviewed=reviewed, phase9f_a_snapshot=phase9f_a_snapshot,
+        )
+    ranking = rank_prepared_context(context)
+    recommendation = recommend_tailoring_intensity(
+        ranking, expected_ranking_input_fingerprint=ranking["ranking_input_fingerprint"],
+    )
+    return confirm_phase9f_application_session(
+        phase9f_a_snapshot=phase9f_a_snapshot, persisted_exact_jd_snapshot=phase9f_a_snapshot,
+        ranking_result=ranking, phase9f_c_recommendation=recommendation,
+        confirmed_normalized_source_fingerprint=decision["starting_snapshot"]["source_identity"]["normalized_source_fingerprint"],
+        confirmed_intensity=confirmed_intensity or previous["confirmed_intensity"],
+        application_intent_id=f"same-base-policy-reconfirmation:{app}", actor_label=actor_label,
+        existing_application_id=app, reconfirm_confirmation_id=previous["confirmation_id"],
+        _policy_reconfirmation=reviewed,
+    )
+
+
 def confirm_phase9f_application_session(
     *,
     phase9f_a_snapshot: dict[str, Any],
@@ -427,6 +554,7 @@ def confirm_phase9f_application_session(
     existing_application_id: int | None = None,
     discovered_job_id: int | None = None,
     reconfirm_confirmation_id: str | None = None,
+    _policy_reconfirmation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically create and exactly configure one existing Application Session."""
     prepared = prepare_phase9f_d_confirmation(
@@ -440,6 +568,8 @@ def confirm_phase9f_application_session(
         confirmed_intensity=confirmed_intensity,
     )
     revision = reconfirm_confirmation_id is not None
+    if _policy_reconfirmation and not revision:
+        raise ValueError("An active guarded confirmation is required for policy reconfirmation.")
     if revision:
         if existing_application_id is None or not reconfirm_confirmation_id:
             raise Phase9FDConfirmationError("A current confirmation and application are required.", code="reconfirmation_missing_parent")
@@ -449,6 +579,13 @@ def confirm_phase9f_application_session(
         prepared["confirmation_content_identity"]["session_reconfirmation"] = {
             "policy_version": VERSION, "previous_confirmation_id": reconfirm_confirmation_id,
         }
+        if _policy_reconfirmation:
+            transition = _policy_reconfirmation["transition"]
+            prepared["confirmation_content_identity"]["session_reconfirmation"].update(
+                kind="same_base_scoring_policy",
+                scoring_version=transition["new_scorer"],
+                canonical_requirement_fingerprint=transition["new_scope_fingerprint"],
+            )
         prepared["confirmation_content_fingerprint"] = fingerprint_value(prepared["confirmation_content_identity"])
     confirmation_table = "phase9f_confirmation_revisions" if revision else "phase9f_application_confirmations"
     operation_key = build_confirmation_operation_key(
@@ -486,10 +623,21 @@ def confirm_phase9f_application_session(
                     raise Phase9FDConfirmationError('Finish or reconcile the in-progress Phase 9F attempt before changing source.', code='reconfirmation_execution_busy')
             prior = _row_to_confirmation(previous)['confirmation_snapshot']
             prior_jd = prior['phase9f_a_snapshot']
-            if any(phase9f_a_snapshot.get(k) != prior_jd.get(k) for k in ('raw_jd_sha256','canonical_requirement_fingerprint','canonical_jd_id','source_version_id')):
-                raise Phase9FDConfirmationError("Reconfirmation must preserve the exact JD and importance.", code="reconfirmation_jd_mismatch")
-            if prepared['selected_candidate']['normalized_source_fingerprint'] == prior['selected_candidate']['normalized_source_fingerprint']:
-                raise Phase9FDConfirmationError("Choose a different immutable starting source.", code="reconfirmation_same_source")
+            if _policy_reconfirmation:
+                context, base, _artifact, blueprints = _same_base_policy_context(
+                    connection, previous=previous, reviewed=_policy_reconfirmation,
+                    phase9f_a_snapshot=phase9f_a_snapshot,
+                )
+                if (prepared["selected_candidate"]["normalized_source_fingerprint"]
+                        != prior["selected_candidate"]["normalized_source_fingerprint"]):
+                    raise ValueError("Policy reconfirmation must keep the same immutable Tailoring Base.")
+                if previous["confirmed_intensity"] in {"minor", "full"} and confirmed_intensity != previous["confirmed_intensity"]:
+                    raise ValueError("Policy reconfirmation must keep the confirmed tailoring intensity.")
+            else:
+                if any(phase9f_a_snapshot.get(k) != prior_jd.get(k) for k in ('raw_jd_sha256','canonical_requirement_fingerprint','canonical_jd_id','source_version_id')):
+                    raise Phase9FDConfirmationError("Reconfirmation must preserve the exact JD and importance.", code="reconfirmation_jd_mismatch")
+                if prepared['selected_candidate']['normalized_source_fingerprint'] == prior['selected_candidate']['normalized_source_fingerprint']:
+                    raise Phase9FDConfirmationError("Choose a different immutable starting source.", code="reconfirmation_same_source")
             application_id = int(existing_application_id)
         if existing_application_id is not None and not revision:
             target = connection.execute("SELECT * FROM applications WHERE id=?", (int(existing_application_id),)).fetchone()
@@ -540,12 +688,10 @@ def confirm_phase9f_application_session(
                 "zero_cost_diagnostics": zero_cost_diagnostics(),
             }
 
-        context, base, _artifact, blueprints = (
-            _current_source_scope_with_connection(
-                connection,
-                exact_jd=phase9f_a_snapshot,
+        if not _policy_reconfirmation:
+            context, base, _artifact, blueprints = _current_source_scope_with_connection(
+                connection, exact_jd=phase9f_a_snapshot,
             )
-        )
         if context.get("status") != "ready" or str(
             context.get("ranking_input_fingerprint") or ""
         ) != str(ranking_result.get("ranking_input_fingerprint") or ""):

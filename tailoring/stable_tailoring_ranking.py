@@ -23,8 +23,18 @@ from collections import defaultdict
 from copy import deepcopy
 from typing import Any, Iterable
 
+from analysis_stability import b229_recognition
 from analysis_stability.stable_evidence_scoring import (
     requirement_is_tailoring_eligible,
+)
+
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE as PROJECT_TECHNOLOGY_ENABLED
+from tailoring import application_development_evidence_v312b219c as development
+from tailoring.project_technology_evidence_v312b219b2 import (
+    VERSION as PROJECT_TECHNOLOGY_VERSION,
+    evaluate_project_technology,
+    evaluate_technology_bullet,
+    technology_spec,
 )
 
 from tailoring.project_identity import (
@@ -39,8 +49,12 @@ from tailoring.phase6d_ranking_adapter import (
 )
 
 
-PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v4"
+PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
+PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
 SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v4"
+QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
+QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v2"
+_HARD_LANES = frozenset({"core", "deal_breaker", "required"})
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
     "phase6b1-capability-aware-project-relevance-v1"
@@ -69,6 +83,7 @@ _IMPORTANCE_POINTS = {
     "deal_breaker": 36.0,
     "required": 30.0,
     "preferred": 12.0,
+    "supporting": 4.0,
 }
 
 _SUBJECTIVE_CUES = {
@@ -482,6 +497,8 @@ def _requirement_index(stable_analysis: dict[str, Any]) -> dict[str, dict[str, A
         if isinstance(item, dict)
         and _clean_text(item.get("requirement_id"))
         and requirement_is_tailoring_eligible(item)
+        and (not stable_analysis.get("qualification_first_scope_sha256")
+             or _normalise_key(item.get("importance")) in _IMPORTANCE_POINTS)
     }
 
 
@@ -772,6 +789,61 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    scoped = b229_recognition.evidence_requirement(requirement)
+    if scoped:
+        hits = []
+        for record in project_profile.get("evidence_records", []):
+            if record["source"] not in {"resume", "evidence_library"} or record["kind"] not in {"bullet", "impact", "skill", "tool"}:
+                continue
+            hit = b229_recognition.evaluate(scoped, record["text"], experience=record["kind"] in {"bullet", "impact"})
+            if hit:
+                hits.append((hit, record))
+        best = min(hits, key=lambda item: (-b229_recognition.LABEL_ORDER[item[0][0]], item[1]["evidence_id"]),
+                   default=None)
+        label, reason = best[0] if best else ("none", "no_scoped_project_witness")
+        record = best[1] if best else None
+        return label, [record["evidence_id"]] if record else [], [record["text"]] if record else [], {
+            "recognised": True, "family": scoped.kind, "capability_id": None, "rule": reason,
+            "source": "python_b229_single_project_witness",
+            "b229_context": {key: requirement.get(key) for key in ("text", "atomic_focus", "parent_text", "is_atomic")},
+        }
+
+    if PROJECT_DEVELOPMENT_ENABLED:
+        spec = development.requirement(requirement)
+        if spec is not None:
+            grounded = next((record for record in project_profile.get("evidence_records", [])
+                             if record["kind"] in {"bullet", "impact"}
+                             and record["source"] in {"resume", "evidence_library"}
+                             and development.evaluate(spec, record["text"])), None)
+            return ("direct" if grounded else "none",
+                    [grounded["evidence_id"]] if grounded else [],
+                    [grounded["text"]] if grounded else [],
+                    {
+                        "recognised": True,
+                        "family": None,
+                        "capability_id": None,
+                        "rule": "owned_application_development" if grounded else "application_development_not_established",
+                        "source": "python_b219c_project_application_development",
+                        "application_development_version": development.VERSION,
+                    })
+
+    if PROJECT_TECHNOLOGY_ENABLED:
+        spec = technology_spec(requirement)
+        if spec is not None:
+            hit = evaluate_project_technology(spec, project_profile.get("evidence_records", []))
+            label, technology, reason = hit[0] if hit else ("none", None, "no_eligible_project_technology_evidence")
+            ids, snippets = ([hit[1]["evidence_id"]], [hit[1]["text"]]) if hit else ([], [])
+            return label, ids, snippets, {
+                "recognised": True,
+                "family": None,
+                "capability_id": None,
+                "rule": reason,
+                "source": "python_b219b_project_technology_evidence",
+                "technology_evidence_version": PROJECT_TECHNOLOGY_VERSION,
+                "technology_domain": spec[0],
+                "matched_technology": technology,
+            }
+
     decision = match_requirement_to_candidate(
         requirement=requirement,
         candidate_evidence_text=_evidence_corpus(candidate),
@@ -1041,9 +1113,14 @@ def _apply_deterministic_requirement_overrides(
             "match_label": label,
             "evidence_ids": evidence_ids,
             "evidence_snippets": snippets,
-            "source": "python_phase6d_capability_taxonomy",
+            "source": rule_debug.get("source") or "python_phase6d_capability_taxonomy",
             "mapping_similarity": 1.0,
             "evidence_mapping_version": EVIDENCE_MAPPING_VERSION,
+            **({"application_development_version": rule_debug["application_development_version"]}
+               if rule_debug.get("application_development_version") else {}),
+            **({"technology_evidence_version": rule_debug["technology_evidence_version"]}
+               if rule_debug.get("technology_evidence_version") else {}),
+            **({"b229_context": rule_debug["b229_context"]} if rule_debug.get("b229_context") else {}),
             "capability_id": rule_debug.get("capability_id"),
             "capability_taxonomy_version": rule_debug.get(
                 "taxonomy_version"
@@ -1061,6 +1138,18 @@ def _bullet_supports_requirement_match(
     match: dict[str, Any],
 ) -> bool:
     """Return whether one bullet carries the matched requirement capability."""
+    if match.get("b229_context"):
+        spec = b229_recognition.evidence_requirement(match["b229_context"], include_unmarked_data=True)
+        hit = b229_recognition.evaluate(spec, bullet)
+        return bool(hit and b229_recognition.LABEL_ORDER[hit[0]] >=
+                    b229_recognition.LABEL_ORDER.get(match.get("match_label"), 1))
+    if match.get("application_development_version") == development.VERSION:
+        spec = development.requirement({"text": match.get("requirement_text")})
+        return development.evaluate(spec, bullet) is not None
+    if match.get("technology_evidence_version") == PROJECT_TECHNOLOGY_VERSION:
+        spec = technology_spec({"text": match.get("requirement_text")})
+        return evaluate_technology_bullet(spec, bullet) is not None
+
     requirement = {
         "text": match.get("requirement_text", ""),
         "atomic_focus": match.get("requirement_text", ""),
@@ -1110,6 +1199,11 @@ def build_bullet_evidence_priorities(
     """
     clean_bullets = [_clean_text(bullet) for bullet in bullets if _clean_text(bullet)]
     matches = ranking_row.get("requirement_matches", []) or []
+    protected_matches = (
+        {match.get("requirement_id") for match in matches
+         if match.get("importance") in {"core", "deal_breaker", "required"}}
+        if ranking_row.get("qualification_first_scope_sha256") else None
+    )
     rows: list[dict[str, Any]] = []
 
     support_by_requirement: dict[str, list[int]] = defaultdict(list)
@@ -1135,6 +1229,7 @@ def build_bullet_evidence_priorities(
             requirement_id
             for requirement_id in supported
             if len(support_by_requirement.get(requirement_id, [])) == 1
+            and (protected_matches is None or requirement_id in protected_matches)
         )
         evidence_value = 0.0
         required_core_unique = 0
@@ -1384,9 +1479,16 @@ def _candidate_support_score(candidate: dict[str, Any]) -> tuple[int, dict[str, 
     }
 
 
+def _importance_points(importance, qualification_first):
+    if not qualification_first and importance not in _HARD_LANES | {"preferred"}:
+        return _IMPORTANCE_POINTS["required"]
+    return _IMPORTANCE_POINTS.get(importance, 0.0)
+
+
 def _coverage_points(
     matches: list[dict[str, Any]],
     requirements: dict[str, dict[str, Any]],
+    *, qualification_first=True,
 ) -> tuple[float, dict[str, float]]:
     total = 0.0
     by_requirement: dict[str, float] = {}
@@ -1398,7 +1500,7 @@ def _coverage_points(
             continue
 
         importance = _normalise_key(requirement.get("importance"))
-        base = _IMPORTANCE_POINTS.get(importance, _IMPORTANCE_POINTS["required"])
+        base = _importance_points(importance, qualification_first)
         group_fraction = float(requirement.get("group_weight_fraction", 1.0) or 1.0)
         label_value = _MATCH_VALUES.get(match.get("match_label", "none"), 0.0)
         points = base * group_fraction * label_value
@@ -1592,8 +1694,21 @@ def _build_project_relevance_summary(
     }
 
 
+def describe_project_requirement_match(match: dict[str, Any]) -> str:
+    """Describe the saved match at project scope without attributing it to one quotation."""
+    label = _clean_text(match.get("match_label")).capitalize() or "Evidence-grounded"
+    requirement = _clean_text(match.get("requirement_text"))
+    capability = _clean_text(match.get("capability_id"))
+    detail = f"{label} project-level match to JD requirement “{requirement}”."
+    if capability:
+        detail += f" Capability relationship: {capability}."
+    elif match.get("source") == "python_unrecognised_single_record_evidence":
+        detail += " Relationship established by one explicit project evidence record."
+    return detail
+
+
 def _project_ranking_explanation(
-    matches: list[dict[str, Any]],
+    matches: list[dict[str, Any]], *, qualification_first=True,
 ) -> tuple[str, dict[str, Any]]:
     """Build a user-facing reason from the final Python-owned evidence map."""
     if not matches:
@@ -1612,29 +1727,12 @@ def _project_ranking_explanation(
         matches,
         key=lambda match: (
             -_MATCH_ORDER.get(match.get("match_label", "none"), 0),
-            -_IMPORTANCE_POINTS.get(
-                _normalise_key(match.get("importance")),
-                _IMPORTANCE_POINTS["required"],
-            ),
+            -_importance_points(_normalise_key(match.get("importance")), qualification_first),
             _clean_text(match.get("requirement_id")),
         ),
     )
     primary = ordered[0]
-    label = _clean_text(primary.get("match_label")).capitalize() or "Evidence-grounded"
-    requirement_text = _clean_text(primary.get("requirement_text"))
-    snippet = _clean_text((primary.get("evidence_snippets") or [""])[0])
-    capability_id = _clean_text(primary.get("capability_id"))
-    source = _clean_text(primary.get("source"))
-
-    reason = f"{label} match to JD requirement “{requirement_text}”"
-    if snippet:
-        reason += f": “{snippet}”"
-    if capability_id:
-        reason += f". Capability relationship: {capability_id}."
-    elif source == "python_unrecognised_single_record_evidence":
-        reason += ". Relationship established by one explicit project evidence record."
-    else:
-        reason += "."
+    reason = describe_project_requirement_match(primary)
 
     return reason, {
         "source": "python_deterministic_requirement_evidence",
@@ -1744,6 +1842,8 @@ def rank_projects_deterministically(
     stable_analysis: dict[str, Any],
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Replace AI numeric ranking with fixed requirement-linked Python scores."""
+    qualification_scope = stable_analysis.get("qualification_first_scope_sha256")
+    ranking_version = QUALIFICATION_PROJECT_RANKING_VERSION if qualification_scope else PROJECT_RANKING_VERSION
     requirements = _requirement_index(stable_analysis)
     if not requirements:
         raise ValueError(
@@ -1778,7 +1878,9 @@ def rank_projects_deterministically(
             requirements=requirements,
         )
 
-        coverage, coverage_by_requirement = _coverage_points(matches, requirements)
+        coverage, coverage_by_requirement = _coverage_points(
+            matches, requirements, qualification_first=bool(qualification_scope)
+        )
         support_score, support_components = _candidate_support_score(candidate)
 
         # Relevance dominates. Evidence quality can improve a relevant project,
@@ -1805,7 +1907,7 @@ def rank_projects_deterministically(
             )
 
         ranking_reason, explanation_debug = _project_ranking_explanation(
-            enriched_matches
+            enriched_matches, qualification_first=bool(qualification_scope)
         )
         requirement_relationships = _build_requirement_relationships(
             requirements=requirements,
@@ -1831,12 +1933,15 @@ def rank_projects_deterministically(
                 "relevance_score": round(min(5.0, coverage / 6.0), 2),
                 "reason": ranking_reason,
                 "ranking_explanation": explanation_debug,
-                "ranking_version": PROJECT_RANKING_VERSION,
+                "ranking_version": ranking_version,
                 "ranking_owner": "python_deterministic_evidence_mapping",
                 "mapping_debug": mapping_debug,
                 "project_relevance": project_relevance,
             }
         )
+
+        if qualification_scope:
+            row["qualification_first_scope_sha256"] = qualification_scope
 
         # Keep the legacy text lists for the existing bullet-writing/UI shape,
         # but derive them from canonical requirement rows.
@@ -1868,10 +1973,14 @@ def rank_projects_deterministically(
 
     # Stable near-tie ordering. Rows within five points use evidence-linked
     # tie-breakers rather than the AI's small numeric fluctuations.
-    output = _sort_rows_with_near_ties(output)
+    if qualification_scope:
+        output.sort(key=lambda row: (_qualification_points(row, set()), _ranking_tiebreak_tuple(row)),
+                    reverse=True)
+    else:
+        output = _sort_rows_with_near_ties(output)
 
     return output, {
-        "ranking_version": PROJECT_RANKING_VERSION,
+        "ranking_version": ranking_version,
         "near_tie_margin": NEAR_TIE_MARGIN,
         "evidence_mapping_version": EVIDENCE_MAPPING_VERSION,
         "candidate_profile": profile,
@@ -1879,12 +1988,31 @@ def rank_projects_deterministically(
     }
 
 
+def _qualification_points(row, covered):
+    by_requirement = {}
+    for match in row.get("requirement_matches", ()):
+        rid, lane = match.get("requirement_id"), match.get("importance")
+        if not rid or rid in covered or lane not in _IMPORTANCE_POINTS:
+            continue
+        prior_lane, prior_points = by_requirement.get(rid, (lane, 0.0))
+        if prior_lane != lane:
+            raise ValueError("A qualification requirement has conflicting project coverage lanes")
+        by_requirement[rid] = (lane, max(prior_points, float(match.get("coverage_points") or 0)))
+    return tuple(sum(points for lane, points in by_requirement.values() if lane in lanes)
+                 for lanes in (_HARD_LANES, {"preferred"}, {"supporting"}))
+
+
 def select_complementary_projects(
     *,
     ranked_rows: list[dict[str, Any]],
     selected_count: int,
+    competition_trace: list[dict[str, Any]] | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """Greedily select a stable project set with unique-coverage bonuses."""
+    scopes = {row.get("qualification_first_scope_sha256") for row in ranked_rows}
+    qualification_scope = any(scopes)
+    if qualification_scope and len(scopes) != 1:
+        raise ValueError("Cannot select projects from different qualification scopes")
     remaining = [deepcopy(row) for row in ranked_rows]
     selected: list[dict[str, Any]] = []
     covered_requirements: set[str] = set()
@@ -1936,7 +2064,36 @@ def select_complementary_projects(
             reverse=True,
         )
 
+        if qualification_scope:
+            near_tied = sorted(candidates, key=lambda item: (
+                _qualification_points(item[0], covered_requirements),
+                _qualification_points(item[0], set()), _ranking_tiebreak_tuple(item[0]), item[1],
+            ), reverse=True)
         chosen, selection_score, unique_bonus, overlap_penalty = near_tied[0]
+        if competition_trace is not None:
+            tie_positions = {item[0].get("project_id"): position
+                             for position, item in enumerate(near_tied, 1)}
+            competition_trace.append({
+                "step": len(selected) + 1,
+                "near_tie_margin": NEAR_TIE_MARGIN,
+                "covered_requirement_ids_before_selection": sorted(covered_requirements),
+                "candidates": [
+                    {
+                        "project_id": row.get("project_id"),
+                        "title": row.get("display_title") or row.get("title"),
+                        "base_score": row.get("final_score"),
+                        "unique_coverage_bonus": round(bonus, 4),
+                        "overlap_penalty": round(penalty, 4),
+                        "selection_score": round(adjusted, 4),
+                        "near_tie_order": tie_positions.get(row.get("project_id")),
+                        "selected": row is chosen,
+                        "decision": ("selected" if row is chosen else
+                                     "outside_near_tie_window" if row.get("project_id") not in tie_positions
+                                     else "lower_near_tie_order"),
+                    }
+                    for row, adjusted, bonus, penalty in candidates
+                ],
+            })
         chosen["selection_score"] = round(selection_score, 4)
         chosen["unique_coverage_bonus"] = round(unique_bonus, 4)
         chosen["overlap_penalty"] = round(overlap_penalty, 4)
@@ -2459,7 +2616,7 @@ def build_project_selection_preview(
         )
 
     fingerprint_payload = {
-        "ranking_version": PROJECT_RANKING_VERSION,
+        "ranking_version": ranking_debug["ranking_version"],
         "evidence_mapping_version": EVIDENCE_MAPPING_VERSION,
         "selected_count": bounded_count,
         "candidate_profile_fingerprint": (ranking_debug.get("candidate_profile", {}) or {}).get("fingerprint", ""),
@@ -2539,6 +2696,7 @@ def _collect_supported_skill_candidates(
                 "selected_project_support_methods": set(),
                 "resume_support": False,
                 "evidence_titles": set(),
+                "supporting_project_evidence": [],
             },
         )
         row["sources"].add(source)
@@ -2603,6 +2761,23 @@ def _collect_supported_skill_candidates(
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
 
+        for field in ("skills", "tools"):
+            for value in item.get(field) or []:
+                key = _normalise_skill_key(value)
+                if key in candidates and title:
+                    candidates[key]["supporting_project_evidence"].append({
+                        "title": title,
+                        "subtitle": _clean_text(item.get("subtitle")),
+                        "display_title": _clean_text(item.get("display_title")),
+                        "project_id": _clean_text(item.get("project_id")),
+                        "evidence_id": item.get("id") or item.get("evidence_id"),
+                        "content_fingerprint": item.get("content_fingerprint"),
+                        "source_field": field,
+                        "source_label": _clean_text(value),
+                        "generated_project_support": selected,
+                        "generated_match_method": selected_match_method,
+                    })
+
     return candidates
 
 
@@ -2655,6 +2830,7 @@ def _frozen_baseline_skill_match(skill_key: str, requirement: dict[str, Any]) ->
 def _skill_requirement_relevance(
     skill: str,
     requirements: dict[str, dict[str, Any]],
+    *, qualification_first=True,
 ) -> tuple[int, bool, bool, list[str], list[dict[str, Any]]]:
     """Score one evidence-supported skill against canonical JD requirements.
 
@@ -2673,17 +2849,26 @@ def _skill_requirement_relevance(
 
     for requirement_id, requirement in requirements.items():
         importance = _normalise_key(requirement.get("importance"))
-        decision = match_requirement_to_candidate(
-            requirement=requirement,
-            candidate_evidence_text=skill,
-        )
+        if qualification_first and importance not in _IMPORTANCE_POINTS:
+            continue
+        scoped = b229_recognition.evidence_requirement(requirement)
+        if scoped:
+            hit = b229_recognition.evaluate(scoped, skill, experience=False)
+            if not hit:
+                continue
+            decision = {"label": hit[0], "b229": True}
+        else:
+            decision = match_requirement_to_candidate(
+                requirement=requirement,
+                candidate_evidence_text=skill,
+            )
         taxonomy_label = decision.get("label")
         # frozen_baseline_exact_selected_skill_v1: The scorer already credited
         # this *exact* skill in the saved initial document. Preserve its JD
         # relevance for Skills selection when an isolated skill/requirement
         # ranking comparison misses a transferable relationship (e.g. cuDF/CUDA).
         # This changes no canonical requirement, match label, or score.
-        if taxonomy_label not in {"direct", "transferable"}:
+        if scoped is None and taxonomy_label not in {"direct", "transferable"}:
             baseline_label = (
                 _frozen_baseline_skill_match(key, requirement)
                 if importance in {"required", "core", "deal_breaker", "preferred"}
@@ -2723,7 +2908,7 @@ def _skill_requirement_relevance(
                 relevance = 2 if importance in {"core", "deal_breaker", "required"} else 1
             else:
                 continue
-            strategy = "phase6d_capability_taxonomy"
+            strategy = scoped.version if scoped else "phase6d_capability_taxonomy"
             capability_id = _clean_text(decision.get("capability_id"))
             overlap = 1.0
         else:
@@ -2753,6 +2938,8 @@ def _skill_requirement_relevance(
             strategy = "unrecognised_explicit_skill_tokens"
             capability_id = ""
 
+        if qualification_first and importance == "supporting":
+            relevance = {"direct": 2, "transferable": 1, "weak": 0}[label]
         best = max(best, relevance)
         matched_ids.append(requirement_id)
         details.append(
@@ -2837,6 +3024,8 @@ def build_deterministic_skills_result(
         raise ValueError(
             "Phase 6B Skills ranking requires stable_analysis.canonical_requirements."
         )
+    qualification_scope = bool(stable_analysis.get("qualification_first_scope_sha256"))
+    skill_version = QUALIFICATION_SKILL_RANKING_VERSION if qualification_scope else SKILL_RANKING_VERSION
 
     selected_projects = [
         project
@@ -2874,7 +3063,7 @@ def build_deterministic_skills_result(
             preferred_match,
             requirement_ids,
             match_details,
-        ) = _skill_requirement_relevance(candidate["skill"], requirements)
+        ) = _skill_requirement_relevance(candidate["skill"], requirements, qualification_first=qualification_scope)
 
         source_count = len(candidate["sources"])
         evidence_strength = min(
@@ -2919,6 +3108,8 @@ def build_deterministic_skills_result(
                 ),
                 "resume_support": candidate["resume_support"],
                 "evidence_titles": sorted(candidate["evidence_titles"]),
+                "supporting_project_evidence": candidate["supporting_project_evidence"],
+                "skill_sources": sorted(candidate["sources"]),
                 "deterministic_priority_score": priority_score,
                 "reason": _skill_ranking_explanation(
                     skill=candidate["skill"],
@@ -2926,7 +3117,7 @@ def build_deterministic_skills_result(
                     resume_support=candidate["resume_support"],
                     selected_project_support=candidate["selected_project_support"],
                 ),
-                "ranking_version": SKILL_RANKING_VERSION,
+                "ranking_version": skill_version,
             }
         )
 
@@ -2979,7 +3170,7 @@ def build_deterministic_skills_result(
     result["skill_lines"] = skill_lines
     result["skill_priorities"] = selected_rows
     result["deterministic_skill_ranking"] = rows
-    result["skill_ranking_version"] = SKILL_RANKING_VERSION
+    result["skill_ranking_version"] = skill_version
     result["skill_selection_owner"] = "python_canonical_supported_evidence_pool"
     result["project_identity_version"] = PROJECT_IDENTITY_VERSION
     result["selected_project_identity_debug"] = (

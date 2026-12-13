@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import re
 from copy import deepcopy
+from hashlib import sha256
 from typing import Any
 
 from llm import ask_json
@@ -760,28 +761,27 @@ def build_project_candidate_pool(
     evidence_items: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """Merge resume projects and Project Evidence Library records."""
-    candidates_by_key: dict[str, dict[str, Any]] = {}
+    from tailoring.project_title_resolution_v1 import mutually_resolve_project
 
-    for resume_project in _find_resume_project_lists(resume_profile):
-        candidate = _resume_project_to_candidate(resume_project)
-        if not candidate:
-            continue
+    def distinct(rows, convert):
+        result = []
+        for row in rows:
+            candidate = convert(row)
+            if candidate and _normalise_project_key(candidate['title']):
+                if row.get('project_id'):
+                    candidate['project_id'] = row['project_id']
+                if candidate not in result:
+                    result.append(candidate)
+        return result
 
-        key = _normalise_project_key(candidate["title"])
-        if key:
-            candidates_by_key[key] = candidate
-
-    for item in evidence_items:
-        candidate = _evidence_item_to_candidate(item)
-        if not candidate:
-            continue
-
-        key = _normalise_project_key(candidate["title"])
-        if not key:
-            continue
-
-        if key in candidates_by_key:
-            existing = candidates_by_key[key]
+    resume_rows = distinct(_find_resume_project_lists(resume_profile), _resume_project_to_candidate)
+    library_rows = distinct(evidence_items, _evidence_item_to_candidate)
+    # Resolve the complete original pools before modifying any row's title.
+    joins = [mutually_resolve_project(candidate, library_rows, resume_rows)[0]
+             for candidate in library_rows]
+    combined = list(resume_rows)
+    for candidate, existing in zip(library_rows, joins):
+        if existing is not None:
             existing["sources"] = sorted(
                 set(existing.get("sources", []) + ["evidence_library"])
             )
@@ -811,12 +811,19 @@ def build_project_candidate_pool(
             if candidate.get("period"):
                 existing["period"] = candidate["period"]
         else:
-            candidates_by_key[key] = candidate
+            combined.append(candidate)
 
-    return sorted(
-        candidates_by_key.values(),
-        key=lambda candidate: candidate.get("title", "").lower(),
-    )
+    # The downstream ranking/writer still uses the historical key. Never let
+    # that key silently overwrite distinct projects or competing subtitles.
+    seen = set()
+    for candidate in combined:
+        key = _normalise_project_key(candidate['title'])
+        if key in seen:
+            raise ValueError('Ambiguous project titles share a ranking key: '
+                             + candidate['title'] + '. Use distinct project names before generation.')
+        seen.add(key)
+        candidate.pop('project_id', None)  # Preserve existing output schema.
+    return sorted(combined, key=lambda candidate: candidate.get('title', '').lower())
 
 
 # ---------------------------------------------------------------------------
@@ -1340,6 +1347,8 @@ def _build_project_from_writer_plan(
         "project_fit_score": ranking_row.get("final_score", 0),
         "project_id": ranking_row.get("project_id", ""),
         "requirement_matches": ranking_row.get("requirement_matches", []),
+        **({"qualification_first_scope_sha256": ranking_row["qualification_first_scope_sha256"]}
+           if ranking_row.get("qualification_first_scope_sha256") else {}),
         "project_relevance": deepcopy(
             ranking_row.get("project_relevance", {}) or {}
         ),
@@ -2021,10 +2030,12 @@ IMPORTANT:
         max_projects=max_projects,
     )
 
+    competition_trace: list[dict[str, Any]] = []
     ranked_rows, complementary_selection_debug = (
         select_complementary_projects(
             ranked_rows=ranked_rows,
             selected_count=selected_count,
+            competition_trace=competition_trace,
         )
     )
     (
@@ -2300,6 +2311,14 @@ IMPORTANT:
             "structural_cleanup": deterministic_rule_debug,
             "phase6b_ranking": phase6b_ranking_debug,
             "complementary_selection": complementary_selection_debug,
+            "project_selection_competition": {
+                "schema": "phase9f-project-selection-competition-v1",
+                "jd_sha256": sha256(raw_jd_text.encode("utf-8")).hexdigest(),
+                "candidate_profile_fingerprint": (phase6b_ranking_debug.get("candidate_profile") or {}).get("fingerprint"),
+                "scoring_version": stable_analysis.get("scoring_version"),
+                "ranking_version": phase6b_ranking_debug.get("ranking_version"),
+                "steps": competition_trace,
+            },
             "bullet_allocation": bullet_allocation,
         },
         "projects_to_remove_or_deprioritize": _build_projects_to_remove(

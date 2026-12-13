@@ -22,6 +22,7 @@ LABELS = {
     "project_header_layout": ("project_header_layout", {"auto": "Auto", "stacked": "Stacked", "inline": "Inline"}),
     "project_metadata_style": ("project_metadata_style", {"pipes": "Pipes", "parentheses": "Parentheses (legacy)"}),
     "page_density_mode": ("page_density_mode", {"none": "Fit only", "balanced": "Balanced", "maximize": "Maximize relevant content"}),
+    "b228_joint_complete": ("joint_screening_mode", {"complete": True, "shortlist": False}),
     "spacing_mode": ("spacing_mode", {"source_template": "Preserve original template spacing", "paragraph_spacing": "Paragraph spacing", "blank_line": "Blank line"}),
 }
 DIRECT = {
@@ -33,6 +34,9 @@ DIRECT = {
     "blank_lines_between_projects": "blank_lines_between_projects", "blank_lines_after_projects": "blank_lines_after_projects",
     "adaptive_project_fit_manual": "adaptive_project_keys", "adaptive_skills_manual": "adaptive_skill_keys",
     "phase9f_bestof_next_mode": "optimizer_mode",
+    "review_joint_skill_bullet_refinement": "review_joint_skill_bullet_refinement",
+    "b228_joint_effort": "joint_optimization_effort",
+    "b228_joint_custom_limit": "joint_custom_render_limit",
 }
 CONTROLS = set(LABELS) | set(DIRECT) | {"adaptive_project_count_mode"}
 
@@ -131,6 +135,8 @@ def persist_working(st, application_id):
 def queue_saved_settings(st, application_id, generation):
     """Explicit user action only. Apply before each affected widget is next rendered."""
     values = widget_values(saved_settings(generation))
+    if "b228_joint_effort" in values and "b228_joint_complete" not in values:
+        values["b228_joint_complete"] = False
     optimizer = recorded_optimizer(application_id, generation)
     if optimizer.get("mode") in ("v35-relevance", "v37-same-work", "v26-fixed") and not optimizer.get("manual"):
         values["phase9f_bestof_next_mode"] = optimizer["mode"]
@@ -144,7 +150,7 @@ def queue_saved_settings(st, application_id, generation):
 
 
 def _valid(value, method, options, kwargs):
-    if method == "radio":
+    if method in ("radio", "selectbox"):
         return value in options
     if method == "multiselect":
         return isinstance(value, list) and all(v in options for v in value)
@@ -175,7 +181,7 @@ def settings_widget(st, application_id, method, *args, **kwargs):
     values = working_values(st, application_id)
     defaults = st.session_state.setdefault(_key(application_id) + "_defaults", {})
     pending = st.session_state.get(_key(application_id) + "_restore", {})
-    options = list(kwargs.get("options", args[1] if len(args) > 1 and method in ("radio", "multiselect") else []))
+    options = list(kwargs.get("options", args[1] if len(args) > 1 and method in ("radio", "selectbox", "multiselect") else []))
     disabled = st.session_state.setdefault(_key(application_id) + "_disabled", set())
     if name in pending or name in disabled:
         st.session_state.pop(key, None)
@@ -198,7 +204,7 @@ def settings_widget(st, application_id, method, *args, **kwargs):
             # A different generation may not contain the same manual choices.
             candidate = [v for v in candidate if v in options]
         if not _valid(candidate, method, options, kwargs):
-            if method == "radio":
+            if method in ("radio", "selectbox"):
                 candidate = options[kwargs.get("index", 0)]
             elif method == "multiselect":
                 candidate = list(kwargs.get("default") or [])
@@ -214,14 +220,14 @@ def settings_widget(st, application_id, method, *args, **kwargs):
     if not _valid(default, method, options, kwargs):
         if method == "multiselect":
             default = [v for v in default if v in options] if isinstance(default, list) else []
-        elif method == "radio":
+        elif method in ("radio", "selectbox"):
             default = options[kwargs.get("index", 0)]
         else:
             default = kwargs.get("value")
         defaults[name] = deepcopy(default)
     # Do not set widget state and a conflicting default. Existing Streamlit
     # values are authoritative while the widget survives; missing keys use the mirror.
-    if method == "radio":
+    if method in ("radio", "selectbox"):
         kwargs["index"] = options.index(default)
     elif method == "multiselect":
         kwargs["default"] = default

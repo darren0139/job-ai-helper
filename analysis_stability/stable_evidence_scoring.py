@@ -18,7 +18,6 @@ The AI may still extract the JD and match rows, but this module owns:
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,8 +37,13 @@ from analysis_stability.evidence_support import (
 from analysis_stability.jd_section_inference import (
     JD_STRUCTURE_INFERENCE_VERSION,
     infer_semantic_list_heading,
+    is_understanding_requirement,
 )
+from analysis_stability import b229_recognition
 from tailoring.fullstack_direct_evidence_v312a14 import independent_fullstack_implementation
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
+    DEFAULT_NATIVE_SCORER, ROLLBACK_SCORER, NATIVE_POLICY_ACTIVE as _V312A17_RUNTIME_ACTIVE,
+)
 from tailoring.capability_taxonomy import (
     evaluate_capability_evidence,
     evaluate_evidence,
@@ -58,6 +62,21 @@ from taxonomy_discovery.technology_registry import get_default_registry
 # pins the pre-NCS canonical source scope.  New normal scoring stays on the
 # corrected parser.  No global switch and no change to accepted review hashes.
 _REVIEW419_LEGACY_PARSER = ContextVar("review419_legacy_jd_parser", default=False)
+_PRE_B229_JD_PARSER = ContextVar("pre_b229_heading_and_acronym_parser", default=False)
+
+
+@contextmanager
+def pre_b229_jd_scope():
+    """Reproduce historical JD geometry for exact-source transition diagnostics."""
+    token = _PRE_B229_JD_PARSER.set(True)
+    try:
+        yield
+    finally:
+        _PRE_B229_JD_PARSER.reset(token)
+
+
+def _b229_jd_context_active():
+    return _V312A17_RUNTIME_ACTIVE and not (_REVIEW419_LEGACY_PARSER.get() or _PRE_B229_JD_PARSER.get())
 
 # Candidate-only research scope. Normal application scoring is unchanged.
 _V312A14_NATIVE_REPLAY_SCOPE = ContextVar("v312a14_native_replay_scope", default=False)
@@ -78,21 +97,11 @@ def temporary_v312a14_candidate_scope():
 # The startup setting is read ONCE so a session cannot mix scoring identities.
 # B2.15 changes the default requirement eligibility scope. The existing
 # explicit legacy startup rollback retains the prior parser/scorer contract.
-_V312A17_POLICY_ENV = "JOB_AI_HELPER_V312A17_NATIVE_FULLSTACK_POLICY"
-_V312A17_POLICY_TOKEN = "v312a17_fullstack_single_row"
-_V312A17_RUNTIME_ACTIVE = (
-    os.environ.get(_V312A17_POLICY_ENV, _V312A17_POLICY_TOKEN).strip() == _V312A17_POLICY_TOKEN
-)
 _V312A17_POLICY_VERSION = "v312a17-fullstack-positive-single-row-v1"
 
-# Requirement recognition is part of snapshot/A-B reproducibility identity.
+# Recognition is part of the snapshot and native A/B identity.
 _BASE_SCORING_VERSION = "stable-evidence-v1.16-phase6d20"
-SCORING_VERSION = (
-    _BASE_SCORING_VERSION + "-v312b215-jd-eligibility-v312a17-fullstack-single-row"
-    if _V312A17_RUNTIME_ACTIVE else _BASE_SCORING_VERSION
-) + '-v312b219a-software-testing-v1' + (
-    '-v312b219b-technology-database-v1' if _V312A17_RUNTIME_ACTIVE else ''
-)
+SCORING_VERSION = DEFAULT_NATIVE_SCORER if _V312A17_RUNTIME_ACTIVE else ROLLBACK_SCORER
 CAPABILITY_NONE_RECOVERY_POLICY_VERSION = "capability-single-row-none-recovery-v1.1"
 TECHNOLOGY_REGISTRY_RESOLUTION_VERSION = "technology-registry-stable-resolution-v1"
 CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION = "capability-single-row-reselection-v1"
@@ -488,6 +497,7 @@ def learn_acronym_map(text_values: list[str]) -> dict[str, str]:
       "service-level agreement (SLA)" -> sla => service-level agreement
     """
     acronym_map: dict[str, str] = {}
+    contextual = _b229_jd_context_active()
 
     for raw_value in text_values:
         value = _clean_text(raw_value)
@@ -508,6 +518,11 @@ def learn_acronym_map(text_values: list[str]) -> dict[str, str]:
                 if word not in GENERIC_STOPWORDS
             ]
 
+            if contextual:
+                phrase_words = phrase_words[-len(acronym):]
+                if (_raw_section_for_heading(" ".join(phrase_words))
+                        or "".join(word[0] for word in phrase_words) != acronym):
+                    continue
             if acronym and len(phrase_words) >= 2:
                 acronym_map[acronym] = " ".join(phrase_words)
 
@@ -528,18 +543,21 @@ def learn_acronym_map(text_values: list[str]) -> dict[str, str]:
                 for word in _normalise_basic(chunk).split()
                 if word not in GENERIC_STOPWORDS
             ]
-            if 2 <= len(words) <= 8:
+            if 2 <= len(words) <= 8 and not (contextual and _raw_section_for_heading(chunk)):
                 phrases.append(" ".join(words))
 
     for acronym in uppercase_tokens:
         if acronym in acronym_map:
             continue
 
-        for phrase in phrases:
-            initials = "".join(word[0] for word in phrase.split() if word)
-            if initials == acronym and re.search(rf"\b{re.escape(acronym)}\b", corpus_normalised):
-                acronym_map[acronym] = phrase
-                break
+        candidates = list(dict.fromkeys(
+            phrase for phrase in phrases
+            if "".join(word[0] for word in phrase.split()) == acronym
+        ))
+        if candidates and (not contextual or len(candidates) == 1) and re.search(
+            rf"\b{re.escape(acronym)}\b", corpus_normalised
+        ):
+            acronym_map[acronym] = candidates[0]
 
     return acronym_map
 
@@ -839,7 +857,7 @@ def _raw_jd_section_heading_rows(
         section = _raw_section_for_heading(value)
 
         if not section:
-            inferred = infer_semantic_list_heading(raw_lines, line_offset)
+            inferred = infer_semantic_list_heading(raw_lines, line_offset, recognise_understanding=_b229_jd_context_active())
             if not inferred.get("is_heading_candidate"):
                 continue
             section = _clean_text(inferred.get("section"))
@@ -2382,6 +2400,7 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
             and active_section == "responsibilities"
             and not section and not is_bullet and not continues_pending
             and 1 <= len(_tokenise(value)) <= 8
+            and not (_b229_jd_context_active() and is_understanding_requirement(value))
             and not re.search(r"[.!?;:]$", value)
             and not re.search(r"\b(?:must|should|experience|knowledge|proficiency|degree|"
                               r"qualifications?|requirements?|skills?|ability|familiarity)\b", value, re.I)
@@ -2425,7 +2444,7 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
             and not (_v312b215_eligibility_active()
                      and active_section_detection == "supplemental_unheaded")
         ):
-            inferred = infer_semantic_list_heading(raw_lines, line_offset)
+            inferred = infer_semantic_list_heading(raw_lines, line_offset, recognise_understanding=_b229_jd_context_active())
             if inferred.get("is_heading_candidate"):
                 flush_pending()
                 block_index += 1
@@ -3425,8 +3444,10 @@ def _canonicalise_requirements_impl(
         if not key:
             continue
 
+        activity = b229_recognition.requirement(source_row) if _b229_jd_context_active() else None
         best_index: int | None = None
         best_similarity = 0.0
+        conflicting_key = False
 
         for index, existing in enumerate(canonical_rows):
             exact_key = key == existing["canonical_key"]
@@ -3474,6 +3495,9 @@ def _canonicalise_requirements_impl(
             )
 
             if threshold_met:
+                if _b229_jd_context_active() and activity != b229_recognition.requirement(existing):
+                    conflicting_key = conflicting_key or exact_key
+                    continue
                 if exact_key:
                     similarity = 1.0
                 if similarity > best_similarity:
@@ -3481,6 +3505,8 @@ def _canonicalise_requirements_impl(
                     best_similarity = similarity
 
         if best_index is None:
+            if conflicting_key:
+                key = f"{key} | {activity!r}"
             canonical_rows.append(
                 {
                     "requirement_id": _stable_id("req", key),
@@ -3497,6 +3523,7 @@ def _canonicalise_requirements_impl(
                         _stable_id("grp", key),
                     ),
                     "is_atomic": bool(source_row.get("is_atomic")),
+                    **({"b229_context_version": activity.version} if activity else {}),
                     "scoring_parent_occurrence_id": source_row[
                         "parent_occurrence_id"
                     ],
@@ -3768,6 +3795,7 @@ def build_deterministic_keyword_match(
     acronym_map: dict[str, str],
     resume_profile: dict[str, Any] | None,
     raw_resume_text: str = "",
+    include_interpersonal: bool = True,
 ) -> dict[str, list[dict[str, Any]]]:
     """Build conservative zero-cost keyword rows from the complete résumé."""
     evidence_index = build_resume_evidence_index(
@@ -3783,6 +3811,17 @@ def build_deterministic_keyword_match(
             requirement.get("atomic_focus")
             or requirement.get("text")
         )
+        scoped = b229_recognition.evidence_requirement(requirement, include_interpersonal=include_interpersonal)
+        if scoped is not None and requirement_is_score_eligible(requirement) and requirement.get("evidence_eligible") is not False:
+            hit = b229_recognition.resume_witness(scoped, evidence_index, raw_resume_text)
+            if not hit:
+                missing.append({"keyword": focus})
+                continue
+            (label, reason), witness = hit
+            present.append({"keyword": focus, "matched_resume_term": witness["text"],
+                            "match_type": label, "evidence_type": label, "found_in": witness["section"],
+                            "match_reason": reason})
+            continue
         best, similarity, coverage, overlap = _best_resume_evidence(
             requirement,
             "",
@@ -4211,6 +4250,100 @@ def _apply_capability_none_recovery(
         )
 
     return output, audit_rows
+
+def _apply_b229a0_ci_cd_reselection(
+    rows: list[dict[str, Any]], *, evidence_index: list[dict[str, str]],
+    acronym_map: dict[str, str], raw_resume_text: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Repair skill shadowing for the already admitted CI/CD capability only.
+
+    Reuse the exact existing taxonomy Direct decision, not lexical similarity,
+    a new capability mapping, or an aggregation of unrelated evidence. Require
+    a real project/experience bullet in the current document. Never override an
+    applied taxonomy cap or a structured/credential/explicit-only decision.
+    """
+    output = deepcopy(rows)
+    audit = []
+    document = _normalise_basic(raw_resume_text)
+    if not document:
+        return output, audit
+    taxonomy = get_default_taxonomy()
+    capability = taxonomy.by_id().get('devops.ci_cd') or {}
+    if not capability or capability.get('explicit_only'):
+        return output, audit
+    for row in output:
+        old_label = row.get('match_label')
+        original = row.get('evidence') or []
+        if (
+            old_label not in {'weak', 'transferable'}
+            or row.get('capability_id') != 'devops.ci_cd'
+            or row.get('capability_resolution_source') != 'canonical_taxonomy'
+            or row.get('capability_taxonomy_cap_status') != 'not_needed'
+            or row.get('score_eligible') is not True
+            or row.get('evidence_eligible') is not True
+            or row.get('explicit_only_requirement')
+            or row.get('credential_policy')
+            or row.get('is_atomic')
+            or row.get('structured_match_status') != 'not_applicable'
+            or len(original) != 1
+            or not isinstance(original[0], dict)
+            or original[0].get('section') != 'skills'
+        ):
+            continue
+        focus = _clean_text(row.get('atomic_focus') or row.get('text'))
+        candidates = []
+        for item in evidence_index:
+            if item.get('section') not in {'projects', 'experience'}:
+                continue
+            source = str(item.get('source') or '')
+            if not re.fullmatch(r'resume_profile\.(?:projects|experience)\[\d+\]\.bullets\[\d+\]', source):
+                continue
+            if not _evidence_source_is_requirement_compatible(row, item):
+                continue
+            text = str(item.get('text') or '')
+            surface = _normalise_basic(text)
+            if not surface or (' ' + surface + ' ') not in (' ' + document + ' '):
+                continue
+            decision = evaluate_capability_evidence('devops.ci_cd', row, text, taxonomy)
+            if (decision.get('capability_id') != 'devops.ci_cd'
+                or decision.get('label') != 'direct'
+                or decision.get('reason') != 'explicit_ci_cd_automation'):
+                continue
+            coverage, overlap = deterministic_evidence_coverage_metrics(focus, text, acronym_map)
+            # Deterministic tie-break independent of input enumeration.
+            key = (-coverage, -overlap, surface, str(item.get('evidence_id') or ''), source)
+            candidates.append((key, item, decision, coverage, overlap))
+        if not candidates:
+            continue
+        _, item, decision, coverage, overlap = min(candidates, key=lambda c: c[0])
+        selected = deepcopy(item)
+        selected.update(reason='Current-document project or experience bullet independently satisfies the existing CI/CD taxonomy; replaces a weaker skill-only witness.',
+                        capability_evidence_reason=decision['reason'], evidence_similarity=f'{coverage:.3f}')
+        receipt = {
+            'policy_version': 'v312b229a0-ci-cd-single-witness-v1',
+            'status': 'stronger_document_witness_selected',
+            'requirement_id': row.get('requirement_id'),
+            'capability_id': 'devops.ci_cd',
+            'original_match_label': old_label,
+            'original_match_source': row.get('match_source'),
+            'original_evidence_strength': row.get('evidence_strength'),
+            'original_evidence': deepcopy(original),
+            'selected_evidence_id': item.get('evidence_id'),
+            'selected_evidence_source': item.get('source'),
+            'selected_taxonomy_label': 'direct',
+            'taxonomy_reason': decision['reason'],
+            'selected_requirement_coverage': round(coverage, 6),
+            'selected_requirement_overlap_count': overlap,
+            'combined_evidence_rows': False,
+        }
+        row.update(match_label='direct', match_value=MATCH_VALUES['direct'], evidence_strength=5,
+                   evidence=[selected], match_source='b229a0_ci_cd_reselection',
+                   match_coverage=round(coverage, 3), match_overlap_count=overlap,
+                   match_similarity=round(_token_similarity(focus, selected['text'], acronym_map), 3),
+                   b229a0_ci_cd_reselection=receipt)
+        audit.append(deepcopy(receipt))
+    return output, audit
+
 
 def _apply_v312a14_fullstack_candidate(
     rows: list[dict[str, Any]],
@@ -5039,6 +5172,34 @@ def stable_analysis_input_fingerprint(raw_resume_text, raw_jd_text, taxonomy_ver
     return hashlib.sha256("\n---INPUT-PART---\n".join(parts).encode("utf-8")).hexdigest()
 
 
+def _apply_b229_recognition(rows, evidence_index, raw_resume_text, acronym_map):
+    """Arbitrate the scoped rows after taxonomy without changing canonical weights."""
+    for row in rows:
+        spec = b229_recognition.evidence_requirement(row, include_unmarked_data=True)
+        if spec is None or not requirement_is_score_eligible(row) or row.get("evidence_eligible") is False:
+            continue
+        selected = b229_recognition.resume_witnesses(spec, evidence_index, raw_resume_text)
+        previous = row.get("match_label", "none")
+        if selected:
+            (label, reason), witnesses = selected
+            evidence = [{**witness, "reason": reason} for witness in witnesses]
+            text = " ".join(witness["text"] for witness in witnesses)
+            coverage, overlap = deterministic_evidence_coverage_metrics(row["text"], text, acronym_map)
+            similarity = _token_similarity(row["text"], text, acronym_map)
+        else:
+            label, reason = "none", "no_visible_witness_for_requested_activity"
+            evidence, coverage, overlap, similarity = [], 0.0, 0, 0.0
+        for key in ("capability_evidence_reselection", "capability_none_recovery", "capability_taxonomy_cap_reason"):
+            row.pop(key, None)
+        row.update(match_label=label, match_value=MATCH_VALUES[label],
+                   evidence_strength=b229_recognition.EVIDENCE_STRENGTH[label], evidence=evidence,
+                   match_source=spec.version if evidence else "missing", match_coverage=round(coverage, 3),
+                   match_overlap_count=overlap, match_similarity=round(similarity, 3),
+                   b229_recognition={"version": spec.version, "kind": spec.kind, "required_sources": list(spec.sources),
+                                     "previous_label": previous, "result": label, "reason": reason,
+                                     "selected_evidence_id": evidence[0]["evidence_id"] if evidence else None})
+
+
 def build_stable_analysis(
     *,
     jd_profile: dict[str, Any],
@@ -5103,6 +5264,12 @@ def build_stable_analysis(
             acronym_map=canonical["acronym_map"],
         )
     )
+    b229a0_audit = []
+    if _V312A17_RUNTIME_ACTIVE:
+        taxonomy_validated, b229a0_audit = _apply_b229a0_ci_cd_reselection(
+            taxonomy_validated, evidence_index=evidence_index,
+            acronym_map=canonical["acronym_map"], raw_resume_text=raw_resume_text,
+        )
     experimental_audit = []
     if (_V312A14_NATIVE_REPLAY_SCOPE.get() or _V312A17_RUNTIME_ACTIVE) and retrieval_mode_override == "lexical":
         taxonomy_validated, experimental_audit = _apply_v312a14_fullstack_candidate(
@@ -5134,15 +5301,18 @@ def build_stable_analysis(
                 for receipt in experimental_audit
             ]
     technology_database_audit = []
+    application_development_audit = []
     if _V312A17_RUNTIME_ACTIVE:
         from tailoring.technology_database_evidence_v312b219b import apply_policy
         taxonomy_validated, technology_database_audit = apply_policy(
             taxonomy_validated, evidence_index, raw_resume_text,
         )
+        from tailoring.application_development_evidence_v312b219c import apply_policy as apply_development_policy
+        application_development_audit = apply_development_policy(taxonomy_validated, evidence_index, raw_resume_text)
         # Report actual lexical overlap for the newly selected evidence, not
         # the earlier missing/skill-only match's metrics.
         for row in taxonomy_validated:
-            if not row.get('v312b219b_policy_audit'):
+            if not (row.get('v312b219b_policy_audit') or row.get('v312b219c_policy_audit')):
                 continue
             evidence = row.get('evidence') or []
             text = evidence[0]['text'] if evidence else ''
@@ -5154,6 +5324,8 @@ def build_stable_analysis(
             row['match_similarity'] = round(_token_similarity(row['text'], text, canonical['acronym_map']), 3)
             if evidence:
                 evidence[0]['evidence_similarity'] = f'{coverage:.3f}'
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        _apply_b229_recognition(taxonomy_validated, evidence_index, raw_resume_text, canonical["acronym_map"])
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5183,10 +5355,16 @@ def build_stable_analysis(
             "scope": "opt_in_only", "not_a_saved_phase8_receipt": True,
             "selection_count": len(experimental_audit), "audit": experimental_audit,
         }} if _V312A14_NATIVE_REPLAY_SCOPE.get() else {}),
+        **({'native_application_development_policy_v312b219c': application_development_audit}
+           if application_development_audit else {}),
         **({'native_technology_database_policy_v312b219b': {
             'policy_version': 'v312b219b-technology-database-v1',
             'selection_count': len(technology_database_audit),
             'audit': technology_database_audit,
+        }} if _V312A17_RUNTIME_ACTIVE else {}),
+        **({"native_ci_cd_reselection_b229a0": {
+            "policy_version": "v312b229a0-ci-cd-single-witness-v1",
+            "selection_count": len(b229a0_audit), "audit": b229a0_audit,
         }} if _V312A17_RUNTIME_ACTIVE else {}),
         "scoring_version": scoring_version,
         **({"matching_policy_identity": policy_identity,

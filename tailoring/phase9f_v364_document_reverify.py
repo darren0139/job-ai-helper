@@ -54,16 +54,16 @@ def build_frozen_selected_base_document_report(*, baseline_report: dict[str, Any
         text = read_resume_docx(str(path), preserve_complete_text=True)
     if not isinstance(text, str) or not text.strip():
         raise ValueError('Frozen Selected Base DOCX contains no extractable résumé text')
-    # Frozen source selection remains historical. Only the known prior scorer
-    # may cross the B2.15 policy boundary; recompute scope from the exact JD,
-    # never re-label the old rows or reconstruct a different JD.
+    # Keep the frozen source selection historical. Authenticate registered
+    # policy changes against the exact JD before rebuilding current scope.
     from analysis_stability.stable_evidence_scoring import SCORING_VERSION, canonicalise_requirements
     stable = baseline_report.get('stable_analysis') or {}
     expected = stable.get('canonical_requirements')
     scope_refresh = None
     previous_version = str(stable.get('scoring_version') or '')
-    from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, LEGACY
-    if policy_path(previous_version, SCORING_VERSION):
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, changes_jd_scope, LEGACY
+    path = policy_path(previous_version, SCORING_VERSION)
+    if path:
         if (baseline_report.get('raw_jd_text') != jd_text or not isinstance(expected, list)
                 or not expected or any(not isinstance(row, dict) or not row.get('requirement_id') for row in expected)):
             raise ValueError('B2.15 scope refresh requires the exact frozen JD and original requirement rows')
@@ -73,18 +73,31 @@ def build_frozen_selected_base_document_report(*, baseline_report: dict[str, Any
         if stable.get('matching_policy_identity') or stable.get('effective_requirement_scope'):
             raise ValueError('Reviewed candidate scopes cannot be migrated through ordinary verification')
         historical_rows = {row['requirement_id']: row for row in expected}
-        expected = canonicalise_requirements(baseline_report.get('jd_profile') or {}, jd_text)['requirements']
+        jd_profile = baseline_report.get('jd_profile') or {}
+        expected = canonicalise_requirements(jd_profile, jd_text)['requirements']
+        previous_parser = expected
+        scope_changed = changes_jd_scope(path)
+        if scope_changed:
+            from analysis_stability.stable_evidence_scoring import pre_b229_jd_scope
+
+            with pre_b229_jd_scope():
+                previous_parser = canonicalise_requirements(jd_profile, jd_text)['requirements']
         new_ids = [row['requirement_id'] for row in expected]
+        previous_parser_ids = {row['requirement_id'] for row in previous_parser}
         if not new_ids or len(new_ids) != len(set(new_ids)):
             raise ValueError('B2.15 current requirement scope unavailable or ambiguous')
-        if previous_version not in LEGACY and set(new_ids) != set(old_ids):
-            raise ValueError('Scoring-only upgrade changed canonical requirement IDs')
-        if previous_version in LEGACY and not set(new_ids) <= set(old_ids):
+        if previous_version not in LEGACY and previous_parser_ids != set(old_ids):
+            raise ValueError('Prior canonical requirement identities do not reproduce under the authenticated parser')
+        if previous_version in LEGACY and not previous_parser_ids <= set(old_ids):
             raise ValueError('Eligibility upgrade added canonical requirements')
-        geometry = ('text','importance','atomic_group_id','group_weight_fraction')
-        if any(any(historical_rows[row['requirement_id']].get(k) != row.get(k) for k in geometry) for row in expected):
-            raise ValueError('Scoring policy upgrade changed surviving canonical requirement geometry')
-        scope_refresh = {'policy': 'v312b215-jd-eligibility' if previous_version in LEGACY else 'v312b2190-scoring-policy-only', 'previous_scoring_version': previous_version,
+        geometry = ('text', 'importance', 'atomic_group_id', 'group_weight_fraction')
+        if any(any(historical_rows[row['requirement_id']].get(k) != row.get(k) for k in geometry)
+               for row in previous_parser):
+            raise ValueError('Prior canonical requirement geometry does not reproduce')
+        refresh_policy = ('v312b229a1-exact-jd-reparse' if scope_changed else
+                          'v312b215-jd-eligibility' if previous_version in LEGACY else
+                          'v312b2190-scoring-policy-only')
+        scope_refresh = {'policy': refresh_policy, 'previous_scoring_version': previous_version,
             'current_scoring_version': SCORING_VERSION,
             'raw_jd_sha256': hashlib.sha256(jd_text.encode('utf-8')).hexdigest(),
             'previous_count': len(old_ids), 'current_count': len(new_ids),

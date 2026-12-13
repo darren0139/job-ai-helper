@@ -477,6 +477,7 @@ def _show_blueprint_identity(blueprint: dict[str, Any]) -> None:
 def _show_decision(decision: dict[str, Any], *, heading: str) -> None:
     st.write(f"#### {heading}")
     comparison = decision.get("comparison") or {}
+    score_prefix = "Historical " if decision.get("current_scope_status") == "stale" else ""
     decision_label = (
         _clean(decision.get("recommended_tailoring_label"))
         or DECISION_LABELS.get(
@@ -490,19 +491,19 @@ def _show_decision(decision: dict[str, Any], *, heading: str) -> None:
         st.caption(unavailable_score_reason(comparison))
     metrics = st.columns(4)
     metrics[0].metric(
-        "Job Match",
+        score_prefix + "Job Match",
         score_text(score_value(comparison)),
     )
     metrics[1].metric(
-        "Required/Core",
+        score_prefix + "Required/Core",
         score_text(score_value(comparison, "required_core_coverage_score"), "%"),
     )
     metrics[2].metric(
-        "Preferred",
+        score_prefix + "Preferred",
         score_text(score_value(comparison, "preferred_coverage_score"), "%"),
     )
     metrics[3].metric(
-        "Evidence strength",
+        score_prefix + "Evidence strength",
         score_text(score_value(comparison, "evidence_strength_score"), "%"),
     )
     st.caption(
@@ -1151,9 +1152,15 @@ def render_phase9e_blueprint_selection(
     current = generation_context.get("decision")
     # B2.15c: an explicit historical actual-document recheck is distinct from
     # currentness of the source decision. Never unlock generation/approval here.
-    if generation_context.get("status") == "stale" and isinstance(current, dict):
+    if (generation_context.get("status") == "stale" and isinstance(current, dict)
+            and phase9f_d_execution_state(current) is not None):
         from tailoring.phase9f_policy_transition_v312b215c import render_transition_preview
         render_transition_preview(st, application_id=application_id, decision=current)
+        with st.expander("Historical bound decision"):
+            _show_decision(current, heading="Historical bound decision")
+        _render_decision_history(application_id)
+        _render_application_result_history(application_id)
+        return generation_context
     with st.expander("Binding audit details", expanded=False):
         actor_label = st.text_input(
             "Binding actor label",

@@ -13,7 +13,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, B215, LEGACY
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, changes_jd_scope, B215, B229A1, LEGACY
 
 VERSION = 'v312b215c-historical-phase8-preview-v1'
 CURRENT_SCORER = 'stable-evidence-v1.16-phase6d20-v312b215-jd-eligibility-v312a17-fullstack-single-row'
@@ -56,7 +56,7 @@ def _canonical_rows(snapshot: dict) -> dict:
 
 
 def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str) -> dict:
-    """Bounded first release: exact D-bound, removal-only B2.15 handoffs."""
+    """Authenticate the exact JD and the registered route between scoring policies."""
     stable = (decision.get('effective_starting_comparison') or decision.get('comparison') or {}).get('stable_analysis_snapshot') or {}
     path = policy_path(stable.get('scoring_version'), active_scorer)
     _require(path is not None, 'The scoring policy transition is not registered.')
@@ -73,13 +73,33 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
         _require(historical.get(key) == stored.get(key), 'Historical JD scope is not bound: '+key)
     old = _canonical_rows(historical)
     new = _canonical_rows(current_jd)
-    if active_scorer == B215:
+    scope_changed = changes_jd_scope(path)
+    prior_ids = set(new)
+    if scope_changed:
+        from analysis_stability.stable_evidence_scoring import canonicalise_requirements, pre_b229_jd_scope
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+
+        with pre_b229_jd_scope():
+            previous = canonicalise_requirements(historical['jd_profile'], raw)['requirements']
+        fresh = canonicalise_requirements(current_jd['jd_profile'], raw)['requirements']
+        prior_ids = {row['requirement_id'] for row in previous}
+        if stable.get('scoring_version') in LEGACY:
+            _require(prior_ids <= set(old), 'The pre-transition eligibility scope added requirements.')
+        else:
+            _require(prior_ids == set(old), 'The prior JD parser did not reproduce the frozen scope.')
+        geometry = ('text', 'importance', 'atomic_group_id', 'group_weight_fraction')
+        _require(all(all(old[row['requirement_id']].get(key) == row.get(key) for key in geometry) for row in previous),
+                 'The prior JD parser did not reproduce frozen requirement geometry.')
+        _require(canonical_requirement_scope_fingerprint(fresh) == current_jd['canonical_requirement_fingerprint'],
+                 'The current JD parser did not reproduce the proposed scope.')
+    elif active_scorer == B215:
         _require(set(new) < set(old), 'Only a strict removal-only JD eligibility transition is supported.')
     elif stable.get('scoring_version') in LEGACY:
         _require(set(new) <= set(old), 'Only removal-only or unchanged JD scope is supported.')
     else:
         _require(set(new) == set(old), 'A scoring-only upgrade requires identical canonical scope.')
-    _require(all(old[rid] == row for rid, row in new.items()), 'A surviving canonical requirement changed; scope review is required.')
+    if not scope_changed:
+        _require(all(old[rid] == row for rid, row in new.items()), 'A surviving canonical requirement changed; scope review is required.')
     _require(not stable.get('matching_policy_identity') and not stable.get('effective_requirement_scope'), 'Reviewed or custom requirement scopes need separate migration.')
     stable_rows = stable.get('canonical_requirements') or []
     _require(len(stable_rows) == len(old) and sorted(r.get('requirement_id') for r in stable_rows) == sorted(old), 'Historical scoring scope does not match the bound JD.')
@@ -88,7 +108,9 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
             'old_scope_fingerprint': historical['canonical_requirement_fingerprint'],
             'new_scope_fingerprint': current_jd['canonical_requirement_fingerprint'],
             'removed_requirements': [{'requirement_id': rid, 'text': old[rid].get('text'), 'importance': old[rid].get('importance')} for rid in sorted(set(old)-set(new))],
-            'surviving_requirement_ids': sorted(new), 'historical_requirement_ids': sorted(old)}
+            'surviving_requirement_ids': sorted(new), 'historical_requirement_ids': sorted(old),
+            **({'pre_b229_requirement_ids': sorted(prior_ids), 'added_requirement_ids': sorted(set(new) - set(old))}
+               if scope_changed else {})}
 
 
 def authenticate_execution(execution: dict, scope: dict) -> None:
@@ -142,13 +164,16 @@ def build_preview(*, transition: dict, baseline_report: dict, generation: dict, 
         prior_version = previous.get('scoring_version')
         scoring_policy_path = policy_path(transition['old_scorer'], transition['new_scorer']) or ()
         allowed_ids = transition['historical_requirement_ids'] if prior_version in LEGACY else transition['surviving_requirement_ids']
+        if transition.get('pre_b229_requirement_ids') and prior_version in scoring_policy_path and B229A1 in scoring_policy_path:
+            if scoring_policy_path.index(prior_version) < scoring_policy_path.index(B229A1) and prior_version not in LEGACY:
+                allowed_ids = transition['pre_b229_requirement_ids']
         _require((prior_version in scoring_policy_path[:-1] or (transition['old_scorer'] in LEGACY and prior_version in LEGACY)) and sorted(r.get('requirement_id') for r in previous.get('canonical_requirements') or []) == allowed_ids, 'Prior native receipt does not belong to the historical scoring scope: '+key)
     _require(prior['before_stable_analysis'].get('scoring_version') == prior['after_stable_analysis'].get('scoring_version'), 'Prior native receipt mixes scoring versions.')
     stable = baseline_report.get('stable_analysis') or {}
     _require(stable.get('scoring_version') == transition['old_scorer'] and sorted(r.get('requirement_id') for r in stable.get('canonical_requirements') or []) == transition['historical_requirement_ids'], 'Frozen baseline scoring scope does not reproduce.')
     sealed, contract = build_frozen_selected_base_document_report(baseline_report=deepcopy(baseline_report), jd_text=raw, source_artifact=source_artifact)
     refresh = contract.get('scoring_scope_refresh') or {}
-    _require(refresh.get('removed_ids') == [r['requirement_id'] for r in transition['removed_requirements']] and refresh.get('added_ids') == [] and refresh.get('current_count') == transition['current_count'], 'Actual selected-base scoring scope did not reproduce the transition.')
+    _require(refresh.get('removed_ids') == [r['requirement_id'] for r in transition['removed_requirements']] and refresh.get('added_ids') == transition.get('added_requirement_ids', []) and refresh.get('current_count') == transition['current_count'], 'Actual selected-base scoring scope did not reproduce the transition.')
     result = build_phase8_verification(baseline_report=sealed, generation_state=deepcopy(generation), raw_jd_text=raw)
     _require(result.get('comparison_valid') is True, 'Fresh native Phase 8 comparison is not comparable.')
     for key in ('before_stable_analysis', 'after_stable_analysis'):
@@ -219,6 +244,78 @@ def run_transition_preview(application_id: int, generation_id: str, *, _return_m
     return material
 
 
+def describe_requirement_changes(historical: dict, current: dict) -> list[dict]:
+    """Report changed geometry without guessing a lineage for unrelated requirement text."""
+    old, new = _canonical_rows(historical), _canonical_rows(current)
+    remaining_old, remaining_new = set(old) - set(new), set(new) - set(old)
+    pairs = [(rid, rid) for rid in sorted(set(old) & set(new))]
+    old_by_text, new_by_text = {}, {}
+    for rows, remaining, by_text in ((old, remaining_old, old_by_text), (new, remaining_new, new_by_text)):
+        for rid in sorted(remaining):
+            text = " ".join(rows[rid]["text"].split()).casefold()
+            by_text.setdefault(text, []).append(rid)
+    for text in sorted(old_by_text.keys() & new_by_text.keys()):
+        if len(old_by_text[text]) == len(new_by_text[text]) == 1:
+            old_id, new_id = old_by_text[text][0], new_by_text[text][0]
+            pairs.append((old_id, new_id))
+            remaining_old.remove(old_id)
+            remaining_new.remove(new_id)
+    pairs.extend((rid, "") for rid in sorted(remaining_old))
+    pairs.extend(("", rid) for rid in sorted(remaining_new))
+    changes = []
+    fields = ("text", "importance", "atomic_group_id", "group_weight_fraction")
+    for old_id, new_id in pairs:
+        before, after = old.get(old_id, {}), new.get(new_id, {})
+        if old_id == new_id and all(before.get(key) == after.get(key) for key in fields):
+            continue
+        changes.append({
+            "Change": "Modified" if old_id and new_id else "Removed" if old_id else "Added",
+            "Requirement": after.get("text") or before.get("text"),
+            "Previous wording": before["text"] if old_id and new_id and before["text"] != after["text"] else None,
+            "Previous ID": old_id, "Current ID": new_id,
+            "Previous importance": before.get("importance"), "Current importance": after.get("importance"),
+            "Previous parent": before.get("atomic_group_id"), "Current parent": after.get("atomic_group_id"),
+            "Previous weight share": before.get("group_weight_fraction"),
+            "Current weight share": after.get("group_weight_fraction"),
+        })
+    return changes
+
+
+def _render_base_reconfirmation(st, application_id, decision, transition):
+    from database.db_manager import get_application_by_id
+    from database.phase9f_application_confirmation_manager import reconfirm_existing_tailoring_base
+    from database.phase9f_tailoring_execution_manager import prepare_or_reuse_phase9f_tailoring_execution
+
+    key = f"b229e_{application_id}_{decision['decision_fingerprint']}_{transition['new_scope_fingerprint']}_{transition['new_scorer']}"
+    intensity = (decision.get("phase9f_d_execution") or {}).get("confirmed_intensity")
+    if intensity == "reuse":
+        intensity = st.radio("Tailoring intensity for this Base", ["minor", "full"], format_func=str.title, key=key+"_intensity")
+    st.caption("Reconfirm this Base to continue tailoring in the same session. Earlier drafts and verifications remain in history.")
+    reviewed = st.checkbox("I confirm the existing Tailoring Base under the current scoring scope.", key=key+"_ack")
+    if not st.button("Reconfirm existing Tailoring Base", type="primary", disabled=not reviewed, key=key+"_reconfirm"):
+        return
+    try:
+        with st.spinner("Authenticating the same Base and refreshing the binding..."):
+            reconfirm_existing_tailoring_base(
+                application_id, decision_fingerprint=decision["decision_fingerprint"],
+                transition=transition, explicitly_confirmed=reviewed, confirmed_intensity=intensity,
+            )
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        st.error("Reconfirmation withheld: " + str(exc))
+        return
+    try:
+        prepare_or_reuse_phase9f_tailoring_execution(application_id=application_id)
+        message = "Tailoring Base reconfirmed. Continue with the current Phase 9F tailoring controls."
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError, sqlite3.Error) as exc:
+        message = "Tailoring Base reconfirmed. Start Phase 9F preparation from Step 5."
+        st.session_state[f"phase9e_action_error_{application_id}"] = "Phase 9F preparation: " + str(exc)
+    application = get_application_by_id(application_id)
+    st.session_state["latest_report"] = application["report"]
+    st.session_state["resume_filename"] = application["resume_filename"]
+    st.session_state[f"phase9e_flash_{application_id}"] = message
+    st.rerun()
+
+
 def render_transition_preview(st, *, application_id: int, decision: dict) -> None:
     """No automatic scoring and no state promotion on opening a stale application."""
     from analysis_stability.stable_evidence_scoring import SCORING_VERSION
@@ -227,28 +324,68 @@ def render_transition_preview(st, *, application_id: int, decision: dict) -> Non
     from tailoring.phase9f_application_confirmation import PHASE9E_PHASE9F_D_EXACT_BINDING_VERSION
     if decision.get('phase9e_version') != PHASE9E_PHASE9F_D_EXACT_BINDING_VERSION or decision.get('scope_activation_status') != 'active' or decision.get('current_scope_status') != 'stale':
         return
+    from database.tailoring_verification_manager import get_latest_tailoring_verification
+
+    st.subheader("Recover the Tailoring Base binding")
+    source = (decision.get("starting_snapshot") or {}).get("source_identity") or {}
+    st.caption(f"Tailoring Base · {source.get('source_display_name') or source.get('source_type')} · {source.get('source_id') or 'Unavailable'}")
+    st.warning("Binding status: historical. Generation and approval require the current scope.")
+    historical = decision.get("current_jd_snapshot") or {}
     try:
-        transition = classify_transition(decision=decision, current_jd=get_exact_job_description_for_application(application_id) or {}, active_scorer=SCORING_VERSION)
+        current = get_exact_job_description_for_application(application_id) or {}
+        if not current:
+            raise ValueError("The exact linked JD is unavailable.")
+        same_text = historical.get("raw_text") == current.get("raw_text")
+        st.caption("Raw JD unchanged" if same_text else "Raw JD changed")
+        changes = describe_requirement_changes(historical, current)
+        st.caption(f"Canonical requirements: {len(historical['canonical_requirements'])} → {len(current['canonical_requirements'])}")
+        if changes:
+            st.caption("The current canonical scope differs from the scope saved with this binding.")
+            st.dataframe(changes, hide_index=True, width="stretch")
+        elif same_text:
+            st.caption("Canonical scope unchanged. The scoring policy changed.")
+        if not same_text:
+            raise ValueError("This recovery keeps the original exact JD. Review the linked JD before changing the Tailoring Base.")
+        transition = classify_transition(decision=decision, current_jd=current, active_scorer=SCORING_VERSION)
     except (ValueError, KeyError, TypeError, sqlite3.Error) as exc:
-        st.caption('Scoring-policy recheck unavailable: '+str(exc))
+        st.info("Same-Base reconfirmation unavailable: " + str(exc))
         return
-    st.subheader('Phase 8 — Scoring policy transition recheck')
-    st.info('The exact JD is unchanged. Recheck an existing fitted résumé. For supported Full tailoring, explicitly accept the new scoring scope while retaining the original Tailoring Base and documents. Approval remains separate.')
-    st.caption(f"Canonical requirements: {transition['previous_count']} → {transition['current_count']}. No added or modified surviving requirements.")
-    if transition['removed_requirements']:
-        st.dataframe(transition['removed_requirements'], hide_index=True)
-    else:
-        st.caption('Requirement scope unchanged; scoring policy changed.')
+
+    _render_base_reconfirmation(st, application_id, decision, transition)
     try:
-        versions = {str(g['generation_id']): g for g in list_tailoring_generations(application_id)
-            if g.get('status') in {'draft', 'approved'} and g.get('phase9e_decision_fingerprint') == decision.get('decision_fingerprint')
-            and (g.get('fit_result') or {}).get('fit_one_page') is True}
-    except (ValueError, RuntimeError, KeyError, TypeError, sqlite3.Error) as exc:
-        st.warning('Fitted history unavailable: '+str(exc))
+        fitted = [g for g in list_tailoring_generations(application_id)
+                  if (g.get("fit_result") or {}).get("fit_one_page") is True]
+        versions = {}
+        different_binding = missing_docx = missing_receipt = 0
+        for generation in fitted:
+            fit = generation["fit_result"]
+            gid = str(generation["generation_id"])
+            if (generation.get("status") not in {"draft", "approved"}
+                    or generation.get("phase9e_decision_fingerprint") != decision["decision_fingerprint"]):
+                different_binding += 1
+                continue
+            if not Path(fit.get("docx_path") or "").is_file():
+                missing_docx += 1
+                continue
+            prior = get_latest_tailoring_verification(application_id, gid, read_only=True)
+            if prior and prior.get("comparison_valid") is True and (prior.get("document_analysis") or {}).get("final_document_sha256"):
+                versions[gid] = generation
+            else:
+                missing_receipt += 1
+    except (ValueError, RuntimeError, KeyError, TypeError, OSError, sqlite3.Error) as exc:
+        st.warning("Fitted history unavailable: " + str(exc))
         return
+    st.caption(f"Saved one-page fits: {len(fitted)}. Available for policy recheck: {len(versions)}.")
+    if different_binding:
+        st.caption(f"Fits from another binding or archived versions: {different_binding}.")
+    if missing_docx:
+        st.caption(f"Fitted DOCX unavailable: {missing_docx}.")
+    if missing_receipt:
+        st.caption(f"Compatible prior verification unavailable: {missing_receipt}.")
     if not versions:
-        st.info('No fitted historical draft is available for this binding.')
+        st.info("Policy recheck needs a fitted DOCX and its prior verification from this binding. You can reconfirm the Base above.")
         return
+    st.subheader("Recheck a saved fitted résumé")
     gid = st.selectbox('Existing fitted version to recheck', list(versions),
         format_func=lambda value: f"{versions[value]['status'].title()} · {value[:8]}", key=f'b215c_preview_generation_{application_id}')
     from tailoring.phase9f_policy_adoption_v312b215c2 import accept_policy_transition, preview_identity

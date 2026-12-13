@@ -27,10 +27,12 @@ class AdaptiveSkillsV2Tests(unittest.TestCase):
         got=apply_adaptive_skill_selection(_fixture(),mode="preserve_supported")
         self.assertEqual(len(got["skill_priorities"]),45)
         self.assertEqual(got["adaptive_fit_selection"]["source"],"saved_deterministic_skill_ranking")
-    def test_jd_focused_only_matching_capabilities(self):
+    def test_jd_focused_matching_capabilities_then_supported_backfill(self):
         got=apply_adaptive_skill_selection(_fixture(),mode="jd_focused")
-        self.assertEqual(len(got["skill_priorities"]),6)
-        self.assertTrue(all(r["required_match"] or r["preferred_match"] for r in got["skill_priorities"]))
+        self.assertEqual(len(got["skill_priorities"]),8)
+        self.assertTrue(all(r["required_match"] or r["preferred_match"] for r in got["skill_priorities"][:6]))
+        self.assertTrue(all(r["selected_project_support"] and not (r["required_match"] or r["preferred_match"]) for r in got["skill_priorities"][6:]))
+        self.assertEqual(got["adaptive_fit_selection"]["jd_focused_backfill_skill_keys"], ["skill06", "skill07"])
     def test_manual_cannot_create_unsupported_skill(self):
         got=apply_adaptive_skill_selection(_fixture(),mode="manual",selected_keys=["skill12","skill02"])
         self.assertEqual([r["skill_key"] for r in got["skill_priorities"]],["skill02","skill12"])

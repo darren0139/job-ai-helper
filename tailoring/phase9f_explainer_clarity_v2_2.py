@@ -87,8 +87,8 @@ def project_selection_summary(projects: dict[str, Any] | None) -> dict[str, Any]
 def fit_stage_summary(projects: dict[str, Any] | None, fit_result: dict[str, Any] | None) -> dict[str, Any]:
     """Reconstruct fitted bullet COUNTS from the final active reduction receipt.
 
-    Never treat tailored_projects_used as final: it is the fitter's caller input.
-    Unknown reductions, ambiguous names or unverified fitting withhold a claim.
+    Prefer authenticated final DOCX readback. Older receipts can use the
+    conservative reduction-count reconstruction.
     """
     if not isinstance(projects, dict) or not isinstance(fit_result, dict):
         return {'rows': [], 'notice': 'No saved one-page fitting result yet.'}
@@ -97,6 +97,34 @@ def fit_stage_summary(projects: dict[str, Any] | None, fit_result: dict[str, Any
     generated=projects.get('recommended_projects')
     snapshot=fit_result.get('fitting_input_snapshot') or {}
     initial=((snapshot.get('prepared_initial_state') or {}).get('projects') or {}).get('recommended_projects')
+    if fit_result.get('portfolio_quality_b1_final_audit'):
+        from tailoring.portfolio_quality_v312b14 import _docx_authority
+        from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
+
+        if _docx_authority(fit_result) and audit_fitted_portfolio_docx(fit_result).get(
+            'exact_saved_fitted_bullets_match_docx'
+        ) is True:
+            fit_rows = fit_result['tailored_projects_used']['recommended_projects']
+            original = projects.get('adaptive_fit_original_projects') or generated
+            pools = [original, initial, fit_rows]
+            if all(isinstance(pool, list) and all(isinstance(p, dict) for p in pool) for pool in pools):
+                maps = [{_title(p): p for p in pool} for pool in pools]
+                before, start, final = maps
+                unique = all(len(mapping) == len(pool) and '' not in mapping for mapping, pool in zip(maps, pools))
+                if unique and set(final) <= set(start) <= set(before):
+                    compatible = all(len({p['project_id'] for p in (m.get(name, {}) for m in maps)
+                                          if p.get('project_id')}) <= 1 for name in before)
+                    if compatible:
+                        rows = [{
+                            'Project': name,
+                            'Generated draft bullets': len(row.get('draft_bullets') or []),
+                            'Fitter starting bullets': len(start.get(name, {}).get('draft_bullets') or []),
+                            'Final fitted bullets': len(final.get(name, {}).get('draft_bullets') or []),
+                            'Fitted project': 'Yes' if name in final else 'No',
+                        } for name, row in before.items()]
+                        return {'rows': rows, 'notice': 'Final project counts match the saved DOCX readback and file hash.'}
+            return {'rows': [], 'notice': 'The authenticated final project set could not be joined to the recorded starting projects.'}
+        return {'rows': [], 'notice': 'The saved final project audit does not authenticate the current DOCX.'}
     reductions=fit_result.get('remaining_active_reductions')
     if not (isinstance(generated,list) and isinstance(initial,list) and isinstance(reductions,list)
             and all(isinstance(p,dict) for p in generated+initial)

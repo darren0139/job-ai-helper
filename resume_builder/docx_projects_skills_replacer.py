@@ -33,6 +33,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import uuid
 from copy import deepcopy
@@ -62,6 +63,14 @@ from resume_builder.skills_section_compactor import (
     restore_skill_change,
     skill_restoration_quality_gain,
 )
+from resume_builder.adaptive_skill_restoration import (
+    VERSION as ADAPTIVE_RESTORATION_VERSION,
+    ROUND_WIDTH, deferred_skill_changes, skill_fit_receipt,
+    INITIAL_PROBES, MAX_PROBES, MAX_RESTORATION_SECONDS, pack_restoration_candidates,
+    restoration_skill_keys,
+)
+from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout
+from tailoring.adaptive_skill_selection_v2 import _key as _adaptive_skill_key
 from resume_builder.evidence_aware_fitting import (
     PHASE6C_BULLET_FUSION_VERSION,
     PHASE6C_FITTING_VERSION,
@@ -4270,6 +4279,7 @@ def generate_tailored_resume_copy_fit_one_page(
         specifications: list[dict[str, Any]],
         *,
         batch_label: str,
+        deadline: float | None = None,
     ) -> list[dict[str, Any]]:
         if not specifications:
             return []
@@ -4334,7 +4344,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     [
                         prepared["docx_path"]
                         for prepared in uncached
-                    ]
+                    ], **({"deadline": deadline} if deadline is not None else {})
                 )
             )
             conversion_elapsed = time.perf_counter() - conversion_started_at
@@ -5156,12 +5166,34 @@ def generate_tailored_resume_copy_fit_one_page(
     best_render = fitting_render
     restored_change_count = 0
     permanently_rejected_restorations: set[str] = set()
+    selection = (best_skills or {}).get("adaptive_fit_selection") or {}
+    adaptive_restoration = bool(selection.get("rendered_selection_policy_version") and not lock_skills)
+    skills_by_key = {
+        _adaptive_skill_key(row.get("skill_key") or row["skill"]): row
+        for row in (best_skills or {}).get("deterministic_skill_ranking") or []
+    }
+    restoration_shortlist = restoration_skill_keys(best_skills or {}) if adaptive_restoration else set()
+    if adaptive_restoration and allow_skills_compaction and density_max_fill is not None:
+        active_changes.extend(deferred_skill_changes(best_skills))
+    restoration_stop_reason = "density_disabled" if density_max_fill is None else "no_eligible_changes"
+
+    def measure_candidate_layout(rendered, skills_payload):
+        return measure_resume_layout(
+            rendered.get("pdf_path"), rendered.get("docx_path"),
+            skill_categories=[row["category"] for row in (skills_payload or {}).get("skill_lines") or []],
+        )
+
+    best_layout = measure_candidate_layout(best_render, best_skills)
+    restoration_budget = INITIAL_PROBES if adaptive_restoration else FIT_RESTORATION_RENDER_BUDGET
+    restoration_deadline = time.perf_counter() + MAX_RESTORATION_SECONDS if adaptive_restoration else None
 
     while (
         active_changes
         and density_max_fill is not None
+        and optimization_stats["render_budget_used"] < FIT_RENDER_BUDGET
         and optimization_stats["restoration_candidates_rendered"]
-        < FIT_RESTORATION_RENDER_BUDGET
+        < restoration_budget
+        and (restoration_deadline is None or time.perf_counter() < restoration_deadline)
     ):
         candidate_results: list[
             dict[str, Any]
@@ -5180,14 +5212,17 @@ def generate_tailored_resume_copy_fit_one_page(
             dict[str, Any]
         ] = []
 
-        for change_index in (
-            _whole_resume_restorable_change_indices(
-                active_changes
-            )
-        ):
+        restorable_indices = set(_whole_resume_restorable_change_indices(active_changes))
+        if adaptive_restoration:
+            restorable_indices.update(index for index, change in enumerate(active_changes)
+                                      if change.get("section") == "skills")
+        for change_index in sorted(restorable_indices):
             source_change = active_changes[
                 change_index
             ]
+            if adaptive_restoration and source_change.get("section") == "skills":
+                if _adaptive_skill_key(source_change.get("removed_skill")) not in restoration_shortlist:
+                    continue
             change_key = _change_identity(
                 source_change
             )
@@ -5217,6 +5252,11 @@ def generate_tailored_resume_copy_fit_one_page(
                     source_change
                 )
             )
+            layout_estimate = None
+            if adaptive_restoration and source_change.get("section") == "skills":
+                layout_estimate = estimate_skill_line_cost(
+                    best_layout, source_change["category"], source_change["removed_skill"],
+                )
             restoration_prepared.append(
                 {
                     "change_index": change_index,
@@ -5224,6 +5264,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     "projects": restored_projects,
                     "skills": restored_skills,
                     "quality_gain": quality_gain,
+                    "estimated_additional_skill_lines": layout_estimate,
                     "attempt_type": restore_info.get(
                         "change_type",
                         "restore_content",
@@ -5242,16 +5283,34 @@ def generate_tailored_resume_copy_fit_one_page(
 
         restoration_remaining = max(
             0,
-            FIT_RESTORATION_RENDER_BUDGET
+            restoration_budget
             - optimization_stats["restoration_candidates_rendered"],
         )
         restoration_prepared = sorted(
             restoration_prepared,
             key=lambda candidate: (
-                -int(candidate["quality_gain"]),
+                -int(candidate["quality_gain"]) / (1 + 0.12 * (candidate["estimated_additional_skill_lines"] or 0)),
                 int(candidate["change_index"]),
             ),
-        )[:restoration_remaining]
+        )
+        if adaptive_restoration:
+            def restore_from_pack(skills, index):
+                _, restored_skills, ok, _ = _restore_whole_resume_change(best_projects, skills, active_changes[index])
+                return restored_skills, ok
+
+            pack = pack_restoration_candidates(restoration_prepared, best_layout, restore_from_pack)
+            if pack and pack["change_key"] not in permanently_rejected_restorations:
+                restoration_prepared.insert(0, pack)
+            else:
+                # Reserve a probe for horizontal capacity before testing more
+                # project additions that require a new paragraph.
+                zero_line = next((c for c in restoration_prepared
+                                  if c["estimated_additional_skill_lines"] == 0), None)
+                if zero_line:
+                    restoration_prepared.remove(zero_line)
+                    restoration_prepared.insert(0, zero_line)
+        restoration_prepared = restoration_prepared[:min(restoration_remaining, ROUND_WIDTH)
+                                                   if adaptive_restoration else restoration_remaining]
         if not restoration_prepared:
             break
 
@@ -5268,6 +5327,7 @@ def generate_tailored_resume_copy_fit_one_page(
             render_candidates_batch(
                 restoration_prepared,
                 batch_label="restoration_pass",
+                deadline=restoration_deadline,
             )
         )
 
@@ -5280,6 +5340,10 @@ def generate_tailored_resume_copy_fit_one_page(
             ] += 1
 
             if rendered["pdf_path"] is None:
+                entry = rendered["attempt_entry"]
+                entry["restoration_accepted"] = False
+                entry["rejection_reason"] = "Native PDF rendering did not verify this candidate."
+                permanently_rejected_restorations.add(str(prepared["change_key"]))
                 _delete_generated_output(
                     rendered["docx_path"],
                     None,
@@ -5287,6 +5351,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 continue
 
             entry = rendered["attempt_entry"]
+            entry["estimated_additional_skill_lines"] = prepared["estimated_additional_skill_lines"]
             change_key = str(
                 prepared["change_key"]
             )
@@ -5349,6 +5414,18 @@ def generate_tailored_resume_copy_fit_one_page(
                 0.0,
                 candidate_fill - best_fill,
             )
+            candidate_layout = measure_candidate_layout(rendered, prepared["skills"]) if adaptive_restoration else {}
+            before_pages = best_layout.get("pages") or []
+            after_pages = candidate_layout.get("pages") or []
+            if before_pages and after_pages:
+                old, new = before_pages[0], after_pages[0]
+                vertical_change = new["last_text_bottom_pt"] - old["last_text_bottom_pt"]
+                entry["actual_layout_cost"] = {
+                    "text_line_delta": new["line_count"] - old["line_count"],
+                    "last_text_bottom_delta_pt": round(vertical_change, 2),
+                    "remaining_bottom_body_pt": new["unused_bottom_body_pt"],
+                }
+                space_consumed = max(0.0, vertical_change / new["usable_height_pt"])
             restoration_efficiency = (
                 float(prepared["quality_gain"])
                 / max(
@@ -5371,12 +5448,14 @@ def generate_tailored_resume_copy_fit_one_page(
                     "change_index": prepared[
                         "change_index"
                     ],
+                    "change_indices": prepared.get("change_indices", [prepared["change_index"]]),
                     "change_key": change_key,
                     "projects": prepared[
                         "projects"
                     ],
                     "skills": prepared["skills"],
                     "rendered": rendered,
+                    "layout": candidate_layout,
                     "quality_gain": prepared[
                         "quality_gain"
                     ],
@@ -5390,6 +5469,10 @@ def generate_tailored_resume_copy_fit_one_page(
             )
 
         if not candidate_results:
+            restoration_stop_reason = "no_feasible_candidate"
+            if adaptive_restoration:
+                # Try the next eligible candidates after this bounded batch.
+                continue
             break
 
         chosen = max(
@@ -5454,12 +5537,28 @@ def generate_tailored_resume_copy_fit_one_page(
             chosen["skills"]
         )
         best_render = chosen["rendered"]
-        active_changes.pop(
-            int(chosen["change_index"])
-        )
-        restored_change_count += 1
+        best_layout = chosen["layout"]
+        for index in sorted(chosen["change_indices"], reverse=True):
+            active_changes.pop(index)
+        restored_change_count += len(chosen["change_indices"])
+        if adaptive_restoration:
+            restoration_budget = min(MAX_PROBES, restoration_budget + 2)
+        restoration_stop_reason = "no_eligible_changes"
+
+    if restoration_deadline is not None and time.perf_counter() >= restoration_deadline:
+        restoration_stop_reason = "restoration_time_limit_reached"
+    elif optimization_stats["render_budget_used"] >= FIT_RENDER_BUDGET:
+        restoration_stop_reason = "global_render_budget_reached"
+    elif optimization_stats["restoration_candidates_rendered"] >= restoration_budget and any(
+        not adaptive_restoration or change.get("section") != "skills"
+        or _adaptive_skill_key(change.get("removed_skill")) in restoration_shortlist
+        for change in active_changes if _change_identity(change) not in permanently_rejected_restorations
+    ):
+        restoration_stop_reason = "restoration_budget_reached"
 
     fill_metrics = best_render.get("fill_metrics", {}) or {}
+    if not best_layout:
+        best_layout = measure_candidate_layout(best_render, best_skills)
     first_attempt_was_full_fit = (
         len(attempt_logs) == 1
         and not active_changes
@@ -5501,6 +5600,7 @@ def generate_tailored_resume_copy_fit_one_page(
         if str(change.get("section", "projects")) == "skills"
         else _project_reduction_quality_loss(change)
         for change in active_changes
+        if not change.get("initially_deferred")
     )
 
     _fit_log(
@@ -5532,6 +5632,7 @@ def generate_tailored_resume_copy_fit_one_page(
             "estimated_unused_page_ratio"
         ),
         "page_fill_measurement_method": fill_metrics.get("measurement_method"),
+        "layout_geometry": best_layout,
         "page_density_mode": density_mode,
         "density_target_max": density_max_fill,
         "margin_profile": active_margin_profile,
@@ -5548,6 +5649,13 @@ def generate_tailored_resume_copy_fit_one_page(
         ),
         "remaining_quality_loss": remaining_quality_loss,
         "restored_change_count": restored_change_count,
+        "adaptive_restoration_policy_version": ADAPTIVE_RESTORATION_VERSION if adaptive_restoration else None,
+        "skill_fit_receipt": skill_fit_receipt(
+            best_skills or {}, best_projects, attempt_logs,
+            lock_skills=lock_skills, stop_reason=restoration_stop_reason,
+            budget=restoration_budget,
+            used=optimization_stats["restoration_candidates_rendered"],
+        ),
         "remaining_active_reductions": active_changes,
         "permanently_rejected_restoration_count": len(
             permanently_rejected_restorations
@@ -5779,13 +5887,13 @@ def extract_docx_preview_text(docx_path: str | Path) -> str:
 def _find_libreoffice_executable() -> str | None:
     """Find LibreOffice executable on Windows/Linux/Mac."""
 
-    # Prefer the normal Windows install path first.
-    # This avoids accidentally picking soffice.COM from PATH.
+    # The console launcher reliably reports return codes and diagnostics to
+    # headless callers on Windows. Older installations may only have the GUI launcher.
     common_windows_paths = [
-        r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files\LibreOffice\program\soffice.com",
-        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
+        r"C:\Program Files\LibreOffice\program\soffice.exe",
         r"C:\Program Files (x86)\LibreOffice\program\soffice.com",
+        r"C:\Program Files (x86)\LibreOffice\program\soffice.exe",
     ]
 
     for path in common_windows_paths:
@@ -5823,12 +5931,9 @@ def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
     # Give each headless conversion its own LibreOffice profile.
     # This reduces collisions with normal LibreOffice sessions and
     # with the fitter's rapid sequence of conversion attempts.
-    lo_profile_dir = (
-        preview_dir
-        / "lo_profiles"
-        / uuid.uuid4().hex
-    ).resolve()
-    lo_profile_dir.mkdir(parents=True, exist_ok=True)
+    # LibreOffice creates additional nested paths within its profile. Keep
+    # profile paths independent of the possibly deeply nested artifact directory.
+    lo_profile_dir = Path(tempfile.mkdtemp(prefix="jai-lo-")).resolve()
     lo_profile_uri = lo_profile_dir.as_uri()
 
     command = [
@@ -5919,6 +6024,7 @@ def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
 
 def convert_docx_batch_to_pdf_if_possible(
     docx_paths: list[str | Path],
+    *, deadline: float | None = None,
 ) -> tuple[dict[str, Path | None], dict[str, Any]]:
     """
     Convert several DOCX files with one LibreOffice process.
@@ -5988,12 +6094,7 @@ def convert_docx_batch_to_pdf_if_possible(
         except OSError:
             pass
 
-    lo_profile_dir = (
-        preview_dir
-        / "lo_profiles"
-        / uuid.uuid4().hex
-    ).resolve()
-    lo_profile_dir.mkdir(parents=True, exist_ok=True)
+    lo_profile_dir = Path(tempfile.mkdtemp(prefix="jai-lo-")).resolve()
 
     command = [
         soffice,
@@ -6025,6 +6126,9 @@ def convert_docx_batch_to_pdf_if_possible(
             ),
         )
         diagnostics["timeout_seconds"] = timeout_seconds
+        if deadline is not None:
+            timeout_seconds = min(timeout_seconds, max(0.0, deadline - time.perf_counter()))
+            diagnostics["timeout_seconds"] = timeout_seconds
         result = subprocess.run(
             command,
             check=False,
@@ -6060,7 +6164,7 @@ def convert_docx_batch_to_pdf_if_possible(
                 else:
                     pending.append(source_path)
 
-            if not pending:
+            if not pending or (deadline is not None and time.perf_counter() >= deadline):
                 break
             time.sleep(0.1)
 
@@ -6083,7 +6187,7 @@ def convert_docx_batch_to_pdf_if_possible(
         except OSError:
             pass
 
-    if diagnostics["timed_out"]:
+    if diagnostics["timed_out"] or deadline is not None:
         # Do not convert a timed-out batch one file at a time.  The batch did
         # not provide rendered verification, so callers must fail closed.
         return results, diagnostics

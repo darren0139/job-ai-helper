@@ -227,7 +227,7 @@ def apply_fresh_taxonomy_evidence_rediscovery(
     upgrades: list[dict[str, Any]] = []
 
     for row in output:
-        if not isinstance(row, dict):
+        if not isinstance(row, dict) or row.get("b229_recognition"):
             continue
         current_label = str(row.get("match_label") or "none")
         current_rank = _LABEL_ORDER.get(current_label, 0)

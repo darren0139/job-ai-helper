@@ -1,0 +1,288 @@
+"""B2.28h source admission and deterministic move construction."""
+from copy import deepcopy
+import unittest
+
+from tailoring.b228h_candidate_search import propose_complete, signature
+from tailoring.b228h_evidence_pool import screen_pool
+from tailoring.project_section_tailor import build_project_candidate_pool
+from tests.test_b229_recognition import native
+
+
+class CompletePoolTests(unittest.TestCase):
+    def setUp(self):
+        jd = ("Responsibilities\nBuild and support data integration from databases.\n"
+              "Requirements\nFamiliarity with Linux or Unix environments.")
+        old = "Built a customer dashboard with authentication."
+        redundant = "Added accessibility labels and improved dashboard navigation."
+        migration = "Migrated company records from PostgreSQL to a managed database."
+        self.migration = migration
+        profile = {"skills": {"Tools": ["Linux CLI", "C++", "Python"]},
+                   "projects": [{"title": "Customer Portal", "bullets": [old]}]}
+        library = [
+            {"title": "Customer Portal", "category": "project", "description": migration,
+             "tools": ["PostgreSQL"], "skills": ["Database migrations"]},
+            {"title": "Warehouse App", "category": "project",
+             "description": "Ingested historical records from a relational database for reporting.",
+             "skills": ["SQL"], "tools": []},
+        ]
+        self.pool = {"base_profile": profile, "base_sha256": "digest", "library": library,
+                     "projects": build_project_candidate_pool(resume_profile=profile, evidence_items=library)}
+        row = {"title": "Customer Portal", "display_title": "Customer Portal", "project_id": "p",
+               "draft_bullets": [old, redundant], "bullet_evidence_priorities":
+                   [{"bullet_index": i, "bullet_text": text} for i, text in enumerate((old, redundant))]}
+        self.projects = {"recommended_projects": [row]}
+        self.fit = {
+            "tailored_projects_used": self.projects,
+            "tailored_skills_used": {
+                "skill_lines": [{"category": "Programming", "items": ["C++", "Python"]}],
+                "adaptive_fit_selection": {"mode": "balanced", "restoration_eligible_skill_keys": ["C++"]},
+            },
+            "project_header_layout_used": "stacked",
+        }
+        self.normal = native(jd, bullets=[old, redundant], skills=("C++", "Python"))
+        self.base = native(jd, bullets=[old], skills=("Linux CLI", "C++", "Python"))
+        self.settings = {"allow_skills_compaction": True, "max_projects": 2,
+                         "max_bullets_per_project": 3, "minimum_total_skills": 2}
+
+    def test_complete_admission_reaches_literal_base_and_library(self):
+        result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, self.settings)
+        linux = next(row for row in result["skills"] if row["text"] == "Linux CLI")
+        self.assertFalse(linux["previously_shortlisted"])
+        self.assertEqual(linux["admission"], "eligible")
+        self.assertTrue(any(hit["restores_base"] for hit in linux["hits"]))
+        project = next(row for row in result["projects"] if row["title"] == "Warehouse App")
+        self.assertEqual(project["admission"], "eligible_substitution")
+        migration = next(row for row in result["bullets"] if row["text"] == self.migration)
+        self.assertEqual(migration["sources"], ["library"])
+        self.assertTrue(migration["hits"])
+
+    def test_combines_skill_and_bullet_with_unique_ordered_signatures(self):
+        before = deepcopy(self.fit)
+        def propose():
+            return propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, self.settings)
+        candidates, diagnostics = propose()
+        keys = [row["signature"] for row in candidates]
+        self.assertEqual(keys, [row["signature"] for row in propose()[0]])
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertTrue(any(c.get("skill_added") == "Linux CLI" and c.get("bullet_added") == self.migration
+                            for c in candidates))
+        self.assertNotIn(signature(self.projects, self.fit["tailored_skills_used"], "stacked"), keys)
+        self.assertGreaterEqual(diagnostics["cheap_evaluation_count"], len(candidates))
+        self.assertEqual(self.fit, before)
+
+    def test_layout_signal_defers_oversized_moves_without_excluding_sources(self):
+        long = self.migration.rstrip(".") + " for " + ("a report used every day " * 43).strip() + "."
+        self.pool["projects"][0]["evidence_library_evidence"]["bullets"] = [long]
+        def with_space(free):
+            return {**self.fit, "layout_geometry": {"pages": [{"unused_bottom_body_pt": free,
+                "text_above_body_pt": 0, "text_below_body_pt": 0}]}}
+        _, cramped = propose_complete(self.pool, self.projects, with_space(1), self.normal, self.base, self.settings)
+        self.assertGreater(cramped["layout_deferred_candidate_count"], 0)
+        row = next(item for item in cramped["bullets"] if item["text"] == long)
+        self.assertEqual(row["admission"], "eligible")
+        self.assertEqual(row["shortlist_reason"], "deferred_by_current_page_space_estimate")
+        _, roomy = propose_complete(self.pool, self.projects, with_space(180), self.normal, self.base, self.settings)
+        self.assertTrue(next(item for item in roomy["bullets"] if item["text"] == long)["shortlisted"])
+
+    def test_exclusions_and_manual_selection_are_reported(self):
+        result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, {
+            **self.settings, "excluded_skill_keys": ["Linux CLI"],
+            "adaptive_projects_mode": "manual",
+        })
+        self.assertEqual(next(r for r in result["skills"] if r["text"] == "Linux CLI")["admission"],
+                         "user_excluded")
+        self.assertEqual({r["admission"] for r in result["projects"]}, {"projects_locked"})
+
+
+
+class AdaptiveNativeBoundaryTests(unittest.TestCase):
+    def setUp(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.root = Path(work.name)
+        self.analysis = {
+            "scoring_version": "fixture-native-policy", "deterministic_alignment_score": 50,
+            "canonical_requirements": [{"requirement_id": "database", "importance": "core",
+                                        "match_label": "weak", "evidence_strength": 2}],
+        }
+        self.projects = {"recommended_projects": [{"title": "Project Alpha", "draft_bullets": ["Original evidence"]}]}
+        self.skills = {"skill_lines": [{"category": "Tools", "items": ["SQL"]}]}
+        self.fit = self.make_fit("incumbent", self.projects, 3)
+        self.requests = []
+        replacements = {
+            "tailoring.portfolio_quality_v312b14._docx_authority": True,
+            "resume_builder.docx_projects_skills_replacer.count_pdf_pages": 1,
+            "tailoring.phase9f_v361_approval_floor.assess_phase9f_approval_floor": {"ready": True},
+        }
+        for name, value in replacements.items():
+            p = patch(name, return_value=value)
+            p.start()
+            self.addCleanup(p.stop)
+
+    def make_fit(self, name, projects, free):
+        from docx import Document
+
+        doc, pdf = self.root / (name + ".docx"), self.root / (name + ".pdf")
+        document = Document()
+        document.add_paragraph("Tools: SQL")
+        document.save(doc)
+        pdf.write_bytes(name.encode())
+        return {"docx_path": str(doc), "pdf_path": str(pdf), "tailored_projects_used": projects,
+                "tailored_skills_used": self.skills, "project_header_layout_used": "stacked",
+                "layout_geometry": {"pages": [{"unused_bottom_body_pt": free, "text_above_body_pt": 0,
+                                               "text_below_body_pt": 0}]},
+                "candidate_states_rendered": 1, "render_cache_hits": 0}
+
+    def proposal(self, key, evidence):
+        return {"signature": key, "strategy": key, "skills": self.skills, "header_layout": "stacked",
+                "projects": {"recommended_projects": [{"title": "Project Alpha", "draft_bullets": [evidence]}]}}
+
+    def render(self, projects, skills, header):
+        evidence = projects["recommended_projects"][0]["draft_bullets"][0]
+        self.requests.append(evidence)
+        return self.make_fit(evidence, projects, 14 if evidence == "compacted" else 3)
+
+    def verify(self, fit):
+        from hashlib import sha256
+        from pathlib import Path
+
+        evidence = fit["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"][0]
+        after = deepcopy(self.analysis)
+        if evidence == "combined":
+            after["canonical_requirements"][0].update(match_label="direct", evidence_strength=5)
+        return {"comparison_valid": True, "job_match_ab": {"comparable": True},
+                "claim_lineage": {"claim_review_required_count": 0},
+                "application_id": 1, "generation_id": "same",
+                "document_analysis": {"final_document_sha256": sha256(Path(fit["docx_path"]).read_bytes()).hexdigest()},
+                "after_stable_analysis": after, "selected_base_analysis": {"stable_analysis": self.analysis}}
+
+    def bonus(self, verification, fit):
+        return {"status": "verified", "jd_sha256": "same JD", "before_docx_sha256": "base",
+                "after_docx_sha256": verification["document_analysis"]["final_document_sha256"], "lanes": {}}
+
+    def run_review(self, propose, maximum=9, seconds=60):
+        from unittest.mock import patch
+        from tailoring.joint_gap_campaign_b228d5 import review
+
+        def scan(*args):
+            proposals = propose(*args)
+            return proposals, {"constructed_candidate_count": len(proposals), "cheap_evaluation_count": len(proposals)}
+        with patch("tailoring.b228h_candidate_search.propose_complete", side_effect=scan):
+            return review(source_projects=self.projects, incumbent_fit=self.fit, render=self.render, verify=self.verify,
+                          bonus=self.bonus, settings={"joint_screening_mode": "complete",
+                                                     "joint_initial_render_limit": 1,
+                                                     "joint_elapsed_limit_seconds": seconds,
+                                                     "joint_source_pool": {"base_sha256": "base"}},
+                          limit=maximum)
+
+    def test_neutral_compaction_unlocks_same_score_native_improvement_and_reuses_cache(self):
+        def propose(pool, source, fit, *_):
+            neutral = self.proposal("layout", "compacted")
+            if fit is self.fit:
+                return [neutral]
+            return [neutral, self.proposal("joint", "combined")]
+        receipt = self.run_review(propose)
+        self.assertEqual(self.requests, ["compacted", "combined"])
+        self.assertEqual(receipt["neutral_frontiers_explored"], 1)
+        self.assertGreaterEqual(receipt["candidate_cache_hits"], 1)
+        self.assertEqual(receipt["actual_renders"], 2)
+        self.assertEqual(receipt["challenger_native_verifications"], 2)
+        self.assertEqual(receipt["best_feasible"]["signature"], "joint")
+        self.assertEqual(receipt["best_feasible"]["normal_fit_comparison"]["reason"],
+                         "verified_requirement_evidence_gain")
+        self.assertEqual(receipt["probes"][0]["status"], "held")
+
+    def test_progresses_past_equivalent_rounds_with_unexplored_combinations(self):
+        def propose(*_):
+            return [self.proposal(str(i), f"equivalent{i}") for i in range(7)] + [
+                self.proposal("winner", "combined")]
+        receipt = self.run_review(propose, maximum=8)
+        self.assertEqual(receipt["best_feasible"]["signature"], "winner")
+        self.assertEqual(len(self.requests), 8)
+        self.assertEqual(receipt["stop_reason"], "render_budget_exhausted")
+
+    def test_strong_equivalent_base_with_no_gain_avoids_renders_and_db_access(self):
+        from unittest.mock import patch
+
+        self.analysis["deterministic_alignment_score"] = 90
+        self.analysis["canonical_requirements"][0].update(match_label="direct", evidence_strength=5)
+        with patch("sqlite3.connect", side_effect=AssertionError("joint review attempted a database connection")):
+            receipt = self.run_review(lambda *_: [])
+        self.assertEqual(receipt["stop_reason"], "no_promising_candidates")
+        self.assertEqual(receipt["render_requests_used"], 0)
+        self.assertEqual(self.requests, [])
+        self.assertIsNone(receipt["best_feasible"])
+
+    def test_exact_base_readback_recovers_unlisted_visible_skill_and_rejects_wrong_hash(self):
+        from hashlib import sha256
+        from docx import Document
+        from tailoring.b228h_evidence_pool import build_source_pool
+
+        path = self.root / "exact-source.docx"
+        document = Document()
+        document.add_paragraph("Technical Skills")
+        document.add_paragraph("Tools: Linux CLI, SQL")
+        document.save(path)
+        digest = sha256(path.read_bytes()).hexdigest()
+        sources = build_source_pool(base_path=path, base_sha256=digest, resume_profile={}, evidence_items=[])
+        self.assertEqual(sources["base_profile"]["skills"], {"Tools": ["Linux CLI", "SQL"]})
+        with self.assertRaisesRegex(ValueError, "identity_mismatch"):
+            build_source_pool(base_path=path, base_sha256="0" * 64, resume_profile={}, evidence_items=[])
+
+    def test_elapsed_budget_and_foreign_document_are_fail_closed(self):
+        propose = lambda *_: [self.proposal("winner", "combined")]
+        limit = self.run_review(propose, seconds=0)
+        self.assertEqual(limit["stop_reason"], "elapsed_time_budget_exhausted")
+        self.assertEqual(self.requests, [])
+        verified = self.verify
+
+        def foreign(fit):
+            result = verified(fit)
+            if fit is not self.fit:
+                result["generation_id"] = "foreign"
+            return result
+
+        self.verify = foreign
+        rejected = self.run_review(propose)
+        self.assertEqual(rejected["stop_reason"], "verification_or_artifact_integrity_failure")
+        self.assertIsNone(rejected["best_feasible"])
+        self.assertEqual(rejected["status"], "hold_incumbent")
+
+
+class JointSettingsTests(unittest.TestCase):
+    def test_legacy_settings_keep_old_fingerprint_inputs_and_opt_in_is_bounded(self):
+        from database.phase9f_tailoring_execution_manager import _canonical_fit_settings
+        from tailoring.b228h_settings import joint_budget
+
+        legacy = _canonical_fit_settings({"joint_optimization_effort": "thorough"})
+        self.assertNotIn("joint_screening_mode", legacy)
+        self.assertNotIn("joint_max_render_limit", legacy)
+        self.assertEqual(joint_budget("thorough"), (15, 15, None))
+        self.assertEqual(joint_budget("fast", complete=True), (0, 0, None))
+        for effort, limits in (("balanced", (9, 20)), ("thorough", (15, 50)), ("extended", (50, 200))):
+            settings = _canonical_fit_settings({"joint_optimization_effort": effort, "joint_screening_mode": "complete"})
+            self.assertEqual((settings["joint_initial_render_limit"], settings["joint_max_render_limit"]), limits)
+            self.assertEqual(settings, _canonical_fit_settings(settings))
+        custom = _canonical_fit_settings({"joint_optimization_effort": "custom", "joint_custom_render_limit": 30})
+        self.assertEqual(custom["joint_max_render_limit"], 30)
+        with self.assertRaisesRegex(ValueError, "integer"):
+            joint_budget("custom", custom_limit=True)
+        with self.assertRaises(ValueError):
+            joint_budget("custom", custom_limit=201)
+
+    def test_recorded_settings_read_without_touching_stored_generation(self):
+        from tailoring.phase9f_working_settings_v312b214 import saved_settings, widget_values
+
+        generation = {"generation_settings": {"phase9f_f_normal_lifecycle": {"fit": {"settings": {
+            "joint_optimization_effort": "custom", "joint_screening_mode": "complete",
+            "joint_custom_render_limit": 30}}}}}
+        before = deepcopy(generation)
+        values = widget_values(saved_settings(generation))
+        self.assertEqual(values, {"b228_joint_effort": "custom", "b228_joint_complete": True,
+                                  "b228_joint_custom_limit": 30})
+        self.assertEqual(generation, before)
+

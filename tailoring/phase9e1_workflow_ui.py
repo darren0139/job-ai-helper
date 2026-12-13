@@ -124,8 +124,8 @@ def _stale_scope_guidance(decision: dict[str, Any]) -> str:
             "The scoring policy changed. The exact JD scope is unchanged;",
             "The application's canonical JD scope changed. The exact JD text is unchanged;",
         )):
-            return ("Review the current scoring scope in Tailoring Base. "
-                    "Recheck the existing fitted résumé if eligible, or follow the explicit reconfirmation guidance." + hold)
+            return ("In Tailoring Base, review the scope changes and select Reconfirm existing Tailoring Base. "
+                    "Recheck the existing fitted résumé if eligible, using its separate action." + hold)
         if reason.startswith("Accepted scoring policy transition is unavailable:"):
             return ("Review the saved scoring-policy acceptance diagnostics in Tailoring Base. "
                     "Resolve the verification issue before continuing." + hold)
@@ -642,7 +642,7 @@ def render_application_workflow_overview(
 
     # A loaded historical draft must not override the actual currentness gate.
     if (decision or {}).get("current_scope_status") == "stale":
-        overview["next_action"] = "Review the scoring policy transition or reconfirm the changed scope in Tailoring Base before approval or generation."
+        overview["next_action"] = _stale_scope_guidance(decision)
     elif (decision or {}).get("scoring_policy_transition") and isinstance(working_generation, dict):
         overview["next_action"] = "Review the current Phase 8 verification of the existing fitted draft before explicit approval; regenerate only if changes are desired."
     st.subheader("Workflow status")

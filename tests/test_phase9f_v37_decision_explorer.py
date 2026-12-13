@@ -148,7 +148,7 @@ class DecisionExplorer(unittest.TestCase):
         self.assertIn('##### Evidence Library', rendered)
         self.assertIn(bullet, rendered)
         self.assertIn('Added Python unit tests.', rendered)
-        self.assertIn('Optimized alternative 31', rendered)
+        self.assertIn('Further optimization candidate 31', rendered)
         self.assertEqual(rendered.count('Native per-bullet impact is unknown'), 1)
         self.assertNotIn('A/B', rendered)
 

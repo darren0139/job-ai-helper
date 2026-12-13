@@ -138,7 +138,8 @@ class SettingsTests(unittest.TestCase):
         app=(ROOT/'app.py').read_text(encoding='utf-8')
         self.assertEqual(app.count('requested_mode=_b214_requested_optimizer'),3)
         self.assertLess(app.index('_b214_requested_optimizer = configured_mode'),app.index('normal_fit = run_phase9f_normal_fit('))
-        self.assertEqual(app.count('_b214_settings_widget(st, current_application_id,'),22)
+        self.assertEqual(app.count('_b214_settings_widget(st, current_application_id,'),23)
+        self.assertIn('"review_joint_skill_bullet_refinement": review_joint_skills', app)
 
 try:
     from streamlit.testing.v1 import AppTest
