@@ -475,6 +475,9 @@ def init_application_tracking_schema() -> None:
             _migrate_v1_tracking(cursor, now)
         else:
             _create_v2_schema(cursor)
+        # Additive, idempotent upgrade for existing V1/V2 databases.
+        if "archived_at" not in _columns(cursor, "tracked_jobs"):
+            cursor.execute("ALTER TABLE tracked_jobs ADD COLUMN archived_at TEXT")
         _sync_application_sessions(cursor, now)
         _ensure_tracking_rows(cursor, now)
         _repair_lifecycle_invariants(cursor, now)
@@ -483,7 +486,7 @@ def init_application_tracking_schema() -> None:
         connection.close()
 
 
-def list_application_tracking_rows() -> list[dict[str, Any]]:
+def list_application_tracking_rows(*, archived: bool = False) -> list[dict[str, Any]]:
     init_application_tracking_schema()
     connection = _connect()
     try:
@@ -499,6 +502,7 @@ def list_application_tracking_rows() -> list[dict[str, Any]]:
                 jobs.job_description,
                 jobs.overall_score,
                 jobs.source_type,
+                jobs.archived_at,
                 tracking.applied,
                 tracking.applied_at,
                 tracking.status,
@@ -510,10 +514,12 @@ def list_application_tracking_rows() -> list[dict[str, Any]]:
             FROM tracked_jobs AS jobs
             JOIN application_tracking AS tracking
               ON tracking.tracked_job_id = jobs.id
+            WHERE (jobs.archived_at IS NOT NULL) = ?
             ORDER BY
                 COALESCE(tracking.applied_at, jobs.created_at) DESC,
                 jobs.id DESC
-            """
+            """,
+            (int(archived),),
         ).fetchall()
         return [dict(row) for row in rows]
     finally:
@@ -803,6 +809,62 @@ def update_application_tracking(
             (resolved_id,),
         ).fetchone()
         return dict(row) if row else {}
+    finally:
+        connection.close()
+
+
+def manage_tracked_jobs(
+    tracked_job_ids: Iterable[int],
+    *,
+    action: str,
+    expected_archived: bool = False,
+) -> int:
+    """Atomically archive, restore, or delete manual jobs by tracker identity.
+
+    Archive retains linked rows so automatic session synchronization cannot
+    recreate them. Full Application Session deletion remains a separate action.
+    """
+    if action not in {"archive", "restore", "delete_manual"}:
+        raise ValueError("Unknown tracker management action.")
+    if (action == "archive" and expected_archived) or (
+        action == "restore" and not expected_archived
+    ):
+        raise ValueError("Invalid archive state for this action.")
+    ids = list(dict.fromkeys(tracked_job_ids))
+    if not ids or any(type(value) is not int or value <= 0 for value in ids):
+        raise ValueError("Select one or more valid tracked jobs.")
+    init_application_tracking_schema()
+    connection = _connect()
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        cursor = connection.cursor()
+        for job_id in ids:
+            row = cursor.execute(
+                "SELECT application_id, source_type, archived_at "
+                "FROM tracked_jobs WHERE id = ?", (job_id,),
+            ).fetchone()
+            if row is None or (row[2] is not None) != expected_archived:
+                raise ValueError("Tracker selection changed. Refresh and select again.")
+            if action == "delete_manual" and (
+                row[0] is not None or row[1] != "manual"
+            ):
+                raise ValueError(
+                    "Permanent tracker deletion is only for manual jobs. "
+                    "Archive linked jobs or delete their entire Application Session."
+                )
+        archived_at = _now() if action == "archive" else None
+        for job_id in ids:
+            if action == "delete_manual":
+                cursor.execute("DELETE FROM application_status_history WHERE tracked_job_id = ?", (job_id,))
+                cursor.execute("DELETE FROM application_tracking WHERE tracked_job_id = ?", (job_id,))
+                cursor.execute("DELETE FROM tracked_jobs WHERE id = ?", (job_id,))
+            else:
+                cursor.execute("UPDATE tracked_jobs SET archived_at = ? WHERE id = ?", (archived_at, job_id))
+        connection.commit()
+        return len(ids)
+    except Exception:
+        connection.rollback()
+        raise
     finally:
         connection.close()
 

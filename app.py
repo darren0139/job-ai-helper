@@ -2409,6 +2409,76 @@ CATEGORY_OPTIONS = [
 
 
 
+def _delete_application_session_from_ui(app_id: int, delete_local_files: bool) -> str:
+    """Shared full-session deletion; preserve existing cleanup order and scope."""
+    # Remove only this session's link to the canonical JD.
+    # Delete shared SQLite/Chroma data only when no sessions remain.
+    try:
+        unlink_result = unlink_job_description_from_application(app_id)
+        if unlink_result.get("deleted_canonical_job"):
+            delete_job_description_from_chroma(
+                unlink_result.get("job_description_id"),
+                canonical_jd_id=unlink_result.get("canonical_jd_id"),
+            )
+    except Exception:
+        # Deleting the application session should still work even if RAG cleanup fails.
+        pass
+
+    delete_application_analysis_versions(
+        app_id
+    )
+    delete_application_tailoring_verifications(
+        app_id
+    )
+    delete_application_evidence_opportunities(
+        app_id
+    )
+    delete_application_generation_control(
+        app_id
+    )
+    delete_application_tailoring_generations(
+        app_id
+    )
+    delete_phase9f_tailoring_execution(app_id)
+    delete_phase9f_application_execution(app_id)
+    delete_phase9f_application_confirmation(app_id)
+    delete_application_blueprint_decisions(
+        app_id
+    )
+    delete_application_resume_results(app_id)
+    delete_application_cover_letters(app_id)
+    delete_application_tracking(app_id)
+    delete_application_session(app_id)
+
+    cleanup_summary = {}
+    if delete_local_files:
+        cleanup_summary = cleanup_application_resume_files(
+            app_id,
+            delete_saved_resume=True,
+            delete_generated_outputs=True,
+            delete_libreoffice_profiles=True,
+        )
+
+    if st.session_state.get("current_application_id") == app_id:
+        reset_current_application()
+
+    st.session_state.pop("pending_delete_application_id", None)
+
+    deleted_count = int(
+        cleanup_summary.get("deleted_file_count", 0)
+    )
+    if delete_local_files:
+        message = (
+            "Session deleted. "
+            f"Removed {deleted_count} local résumé file(s)."
+        )
+    else:
+        message = (
+            "Session deleted. Local résumé files were kept."
+        )
+    return message
+
+
 active_score_projection = None  # B2.16c: ephemeral display only; never session or DB authority.
 with st.sidebar:
     with st.expander("Capture", expanded=False):
@@ -2704,71 +2774,9 @@ with st.sidebar:
 
                     with confirm_col:
                         if st.button("Confirm", key=f"confirm_delete_{app_id}", width="stretch"):
-                            # Remove only this session's link to the canonical JD.
-                            # Delete shared SQLite/Chroma data only when no sessions remain.
-                            try:
-                                unlink_result = unlink_job_description_from_application(app_id)
-                                if unlink_result.get("deleted_canonical_job"):
-                                    delete_job_description_from_chroma(
-                                        unlink_result.get("job_description_id"),
-                                        canonical_jd_id=unlink_result.get("canonical_jd_id"),
-                                    )
-                            except Exception:
-                                # Deleting the application session should still work even if RAG cleanup fails.
-                                pass
-
-                            delete_application_analysis_versions(
-                                app_id
+                            st.session_state["flash_message"] = _delete_application_session_from_ui(
+                                app_id, delete_local_files
                             )
-                            delete_application_tailoring_verifications(
-                                app_id
-                            )
-                            delete_application_evidence_opportunities(
-                                app_id
-                            )
-                            delete_application_generation_control(
-                                app_id
-                            )
-                            delete_application_tailoring_generations(
-                                app_id
-                            )
-                            delete_phase9f_tailoring_execution(app_id)
-                            delete_phase9f_application_execution(app_id)
-                            delete_phase9f_application_confirmation(app_id)
-                            delete_application_blueprint_decisions(
-                                app_id
-                            )
-                            delete_application_resume_results(app_id)
-                            delete_application_cover_letters(app_id)
-                            delete_application_tracking(app_id)
-                            delete_application_session(app_id)
-
-                            cleanup_summary = {}
-                            if delete_local_files:
-                                cleanup_summary = cleanup_application_resume_files(
-                                    app_id,
-                                    delete_saved_resume=True,
-                                    delete_generated_outputs=True,
-                                    delete_libreoffice_profiles=True,
-                                )
-
-                            if current_application_id == app_id:
-                                reset_current_application()
-
-                            st.session_state.pop("pending_delete_application_id", None)
-
-                            deleted_count = int(
-                                cleanup_summary.get("deleted_file_count", 0)
-                            )
-                            if delete_local_files:
-                                st.session_state["flash_message"] = (
-                                    "Session deleted. "
-                                    f"Removed {deleted_count} local résumé file(s)."
-                                )
-                            else:
-                                st.session_state["flash_message"] = (
-                                    "Session deleted. Local résumé files were kept."
-                                )
 
                             st.rerun()
 
@@ -2843,7 +2851,7 @@ if page == "Tailor Resume":
     render_phase9f_jd_intake()
 
 elif page == "Application Tracker":
-    render_application_tracker()
+    render_application_tracker(delete_session=_delete_application_session_from_ui)
 
 elif page == "Application Sessions":
     st.header("Application workflow")

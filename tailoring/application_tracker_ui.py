@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any
+from typing import Any, Callable
 
 import altair as alt
 import pandas as pd
@@ -13,6 +13,7 @@ from database.application_tracking_manager import (
     add_manual_tracked_job,
     list_application_status_history,
     list_application_tracking_rows,
+    manage_tracked_jobs,
     normalise_status,
     status_label,
     update_application_tracking,
@@ -206,150 +207,107 @@ def _persist_editor_frame(frame: pd.DataFrame) -> int:
     return updated
 
 
-def _render_tracker_tab(rows: list[dict[str, Any]]) -> pd.DataFrame:
-    st.caption(
-        "Application Sessions and manually added jobs share one tracker. "
-        "Applied and completed dates are editable, so older applications can "
-        "be backfilled accurately."
-    )
-
+def _render_tracker_tab(rows, *, all_rows, delete_session=None, proposed_filters=None):
+    st.caption("Select jobs directly in the table. Filters affect selection and table editing only; analytics and Excel include all active jobs.")
     original = tracker_rows_to_dataframe(rows)
-    if original.empty:
-        st.info("No tracked jobs yet. Add one in **Add Job / JD**.")
-        return original
-
-    visible_columns = [
-        "tracked_job_id",
-        "application_id",
-        "company",
-        "job_title",
-        "location",
-        "overall_score",
-        "applied",
-        "applied_at",
-        "status",
-        "completed",
-        "completed_at",
-        "notes",
-        "job_url",
-        "source_type",
-    ]
-    editor_frame = original[visible_columns].copy()
-
-    edited = st.data_editor(
-        editor_frame,
-        column_config={
-            "tracked_job_id": None,
-            "application_id": st.column_config.NumberColumn(
-                "Application ID",
-                format="%d",
-            ),
-            "company": st.column_config.TextColumn("Company"),
-            "job_title": st.column_config.TextColumn("Role"),
-            "location": st.column_config.TextColumn("Location"),
-            "overall_score": st.column_config.NumberColumn(
-                "Match Score",
-                format="%d",
-            ),
-            "applied": st.column_config.CheckboxColumn("Applied"),
-            "applied_at": st.column_config.DateColumn(
-                "Applied Date",
-                format="DD MMM YYYY",
-                help=(
-                    "If Applied is checked and this is blank, saving defaults "
-                    "it to today. You can always choose an earlier date."
-                ),
-            ),
-            "status": st.column_config.SelectboxColumn(
-                "Status",
-                options=DISPLAY_STATUS_OPTIONS,
-                required=True,
-            ),
-            "completed": st.column_config.CheckboxColumn("Complete"),
-            "completed_at": st.column_config.DateColumn(
-                "Completed Date",
-                format="DD MMM YYYY",
-            ),
-            "notes": st.column_config.TextColumn("Notes"),
-            "job_url": st.column_config.LinkColumn("Job URL"),
-            "source_type": st.column_config.TextColumn("Source"),
-        },
-        disabled=[
-            "application_id",
-            "company",
-            "job_title",
-            "location",
-            "overall_score",
-            "job_url",
-            "source_type",
-        ],
-        hide_index=True,
-        width="stretch",
-        key="application_tracker_editor_v2",
-    )
-
-    effective_edited = normalise_tracker_editor_lifecycle(
-        editor_frame,
-        edited,
-    )
-    lifecycle_adjusted = tracker_has_unsaved_changes(
-        edited,
-        effective_edited,
-    )
-    changed = tracker_has_unsaved_changes(editor_frame, effective_edited)
-    if lifecycle_adjusted:
-        st.caption(
-            "Lifecycle preview normalized automatically: checking Applied promotes "
-            "Not Applied to Applied, while advanced statuses remain applied. "
-            "Save Changes to persist the normalized row."
+    selected = []
+    changed = False
+    effective_edited = original
+    if not rows:
+        st.info("No jobs match the current filters.")
+    else:
+        frame = original.copy()
+        created = {int(r["tracked_job_id"]): _to_date(r.get("created_at")) for r in rows}
+        frame.insert(1, "created_date", frame["tracked_job_id"].map(created))
+        seed = _selection_seed(rows, False)
+        frame.insert(0, "select_job", frame["tracked_job_id"].isin(seed))
+        edited = st.data_editor(
+            frame,
+            column_config={
+                "select_job": st.column_config.CheckboxColumn("Select", default=False, required=True, help="Select for archive or deletion; nothing is deleted until confirmed."),
+                "tracked_job_id": None,
+                "created_date": st.column_config.DateColumn("Created Date", format="DD MMM YYYY"),
+                "application_id": st.column_config.NumberColumn("Application ID", format="%d"),
+                "company": st.column_config.TextColumn("Company"),
+                "job_title": st.column_config.TextColumn("Role"),
+                "location": st.column_config.TextColumn("Location"),
+                "overall_score": st.column_config.NumberColumn("Match Score", format="%d"),
+                "applied": st.column_config.CheckboxColumn("Applied"),
+                "applied_at": st.column_config.DateColumn("Applied Date", format="DD MMM YYYY", help="If Applied is checked and this is blank, saving defaults it to today."),
+                "status": st.column_config.SelectboxColumn("Status", options=DISPLAY_STATUS_OPTIONS, required=True),
+                "completed": st.column_config.CheckboxColumn("Complete"),
+                "completed_at": st.column_config.DateColumn("Completed Date", format="DD MMM YYYY"),
+                "notes": st.column_config.TextColumn("Notes"),
+                "job_url": st.column_config.LinkColumn("Job URL"),
+                "source_type": st.column_config.TextColumn("Source"),
+            },
+            column_order=["select_job", "application_id", "company", "job_title", "created_date", "location", "overall_score", "applied", "applied_at", "status", "completed", "completed_at", "notes", "job_url", "source_type"],
+            disabled=["tracked_job_id", "created_date", "application_id", "company", "job_title", "location", "overall_score", "job_url", "source_type"],
+            num_rows="fixed", hide_index=True, width="stretch", key=_tracker_editor_key(rows, False),
         )
+        selected, edited = _selection_from_editor(original, edited.drop(columns=["created_date"]))
+        effective_edited = normalise_tracker_editor_lifecycle(original, edited)
+        if tracker_has_unsaved_changes(edited, effective_edited):
+            st.caption("Lifecycle preview normalized automatically. Save Changes to persist it.")
+        changed = tracker_has_unsaved_changes(original, effective_edited)
+    # Filter application and selection-reset operations never silently discard unsaved edits.
+    if proposed_filters is not None:
+        if changed:
+            st.warning("Save Tracker changes before applying or resetting filters. Current filters are unchanged.")
+        else:
+            try:
+                _filter_tracker_rows(all_rows, **proposed_filters)
+            except ValueError as exc:
+                st.error(str(exc))
+            else:
+                st.session_state["tracker_filters_v12"] = proposed_filters
+                st.session_state["tracker_filter_epoch_v12"] = st.session_state.get("tracker_filter_epoch_v12", 0) + 1
+                _reset_tracker_selection(False)
+                _reset_tracker_selection(True)
+                st.rerun()
+    _selection_buttons(rows, selected, archived=False, disabled=changed)
     save_col, export_col = st.columns(2)
-
     with save_col:
-        if st.button(
-            "Save Changes",
-            type="primary",
-            width="stretch",
-            disabled=not changed,
-        ):
-            count = _persist_editor_frame(effective_edited)
-            st.session_state["application_tracker_flash"] = (
-                f"Saved {count} tracked job row(s)."
-            )
+        if st.button("Save Changes", type="primary", width="stretch", disabled=not changed):
+            count = _persist_editor_frame(_changed_tracker_rows(original, effective_edited))
+            st.session_state["application_tracker_flash"] = f"Saved {count} tracked job row(s)."
+            _reset_tracker_selection(False)
             st.rerun()
-
     with export_col:
-        persisted_rows = rows
-        history = list_application_status_history(
-            [int(row["tracked_job_id"]) for row in persisted_rows]
-        )
-        workbook = build_application_tracker_workbook(
-            persisted_rows,
-            history,
-        )
-        st.download_button(
-            "Export Excel",
-            data=workbook,
-            file_name="job_application_tracker.xlsx",
-            mime=(
-                "application/vnd.openxmlformats-officedocument."
-                "spreadsheetml.sheet"
-            ),
-            width="stretch",
-            disabled=changed,
-            help=(
-                "Save table edits first so SQLite, charts, and Excel export "
-                "all use the same persisted data."
-            ),
-        )
-
+        history = list_application_status_history([int(r["tracked_job_id"]) for r in all_rows])
+        workbook = build_application_tracker_workbook(all_rows, history)
+        st.download_button("Export Excel", data=workbook, file_name="job_application_tracker.xlsx", mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch", disabled=changed, help="Exports all active jobs, not just filtered rows. Save changes first.")
     if changed:
-        st.info(
-            "Analytics reflects the effective unsaved tracker edits below. "
-            "Save Changes before exporting so SQLite and Excel stay in sync."
-        )
+        st.info("Save table edits before changing filters, bulk selection, exporting or managing jobs. Analytics includes the effective unsaved edits.")
+    _render_tracker_management(rows, archived=False, disabled=changed, delete_session=delete_session, selected_ids=selected)
+    return _merge_tracker_preview(all_rows, effective_edited), changed
 
-    return effective_edited
+
+def _changed_tracker_rows(original, edited):
+    if original.empty:
+        return edited.copy()
+    baseline = original.set_index("tracked_job_id", drop=False)
+    changed = []
+    for _, row in edited.iterrows():
+        job_id = int(row["tracked_job_id"])
+        if tracker_has_unsaved_changes(baseline.loc[[job_id]].reset_index(drop=True), edited.loc[edited["tracked_job_id"] == job_id].reset_index(drop=True)):
+            changed.append(job_id)
+    return edited[edited["tracked_job_id"].isin(changed)]
+
+
+def _render_archived_tracker(rows, *, disabled, delete_session):
+    if not rows:
+        st.info("No archived jobs match the current filters.")
+        return
+    original = tracker_rows_to_dataframe(rows)
+    frame = original[["tracked_job_id", "application_id", "company", "job_title", "status", "applied_at", "notes"]].copy()
+    created = {int(r["tracked_job_id"]): _to_date(r.get("created_at")) for r in rows}
+    frame["created_date"] = frame["tracked_job_id"].map(created)
+    frame.insert(0, "select_job", frame["tracked_job_id"].isin(_selection_seed(rows, True)))
+    edited = st.data_editor(frame, column_config={"select_job": st.column_config.CheckboxColumn("Select", default=False, required=True), "tracked_job_id": None, "created_date": st.column_config.DateColumn("Created Date", format="DD MMM YYYY")}, disabled=[c for c in frame.columns if c != "select_job"] + (["select_job"] if disabled else []), num_rows="fixed", hide_index=True, width="stretch", key=_tracker_editor_key(rows, True))
+    selected, _ = _selection_from_editor(frame.drop(columns=["select_job"]), edited)
+    _selection_buttons(rows, selected, archived=True, disabled=disabled)
+    _render_tracker_management(rows, archived=True, disabled=disabled, delete_session=delete_session, selected_ids=selected)
 
 
 def _render_add_job_tab() -> None:
@@ -782,30 +740,312 @@ def _render_analytics_tab(
         st.altair_chart(history_chart, width="stretch")
 
 
-def render_application_tracker() -> None:
-    st.header("Application Tracker")
-    st.caption(
-        "Track real-world job applications independently from résumé preparation. "
-        "SQLite remains the source of truth for the table, analytics, and Excel export."
-    )
+def _tracker_rows_key(rows: list[dict[str, Any]]) -> str:
+    # Streamlit data_editor changes are positional: never replay an old edit
+    # on another job after rows have been removed, restored or reordered.
+    import hashlib
 
+    ordered_ids = ",".join(str(int(row["tracked_job_id"])) for row in rows)
+    return hashlib.sha256(ordered_ids.encode("ascii")).hexdigest()[:20]
+
+
+# V1.2: UI-only filtering and identity-bound management.
+_TRACKER_DATE_FIELDS = {"Created Date": "created_at", "Applied Date": "applied_at", "Completed Date": "completed_at", "Last Updated": "updated_at"}
+_TRACKER_AGE_OPTIONS = ("All dates", "Older than 7 days", "Older than 14 days", "Older than 30 days", "Older than 60 days", "Older than 90 days", "Older than 180 days", "Older than 365 days", "Before", "After", "Between")
+
+
+def _filter_tracker_rows(rows, *, search="", date_field="Created Date", period="All dates",
+                         start=None, end=None, statuses=(), source="All sources",
+                         score_min=0, score_max=100, include_unscored=True, today=None):
+    from datetime import timedelta
+    if date_field not in _TRACKER_DATE_FIELDS or period not in _TRACKER_AGE_OPTIONS:
+        raise ValueError("Invalid date filter.")
+    if source not in ("All sources", "Manual", "Application Session") or not 0 <= score_min <= score_max <= 100:
+        raise ValueError("Invalid source or match-score range.")
+    if period in ("Before", "After", "Between") and start is None:
+        raise ValueError("Choose a date.")
+    if period == "Between" and (end is None or start > end):
+        raise ValueError("Choose an ordered date range.")
+    today = today or date.today()
+    terms = str(search).casefold().split()
+    wanted_statuses = {normalise_status(value) for value in statuses}
+    result = []
+    for row in rows:
+        haystack = " ".join(str(row.get(k) or "") for k in ("application_id", "tracked_job_id", "company", "job_title")).casefold()
+        if not all(term in haystack for term in terms):
+            continue
+        if wanted_statuses and normalise_status(row.get("status")) not in wanted_statuses:
+            continue
+        if source != "All sources" and row.get("source_type") != {"Manual": "manual", "Application Session": "application_session"}[source]:
+            continue
+        score = row.get("overall_score")
+        if score is None or pd.isna(score):
+            if not include_unscored:
+                continue
+        elif not score_min <= float(score) <= score_max:
+            continue
+        if period != "All dates":
+            value = _to_date(row.get(_TRACKER_DATE_FIELDS[date_field]))
+            if value is None:
+                continue
+            if period.startswith("Older than") and not value < today - timedelta(days=int(period.split()[2])):
+                continue
+            if period == "Before" and not value < start:
+                continue
+            if period == "After" and not value > start:
+                continue
+            if period == "Between" and not start <= value <= end:
+                continue
+        result.append(row)
+    return result
+
+
+def _tracker_filter_controls():
+    """Collect a proposed filter; caller commits it only after checking editor dirtiness."""
+    active = st.session_state.get("tracker_filters_v12", {})
+    epoch = st.session_state.get("tracker_filter_epoch_v12", 0)
+    with st.expander("Filter applications", expanded=True):
+        with st.form(f"tracker_filters_v12_{epoch}"):
+            search = st.text_input("Search company, role or Application ID", value=active.get("search", ""))
+            c1, c2 = st.columns(2)
+            fields = list(_TRACKER_DATE_FIELDS)
+            with c1:
+                field = st.selectbox("Date field", fields, index=fields.index(active.get("date_field", fields[0])))
+            with c2:
+                period = st.selectbox("Application age / date range", _TRACKER_AGE_OPTIONS, index=_TRACKER_AGE_OPTIONS.index(active.get("period", "All dates")))
+            c1, c2 = st.columns(2)
+            with c1:
+                start = st.date_input("Custom date / range start", value=active.get("start") or date.today())
+            with c2:
+                end = st.date_input("Range end (Between only)", value=active.get("end") or date.today())
+            st.caption("Older than and Before exclude the cutoff day; After excludes the chosen day. Between includes both dates. Missing dates are excluded only when a date filter is active.")
+            c1, c2 = st.columns(2)
+            with c1:
+                statuses = st.multiselect("Status (empty = all)", DISPLAY_STATUS_OPTIONS, default=active.get("statuses", []))
+            with c2:
+                sources = ["All sources", "Manual", "Application Session"]
+                source = st.selectbox("Source", sources, index=sources.index(active.get("source", sources[0])))
+            score_min, score_max = st.slider("Match score", 0, 100, (active.get("score_min", 0), active.get("score_max", 100)))
+            include_unscored = st.checkbox("Include jobs without a match score", value=active.get("include_unscored", True))
+            c1, c2 = st.columns(2)
+            with c1:
+                apply = st.form_submit_button("Apply filters", width="stretch")
+            with c2:
+                reset = st.form_submit_button("Reset filters", width="stretch")
+    proposed = dict(search=search, date_field=field, period=period, start=start, end=end, statuses=statuses,
+                    source=source, score_min=score_min, score_max=score_max, include_unscored=include_unscored)
+    return active, ({} if reset else proposed if apply else None)
+
+
+def _selection_from_editor(original, edited):
+    """Read selection by stable tracker ID, never display position."""
+    expected = [int(value) for value in original["tracked_job_id"]]
+    actual = [int(value) for value in edited["tracked_job_id"]]
+    if len(set(actual)) != len(actual) or set(actual) != set(expected):
+        raise ValueError("Tracker rows changed. Refresh before selecting or saving.")
+    selected = [int(row["tracked_job_id"]) for row in edited.to_dict("records") if not pd.isna(row.get("select_job")) and row.get("select_job") == True]
+    clean = edited.drop(columns=["select_job"]).set_index("tracked_job_id", drop=False).loc[expected].reset_index(drop=True)
+    return selected, clean
+
+
+def _merge_tracker_preview(all_rows, filtered_preview):
+    """Preserve unfiltered analytics and overlay only visible unsaved tracking edits."""
+    all_frame = tracker_rows_to_dataframe(all_rows)
+    if all_frame.empty or filtered_preview.empty:
+        return all_frame
+    if filtered_preview["tracked_job_id"].duplicated().any():
+        raise ValueError("Duplicate preview identity.")
+    full = all_frame.set_index("tracked_job_id", drop=False)
+    subset = filtered_preview.set_index("tracked_job_id", drop=False)
+    if not subset.index.isin(full.index).all():
+        raise ValueError("Unknown preview identity.")
+    for col in ("applied", "applied_at", "status", "completed", "completed_at", "notes"):
+        if col in subset.columns:
+            full.loc[subset.index, col] = subset[col]
+    return full.reset_index(drop=True)
+
+
+def _reset_tracker_selection(archived, ids=(), rows=()):
+    suffix = int(archived)
+    st.session_state[f"tracker_selected_seed_v12_{suffix}"] = (_tracker_rows_key(rows), list(ids))
+    key = f"tracker_editor_epoch_v12_{suffix}"
+    st.session_state[key] = st.session_state.get(key, 0) + 1
+
+
+def _selection_seed(rows, archived):
+    fingerprint, ids = st.session_state.get(f"tracker_selected_seed_v12_{int(archived)}", (None, []))
+    return ids if fingerprint == _tracker_rows_key(rows) else []
+
+
+def _tracker_editor_key(rows, archived):
+    suffix = int(archived)
+    return f"tracker_inline_v12_{suffix}_{_tracker_rows_key(rows)}_{st.session_state.get('tracker_filter_epoch_v12', 0)}_{st.session_state.get('tracker_editor_epoch_v12_'+str(suffix), 0)}"
+
+
+def _selection_buttons(rows, selected, *, archived, disabled):
+    st.caption(f"{len(rows)} matching jobs · {len(selected)} selected")
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button(f"Select all filtered ({len(rows)})", key=f"tracker_all_v12_{archived}", disabled=disabled or not rows, width="stretch"):
+            _reset_tracker_selection(archived, [int(r["tracked_job_id"]) for r in rows], rows)
+            st.rerun()
+    with c2:
+        if st.button("Clear selection", key=f"tracker_clear_v12_{archived}", disabled=disabled or not selected, width="stretch"):
+            _reset_tracker_selection(archived)
+            st.rerun()
+
+
+class _TrackerBulkFailure(RuntimeError):
+    pass
+
+
+def _dispatch_tracker_action(rows, selected_ids, action, *, archived, delete_session=None, delete_local_files=False):
+    if not selected_ids or any(type(i) is not int or i <= 0 for i in selected_ids) or len(set(selected_ids)) != len(selected_ids):
+        raise ValueError("Select one or more distinct tracked jobs.")
+    visible = {int(row["tracked_job_id"]): row for row in rows}
+    if any(i not in visible for i in selected_ids):
+        raise ValueError("Tracker selection changed. Refresh and select again.")
+    if action == "delete_session":
+        if delete_session is None:
+            raise ValueError("Session deletion is unavailable.")
+        def verify(current, job_id):
+            expected = visible[job_id]
+            latest = current.get(job_id)
+            app_id = expected.get("application_id")
+            if (app_id is None or expected.get("source_type") != "application_session" or latest is None
+                    or latest.get("application_id") != app_id or latest.get("source_type") != "application_session"):
+                raise ValueError("Select only current session-linked jobs. Refresh and select again.")
+            return int(app_id)
+        def current_rows():
+            return {int(r["tracked_job_id"]): r for r in list_application_tracking_rows(archived=archived)}
+        current = current_rows()
+        app_ids = [verify(current, i) for i in selected_ids]
+        if len(set(app_ids)) != len(app_ids):
+            raise ValueError("Duplicate Application Session identity.")
+        completed = []
+        messages = []
+        for index, job_id in enumerate(selected_ids):
+            try:
+                app_id = verify(current_rows(), job_id)
+                messages.append(delete_session(app_id, delete_local_files))
+                completed.append(app_id)
+            except Exception as exc:
+                # Existing shared cleanup spans multiple stores and is not transactional.
+                # Stop rather than silently continuing or retrying a possibly partial deletion.
+                raise _TrackerBulkFailure(
+                    f"Completed App IDs: {completed or 'none'}. Failed App #{app_ids[index]} "
+                    f"(may be partially deleted): {type(exc).__name__}: {exc}. "
+                    f"Not attempted: {app_ids[index+1:] or 'none'}. Inspect before retrying."
+                ) from exc
+        if len(completed) == 1:
+            return messages[0]
+        return f"Deleted {len(completed)} Application Sessions: " + ", ".join(f"#{i}" for i in completed) + ". " + ("App-owned file cleanup requested." if delete_local_files else "Local résumé files kept.")
+    if delete_local_files:
+        raise ValueError("Local file cleanup is only available for full session deletion.")
+    count = manage_tracked_jobs(selected_ids, action=action, expected_archived=archived)
+    verb = {"archive": "Archived", "restore": "Restored", "delete_manual": "Deleted"}[action]
+    return f"{verb} {count} tracked job(s)."
+
+
+def _render_tracker_management(rows, *, archived, disabled, delete_session, selected_ids=None):
+    pending_key = f"tracker_pending_action_v12_{int(archived)}"
+    if not rows or not selected_ids or disabled:
+        st.session_state.pop(pending_key, None)
+        if disabled and rows:
+            st.info("Save Tracker changes before archiving, restoring or deleting jobs.")
+        return
+    visible = {int(r["tracked_job_id"]): r for r in rows}
+    if not set(selected_ids).issubset(visible):
+        st.error("Selection changed. Clear and select again.")
+        return
+    selected = [visible[i] for i in selected_ids]
+    actions = {"restore" if archived else "archive": "Restore selected jobs" if archived else "Archive / remove from Tracker only"}
+    if all(r.get("application_id") is None and r.get("source_type") == "manual" for r in selected):
+        actions["delete_manual"] = "Permanently delete selected manual jobs"
+    if delete_session is not None and all(r.get("application_id") is not None and r.get("source_type") == "application_session" for r in selected):
+        actions["delete_session"] = "Permanently delete entire Application Sessions"
+    identity = _tracker_rows_key(selected)
+    key = f"{_tracker_editor_key(rows, archived)}_{identity}"
+    st.subheader(f"Manage selected jobs ({len(selected)})")
+    if len(actions) == 1:
+        st.caption("Mixed manual and linked jobs can be archived/restored together. For permanent deletion, select one source type at a time.")
+    # Separate explicit action buttons; selecting a row never opens a destructive confirmation.
+    pending = st.session_state.get(pending_key)
+    if not pending or pending[0] != key or pending[1] not in actions:
+        st.session_state.pop(pending_key, None)
+        pending = None
+    cols = st.columns(len(actions))
+    for col, choice in zip(cols, actions):
+        with col:
+            label = "Restore" if choice == "restore" else "Archive" if choice == "archive" else "Delete Selected"
+            if st.button(f"{label} ({len(selected)})", key=key+"_choose_"+choice, width="stretch"):
+                pending = (key, choice)
+                st.session_state[pending_key] = pending
+    if pending is None:
+        return
+    action = pending[1]
+    if st.button("Cancel action", key=key+"_cancel"):
+        st.session_state.pop(pending_key, None)
+        st.rerun()
+        return
+    if action == "delete_session":
+        st.warning("Permanent deletion removes the Application Sessions and associated saved records. Bulk cleanup stops on the first failure; it is not atomic.")
+    elif action == "delete_manual":
+        st.warning("Permanent deletion removes these manual jobs and their tracking history.")
+    else:
+        st.caption("Archive and restore preserve Application Sessions and tracking history.")
+    with st.expander("Review exact selection", expanded=action.startswith("delete")):
+        st.dataframe(pd.DataFrame([{"Tracker ID": r["tracked_job_id"], "Application ID": r.get("application_id"), "Company": r.get("company"), "Role": r.get("job_title"), "Status": status_label(r.get("status"))} for r in selected]), hide_index=True, width="stretch")
+    with st.form(key+"_"+action, clear_on_submit=True):
+        delete_files = st.checkbox("Also delete app-owned résumé and generated DOCX/PDF files", value=False) if action == "delete_session" else False
+        confirmed = st.checkbox(f"I confirm this action for exactly {len(selected)} selected job(s).", value=False)
+        submitted = st.form_submit_button(f"{actions[action]} ({len(selected)})", type="primary")
+    if not submitted:
+        return
+    if not confirmed:
+        st.warning("Confirm the action before continuing.")
+        return
+    try:
+        message = _dispatch_tracker_action(rows, selected_ids, action, archived=archived, delete_session=delete_session, delete_local_files=delete_files)
+    except ValueError as exc:
+        st.error(str(exc))
+        return
+    except _TrackerBulkFailure as exc:
+        st.session_state["tracker_management_error_v12"] = str(exc)
+    else:
+        st.session_state["application_tracker_flash"] = message
+    st.session_state.pop(pending_key, None)
+    _reset_tracker_selection(archived)
+    st.rerun()
+
+
+
+
+def render_application_tracker(*, delete_session: Callable[[int, bool], str] | None = None) -> None:
+    st.header("Application Tracker")
+    st.caption("Track real-world job applications independently from résumé preparation. SQLite remains the source of truth for the table, analytics, and Excel export.")
     flash = st.session_state.pop("application_tracker_flash", "")
     if flash:
         st.success(flash)
-
+    error = st.session_state.pop("tracker_management_error_v12", "")
+    if error:
+        st.error(error)
     rows = list_application_tracking_rows()
-    tracker_tab, add_tab, analytics_tab = st.tabs(
-        ["Tracker", "Add Job / JD", "Analytics"]
-    )
-
+    archived_rows = list_application_tracking_rows(archived=True)
+    filters, proposed = _tracker_filter_controls()
+    visible = _filter_tracker_rows(rows, **filters)
+    visible_archived = _filter_tracker_rows(archived_rows, **filters)
+    st.caption(f"Active: {len(visible)} of {len(rows)} · Archived: {len(visible_archived)} of {len(archived_rows)} · Filters apply to both tables.")
+    tracker_tab, add_tab, analytics_tab, archive_tab = st.tabs(["Tracker", "Add Job / JD", "Analytics", "Archived"])
     with tracker_tab:
-        analytics_preview = _render_tracker_tab(rows)
-
+        analytics_preview, unsaved = _render_tracker_tab(visible, all_rows=rows, delete_session=delete_session, proposed_filters=proposed)
     with add_tab:
-        _render_add_job_tab()
-
+        if unsaved:
+            st.info("Save Tracker changes before adding a job to avoid losing edits when the table changes.")
+        else:
+            _render_add_job_tab()
     with analytics_tab:
-        _render_analytics_tab(
-            rows,
-            preview_frame=analytics_preview,
-        )
+        _render_analytics_tab(rows, preview_frame=analytics_preview)
+    with archive_tab:
+        st.caption("Archived jobs retain history and are excluded from active analytics and Excel export.")
+        _render_archived_tracker(visible_archived, disabled=unsaved, delete_session=delete_session)
