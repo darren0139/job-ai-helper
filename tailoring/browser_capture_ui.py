@@ -8,6 +8,7 @@ import streamlit as st
 
 from browser_integration.streamlit_runtime import (
     ensure_streamlit_browser_bridge,
+    reconfigure_streamlit_browser_bridge,
     rotate_streamlit_browser_bridge_token,
 )
 from browser_integration.tailor_resume_handoff import (
@@ -44,37 +45,56 @@ def _saved_capture_payload(item: dict) -> dict:
 def _render_browser_bridge_status() -> None:
     st.subheader("Browser Integration")
     resource = ensure_streamlit_browser_bridge()
-
-    if not resource.running or resource.runtime is None:
+    running = resource.running and resource.runtime is not None
+    if running:
+        runtime = resource.runtime
+        st.success("Local browser bridge is running automatically.")
+        status_col, address_col = st.columns(2)
+        status_col.write("**Status:** running")
+        address_col.write(f"**Bridge:** {runtime.url}")
+        if runtime.port != resource.preferences.preferred_port:
+            st.info(f"Preferred port {resource.preferences.preferred_port} was unavailable or a saved fallback is in use. Active port: {runtime.port}.")
+        if resource.error:
+            st.warning(resource.error)
+    else:
         st.error(resource.error or "Local browser bridge is not running.")
-        st.caption(
-            "If the bridge port is occupied or reserved by Windows, stop any old "
-            "manual bridge or set JOB_AI_HELPER_BROWSER_BRIDGE_PORT to a free port "
-            "before restarting Streamlit. Use the same URL in the browser extension."
-        )
+
+    flash = st.session_state.pop("browser_bridge_port_flash", "")
+    if flash:
+        st.success(flash)
+
+    with st.expander("Bridge port settings", expanded=not running):
+        st.caption("The bridge listens on 127.0.0.1 only. Choose a preferred port or allow automatic fallback to nearby ports. The last successful port is remembered across restarts.")
+        if resource.environment_override:
+            st.info("JOB_AI_HELPER_BROWSER_BRIDGE_PORT is set and takes priority. Clear it and restart Streamlit to use these settings. Environment overrides use that exact port.")
+        with st.form("browser_bridge_port_settings_form"):
+            preferred = st.number_input("Preferred port", min_value=1, max_value=65535,
+                value=resource.preferences.preferred_port, step=1,
+                disabled=resource.environment_override)
+            allow_fallback = st.checkbox("Automatically try another port if unavailable",
+                value=resource.preferences.allow_fallback, disabled=resource.environment_override)
+            apply_port = st.form_submit_button("Apply port settings / Retry bridge",
+                disabled=resource.environment_override)
+        if apply_port:
+            try:
+                updated = reconfigure_streamlit_browser_bridge(int(preferred), allow_fallback)
+            except Exception as exc:
+                st.error(f"Could not apply port settings: {exc}. Any existing running bridge was retained.")
+            else:
+                st.session_state["browser_bridge_port_flash"] = (
+                    f"Bridge ready at {updated.runtime.url}. Update Bridge URL in the browser extension and click Connect. The pairing token is unchanged.")
+                st.rerun()
+
+    if not running:
         return
-
     runtime = resource.runtime
-    st.success("Local browser bridge is running automatically.")
-    status_col, address_col = st.columns(2)
-    status_col.write("**Status:** running")
-    address_col.write(f"**Bridge:** {runtime.url}")
-
     with st.expander("Extension pairing", expanded=False):
-        st.caption(
-            "Pair once by copying this local token into the Job AI Helper "
-            "browser extension. The token remains stable across Streamlit "
-            "restarts. Chrome, Edge, and Firefox store their pairing separately."
-        )
+        st.caption("Copy the active Bridge URL below into the extension's Bridge URL field, then use the pairing token and click Connect. Chrome, Edge, and Firefox store their pairing separately.")
+        st.code(runtime.url, language=None)
+        st.caption("Pairing token (unchanged when the port changes)")
         st.code(runtime.token)
-        st.warning(
-            "Regenerating the token disconnects the currently paired extension "
-            "until the new token is pasted into it."
-        )
-        if st.button(
-            "Regenerate pairing token",
-            key="browser_bridge_rotate_pairing_token",
-        ):
+        st.warning("Regenerating the token disconnects the currently paired extension until the new token is pasted into it.")
+        if st.button("Regenerate pairing token", key="browser_bridge_rotate_pairing_token"):
             try:
                 rotate_streamlit_browser_bridge_token()
             except Exception as exc:

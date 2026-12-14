@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 import secrets
+import socket
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
@@ -55,6 +56,15 @@ def _allowed_extension_origin(origin: str) -> bool:
 
 class JobAIBridgeServer(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self) -> None:
+        # Windows SO_REUSEADDR can let a second service bind an occupied port.
+        # Request exclusive ownership before binding; keep normal POSIX behavior.
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.allow_reuse_address = False
+            self.allow_reuse_port = False
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
     def __init__(self, server_address: tuple[str, int], token: str):
         super().__init__(server_address, JobAIBridgeHandler)
