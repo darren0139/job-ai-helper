@@ -3936,7 +3936,7 @@ def run_phase9f_normal_fit(
 
         from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
-        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1"
+        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1"
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,

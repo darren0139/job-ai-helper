@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v6-b236"
+VERSION = "b228h-complete-pool-search-v7-b236a"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -145,7 +145,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         hits = _hits_key(candidate["gap_hits"])
         # Exact Base recovery remains first. Reserve early attention for
         # source-grounded redundancy consolidation ahead of speculative gains.
-        return (*hits[:2], int(not (candidate.get("b234_consolidation") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
+        return (*hits[:2], int(not (candidate.get("b234_consolidation") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details"), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
                 max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
 
@@ -154,6 +154,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
 
     skill_moves, project_moves, standalone, jointly = [], [], [], []
     consolidation_moves = []
+    narrative_diagnostics = []
     from tailoring.canonical_achievement_b235 import covered_pairs, introduced_conflicts
     if full_pool and settings.get("allow_bullet_fusion") is True:
         # A prior consolidation (including a promoted Library wording) may
@@ -185,8 +186,12 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         for pos, row in enumerate(rows):
             items = [item for item in admission['bullets'] if item.get('current_project') == full_title(row)
                      and item.get('admission') in {'eligible', 'already_visible'} and item.get('sources')]
-            for alternative, method in propose_narrative(row, {item['text'] for item in items},
-                                                          [item for item in items if item['admission']=='eligible']):
+            narrative_attempts = []
+            narrative_proposals = propose_narrative(row, {item['text'] for item in items},
+                                                          [item for item in items if item['admission']=='eligible'],
+                                                          diagnostics=narrative_attempts)
+            narrative_diagnostics.extend({'project': full_title(row), **entry} for entry in narrative_attempts)
+            for alternative, method in narrative_proposals:
                 if len(alternative['draft_bullets']) > max_bullets:
                     continue
                 p = {**projects, 'recommended_projects': [*rows[:pos], alternative, *rows[pos+1:]]}
@@ -481,6 +486,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                      layout_deferred_candidate_count=len(deferred), layout_line_allowance=line_allowance,
                      b234_consolidation_candidates=sum(bool(c.get("b234_consolidation")) for c in consolidation_moves),
                      b235_canonical_trim_candidates=sum(c.get("strategy") == "remove_canonical_redundancy" for c in consolidation_moves),
+                     b236a_narrative_diagnostics=narrative_diagnostics,
+                     b236a_narrative_shortlisted=sum(c.get("narrative_method") == "consolidate_lead_details" for c in useful),
                      candidate_space="complete_individual_pool_with_bounded_combinations")
     return useful, admission
 

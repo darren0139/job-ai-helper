@@ -369,6 +369,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 # Reward a retained, reproducible consolidation decision, not
                 # an arbitrary deletion of a bullet that shares JD keywords.
                 rank += (-len(conflict_set(fit['tailored_projects_used'])), consolidation_credit(fit['tailored_projects_used']),)
+            if automatic_consolidation:
+                # Lead/detail redundancy is a quality priority, ahead of
+                # adding more skills, but after all native evidence floors.
+                rank += (narrative_quality(fit['tailored_projects_used'])[1],)
             rank += (len(unique_skills), -(len(skill_identities) - len(unique_skills)))
             if automatic_consolidation:
                 rank += narrative_quality(fit['tailored_projects_used'])

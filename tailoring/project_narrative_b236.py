@@ -2,7 +2,7 @@
 from copy import deepcopy
 import re
 
-VERSION = 'b236-project-narrative-v1'
+VERSION = 'b236a-project-narrative-v2'
 PROOF = 'b236_narrative_trials'
 # Explicit same-stack lead/detail pattern, not names or application ids.
 _LEAD = re.compile(r'^Built full-stack (?P<domain>[^.;]+?) workflows in a \d+-person team using (?P<stack>React and Supabase/PostgreSQL), connecting frontend (?P<features>[^.;]+?) with a secure database-backed service\.$')
@@ -46,13 +46,17 @@ def reintroduced(projects):
     for row in projects.get('recommended_projects',[]):
         ts=row.get('draft_bullets',[])
         for rec in row.get(PROOF,[]):
-            if rec.get('retained') in ts and any(t in ts for t in rec.get('replaced',[]) if t!=rec['retained']):
+            if rec.get('retained') in ts and (any(t in ts for t in rec.get('replaced',[]) if t!=rec['retained'])
+                    or (rec.get('lead') and rec['lead'] not in ts)):
                 return True
     return False
 
 
-def propose(row, authorized, eligible, *, fuse=None, car=None):
+def propose(row, authorized, eligible, *, fuse=None, car=None, diagnostics=None):
     from tailoring.optimizer_consolidation_b234 import PROOF as FUSION_PROOF, _proof_valid, _metadata
+    def record(reason, **details):
+        if diagnostics is not None:
+            diagnostics.append({'reason': reason, **details})
     metas=_metadata(row)
     if metas is None or not row['draft_bullets']:
         return []
@@ -78,25 +82,46 @@ def propose(row, authorized, eligible, *, fuse=None, car=None):
                 if rec==proof: rec['retained']=styled
             finish(cand,'vary_fused_opening_verb',[t],styled)
     # Lead remains unchanged. Merge the two technical details with existing metadata merger/CAR.
+    if _LEAD.fullmatch(ts[0]) and ts[0] not in authorized:
+        record('lead_source_not_authorized')
     if ts[0] in authorized:
         for i in range(1,len(ts)-1):
             j=i+1
-            if not {ts[i],ts[j]}<=authorized or any(metas[k].get('lead_first_policy_version') or metas[k].get('fusion_source_count',1) not in (None,1) for k in (i,j)):
-                continue
             merged=query_detail_wording(ts[0],ts[i],ts[j])
             if not merged: continue
+            if not {ts[i],ts[j]}<=authorized:
+                record('detail_source_not_authorized'); continue
+            if any(metas[k].get('lead_first_policy_version') or metas[k].get('fusion_source_count',1) not in (None,1) for k in (i,j)):
+                record('detail_lead_or_prior_fusion_protected'); continue
             if car is None:
                 from resume_builder.car_retention import evaluate_car_retention as car
             if fuse is None:
                 from resume_builder.evidence_aware_fitting import fuse_project_bullets as fuse
-            # Evaluate preserved information across the unchanged introduction and two details.
-            if not car([ts[i],ts[j]],merged).get('preserves_minimum'): continue
+            # The unchanged, authenticated lead contains the same connection
+            # outcome. Check CAR on the entire affected narrative, not on an
+            # isolated detail which intentionally omits the repeated clause.
+            # Still require a concrete action/context in the new detail.
+            detail_audit = car([ts[i],ts[j]], merged)
+            project_audit = car([ts[0],ts[i],ts[j]], ts[0] + ' ' + merged)
+            if not project_audit.get('preserves_minimum'):
+                record('project_car_rejected', reasons=project_audit.get('reasons', [])); continue
+            if not detail_audit.get('preserves_minimum'):
+                # Only allow the known redundant connection result to move
+                # to the unchanged lead. Other CAR losses remain blocking.
+                reasons = set(detail_audit.get('reasons', []))
+                if not reasons or not reasons <= {'candidate_lost_result_dimension','candidate_lost_too_many_result_signals'}:
+                    record('detail_car_rejected', reasons=sorted(reasons)); continue
+                if (set(detail_audit.get('source_result_cues', [])) - set(detail_audit.get('retained_result_cues', []))) != {'connect'}:
+                    record('detail_result_not_represented'); continue
             cand=deepcopy(row);fuse(cand,first_index=i,second_index=j,merged_bullet=merged)
             if cand.get('draft_bullets')!=[*ts[:i],merged,*ts[j+1:]] or _metadata(cand) is None: continue
             m=cand['bullet_evidence_priorities'][i]
             if any(not (set(metas[i].get(k) or [])|set(metas[j].get(k) or []))<=set(m.get(k) or []) for k in ('supported_requirement_ids','protected_requirement_ids')): continue
             if any(metas[k].get('protect_during_fitting') or metas[k].get('unique_required_core_count') for k in (i,j)) and not m.get('protect_during_fitting'): continue
             finish(cand,'consolidate_lead_details',[ts[i],ts[j]],merged)
+            if out and out[-1][0] is cand:
+                cand[PROOF][-1].update(lead=ts[0], car_scope='unchanged_lead_and_details', detail_car=detail_audit, project_car=project_audit)
+                record('constructed', method='consolidate_lead_details')
     # Restore literal source introduction, never synthesize ownership claims or overwrite fusion.
     if any(_ANDROID_DETAIL.fullmatch(t) for t in ts) and not any(_ANDROID_LEAD.fullmatch(t) for t in ts):
         for item in eligible:
