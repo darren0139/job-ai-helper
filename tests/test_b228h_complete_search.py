@@ -164,7 +164,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         return {"status": "verified", "jd_sha256": "same JD", "before_docx_sha256": "base",
                 "after_docx_sha256": verification["document_analysis"]["final_document_sha256"], "lanes": {}}
 
-    def run_review(self, propose, maximum=9, seconds=60):
+    def run_review(self, propose, maximum=9, seconds=60, checkpoint=None):
         from unittest.mock import patch
         from tailoring.joint_gap_campaign_b228d5 import review
 
@@ -176,8 +176,54 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                           bonus=self.bonus, settings={"joint_screening_mode": "complete",
                                                      "joint_initial_render_limit": 1,
                                                      "joint_elapsed_limit_seconds": seconds,
-                                                     "joint_source_pool": {"base_sha256": "base"}},
+                                                     "joint_source_pool": {"base_sha256": "base"},
+                                                     "joint_checkpoint": checkpoint},
                           limit=maximum)
+
+    def test_checkpoint_continues_bounded_search_and_retries_transient_render(self):
+        from unittest.mock import patch
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint, checkpoint_identity
+
+        identity = checkpoint_identity(application_id=1, input_fingerprint="fit", renderer="libreoffice",
+                                       authority="jd1", source_pool=[])
+        checkpoint = SearchCheckpoint(self.root / "disposable-search.db", identity)
+
+        def propose(*_):
+            return [self.proposal("first", "equivalent"), self.proposal("winner", "combined")]
+
+        with patch.object(self, "render", side_effect=TimeoutError("transient renderer timeout")):
+            interrupted = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertEqual(interrupted["checkpoint_errors"], 0)
+        self.assertEqual(interrupted["probes"][0]["error_type"], "TimeoutError")
+        self.assertFalse(checkpoint.load()["first"]["conclusive"])
+
+        def must_use_queue(*_):
+            self.fail("The initial queue was reconstructed before continuing")
+
+        resumed = self.run_review(must_use_queue, maximum=1, checkpoint=checkpoint)
+        self.assertTrue(resumed["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
+        self.assertEqual(resumed["best_feasible"]["signature"], "winner")
+        self.assertIn("first", [item["signature"] for item in checkpoint.load()["search"]["pending"]])
+        changed = checkpoint_identity(application_id=1, input_fingerprint="fit", renderer="changed",
+                                      authority="jd1", source_pool=[])
+        self.assertEqual(SearchCheckpoint(checkpoint.path, changed).load(), {})
+
+    def test_checkpoint_keyboard_interrupt_keeps_inflight_and_pending_candidates(self):
+        from unittest.mock import patch
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+
+        checkpoint = SearchCheckpoint(self.root / "interrupt-search.db", "interrupt-context")
+        def propose(*_):
+            return [self.proposal("first", "equivalent"), self.proposal("winner", "combined")]
+        with patch.object(self, "render", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        pending = checkpoint.load()["search"]["pending"]
+        self.assertEqual({item["signature"] for item in pending}, {"first", "winner"})
+        resumed = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertTrue(resumed["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
 
     def test_neutral_compaction_unlocks_same_score_native_improvement_and_reuses_cache(self):
         def propose(pool, source, fit, *_):

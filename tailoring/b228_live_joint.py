@@ -93,9 +93,14 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
+        normal_comparison = (best.get('normal_fit_comparison') or {}).get('status')
+        equivalent_quality = (
+            complete and settings.get('adaptive_skills_mode') == 'full_pool_optimized'
+            and normal_comparison == 'equivalent' and best.get('score_neutral_quality_improvement') is True
+        )
         if (best.get('status') != 'verified_feasible'
                 or tuple(best.get('rank') or ()) <= tuple(result.get('incumbent_rank') or ())
-                or (best.get('normal_fit_comparison') or {}).get('status') != 'improved'
+                or (normal_comparison != 'improved' and not equivalent_quality)
                 or (best.get('selected_base_comparison') or {}).get('status') != 'improved'
                 or (best.get('final_approval_floor') or {}).get('ready') is not True):
             raise ValueError('winner_not_strictly_verified_improvement')
@@ -108,7 +113,8 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         if not winner.get('fitting_input_fingerprint') or snap.get('fitting_input_fingerprint') != winner['fitting_input_fingerprint']:
             raise ValueError('winner_snapshot_identity_missing')
         receipt.update(status='adopted_verified_challenger', adopted=True, adopted_candidates=1,
-                       reason='native_campaign_verified_strict_improvement',
+                       reason=('native_campaign_verified_score_neutral_quality' if equivalent_quality
+                               else 'native_campaign_verified_strict_improvement'),
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
         _progress(progress, 'Joint optimization: verified challenger selected for the saved draft')

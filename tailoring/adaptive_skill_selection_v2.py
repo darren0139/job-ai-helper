@@ -11,12 +11,13 @@ from typing import Any
 
 from tailoring.skill_project_support import reconcile_skill_project_support
 from tailoring.skill_selection_relevance import recognize_skill_relevance
+from tailoring.full_pool_guard_b231a1 import seed_supported_rows
 
-POLICY_VERSION = "adaptive-skill-fit-selection-v2.2"
+POLICY_VERSION = "adaptive-skill-fit-selection-v2.3-full-pool"
 RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v1"
-MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual")
+MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual", "full_pool_optimized")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
-MAX_PRESERVE_SUPPORTED = 256  # finite fit-input bound, not a final résumé target
+MAX_PRESERVE_SUPPORTED = 256  # legacy compatibility constant; Preserve no longer caps the pool
 JD_FOCUSED_MINIMUM = 8  # align with the existing normal fitter minimum
 JD_FOCUSED_MAXIMUM = 20
 BALANCED_INITIAL_LIMIT = 24
@@ -32,7 +33,15 @@ def _key(value: Any) -> str:
     )
 
 
-def _ranking(skills: dict[str, Any]) -> list[dict[str, Any]]:
+def full_pool_skill_identity(label: str) -> str:
+    """Extend the saved ranking's aliases for the opt-in fitting policy."""
+    from tailoring.stable_tailoring_ranking import _normalise_skill_key
+
+    key = _normalise_skill_key(label)
+    return "github actions" if key == "github actions ci" else key
+
+
+def _ranking(skills: dict[str, Any], *, allow_duplicates: bool = False) -> list[dict[str, Any]]:
     if not isinstance(skills, dict):
         return []
     ranked = skills.get("deterministic_skill_ranking")
@@ -46,7 +55,7 @@ def _ranking(skills: dict[str, Any]) -> list[dict[str, Any]]:
         key = _key(row.get("skill_key") or skill)
         if not key or not skill or not isinstance(row.get("category"), str):
             raise ValueError("Incomplete saved deterministic skill candidate")
-        if key in seen:
+        if key in seen and not allow_duplicates:
             raise ValueError("Duplicate skill identity in saved deterministic ranking")
         seen.add(key)
         result.append(row)
@@ -112,13 +121,8 @@ def _selected_rows(
                 -int(bool(row.get("resume_support"))),
             ))[:BALANCED_INITIAL_LIMIT]
         return ordered[:min(30, MAX_SUPPORTED)]
-    if mode == "preserve_supported":
-        if len(ordered) > MAX_PRESERVE_SUPPORTED:
-            raise ValueError(
-                f"Supported skill pool exceeds the {MAX_PRESERVE_SUPPORTED}-item safety bound; "
-                "use Balanced or Manual to select a smaller fit input."
-            )
-        return ordered
+    if mode in {"preserve_supported", "full_pool_optimized"}:
+        return ordered  # Screen the entire already-admitted saved ranking.
     if mode == "jd_focused":
         if adaptive:
             relevant = [row for row in ordered if row.get("selection_relevance_band", 0) >= 2]
@@ -165,7 +169,8 @@ def apply_adaptive_skill_selection(
         return deepcopy(skills)
     frozen_ranking = skills.get("adaptive_fit_original_skill_ranking", skills.get("deterministic_skill_ranking"))
     source = {**skills, "deterministic_skill_ranking": frozen_ranking}
-    ranked = _ranking(source)
+    full_pool = mode == "full_pool_optimized"
+    ranked = _ranking(source, allow_duplicates=full_pool)
     if not ranked:
         raise ValueError("No saved deterministic ranking; generate Skills before Adaptive fit")
     if fit_projects is not None and skills.get("selected_project_identity_debug"):
@@ -175,15 +180,30 @@ def apply_adaptive_skill_selection(
         ranked = reconcile_skill_project_support(source, fit_projects)
     if stable_analysis and stable_analysis.get("canonical_requirements"):
         ranked = recognize_skill_relevance(ranked, stable_analysis)
-    adaptive = mode != "manual" and any(row.get("skill_relevance_policy_version") for row in ranked)
+    adaptive = full_pool or (mode != "manual" and any(row.get("skill_relevance_policy_version") for row in ranked))
     eligible = _selected_rows(ranked, mode, keys, adaptive=adaptive)
+    ranked_count = len(ranked)
+    exclusions = []
+    if full_pool:
+        unique = {}
+        for row in eligible:
+            identity = full_pool_skill_identity(row["skill"])
+            if identity in unique:
+                exclusions.append({"skill": row["skill"], "reason": "equivalent_alias",
+                                   "retained_label": unique[identity]["skill"]})
+            else:
+                unique[identity] = row
+        eligible = list(unique.values())
+        ranked = eligible
     chosen = eligible
-    if adaptive and mode == "preserve_supported" and allow_skills_compaction:
-        chosen = eligible[:PRESERVE_INITIAL_LIMIT]
+    if adaptive and mode in {"preserve_supported", "full_pool_optimized"} and allow_skills_compaction:
+        chosen = seed_supported_rows(eligible, skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
     if not chosen:
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)
     out["adaptive_fit_original_skill_ranking"] = deepcopy(frozen_ranking)
+    if adaptive and mode in {"preserve_supported", "full_pool_optimized"} and allow_skills_compaction:
+        out["adaptive_fit_full_pool_seed_lines"] = deepcopy(skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
     out["deterministic_skill_ranking"] = ranked
     selected_keys_set = {_key(r.get("skill_key") or r["skill"]) for r in chosen}
     original_categories = [
@@ -203,7 +223,7 @@ def apply_adaptive_skill_selection(
         "policy_version": POLICY_VERSION,
         "mode": mode,
         "selected_count": len(chosen),
-        "supported_pool_count": len(ranked),
+        "supported_pool_count": ranked_count,
         "selected_skill_keys": [
             _key(r.get("skill_key") or r["skill"]) for r in chosen
         ],
@@ -224,6 +244,14 @@ def apply_adaptive_skill_selection(
             skill_key for skill_key in receipt["eligible_skill_keys"] if skill_key not in selected_keys_set
         ]
         receipt["protected_skill_keys"] = []
+    if full_pool:
+        out["adaptive_fit_selection"].update(
+            policy_version=POLICY_VERSION + "+full-pool-optimized-v1",
+            available_skill_count=ranked_count,
+            screened_skill_count=ranked_count,
+            eligible_skill_count=len(eligible),
+            exclusion_reasons=exclusions,
+        )
     if mode == "jd_focused":
         out["adaptive_fit_selection"].update({
             "jd_focused_minimum_target": min(JD_FOCUSED_MINIMUM, len(ranked)),

@@ -14,6 +14,20 @@ DB_BASE = 'Implemented PostgREST data access and Row-Level Security policies to 
 DB_LIB = 'Implemented backend data access through PostgREST and applied Row-Level Security policies to secure database operations.'
 
 
+ASSET_BULLETS = [
+    'Built a C++ asset manager for a custom game engine, centralising asset loading and improving pipeline consistency.',
+    'Built a C++ asset manager that centralised engine asset loading, improving consistency across the custom-engine content pipeline.',
+]
+COIL_BULLETS = [
+    'Implemented image attachment support using Coil and contributed to user-facing mobile app workflows.',
+    "Integrated team members' code into a working build and implemented image-attachment support using Coil.",
+]
+SLIDER_BULLETS = [
+    'Implemented user-facing UI features including sliders and level-locking screens to support player progression.',
+    'Implemented user-facing UI features such as sliders and level-locking screens to support player progression.',
+]
+
+
 def project(title, bullets, sources, points=None):
     return {'display_title': title, 'draft_bullets': list(bullets),
             'selected_blueprint_bullets': list(bullets),
@@ -28,6 +42,52 @@ def project(title, bullets, sources, points=None):
 
 
 class PrefitDedupeTests(unittest.TestCase):
+    def test_app162_same_source_achievements(self):
+        distinct = 'Collaborated with a custom-engine team to integrate systems across asset loading, audio, and gameplay workflows.'
+        projects = [
+            project('The Great Migration', [*ASSET_BULLETS, distinct], [['library']] * 3),
+            project('Workout Buddy', COIL_BULLETS, [['base']] * 2),
+            project('CyberSphere', SLIDER_BULLETS, [[], []]),
+        ]
+        got = dedupe_prepared_projects({'recommended_projects': projects})
+        self.assertEqual([p['draft_bullets'] for p in got['recommended_projects']],
+                         [[ASSET_BULLETS[0], distinct], [COIL_BULLETS[1]], [SLIDER_BULLETS[0]]])
+        self.assertEqual([r['match_reason'] for r in got['_v39_auto_dedupe']['removals']],
+                         ['equivalent_achievement'] * 3)
+
+    def test_app162_keeps_distinct_outcome_and_unique_requirement_witness(self):
+        distinct = "Added offline image attachment retry using Coil and reduced failed uploads by 20%."
+        row = project('Workout Buddy', [*COIL_BULLETS, distinct], [['base']] * 3)
+        row['bullet_evidence_priorities'][0]['supported_requirement_ids'].append('mobile-requirement')
+        got = dedupe_prepared_projects({'recommended_projects': [row]})
+        self.assertEqual(got['recommended_projects'][0]['draft_bullets'], [*COIL_BULLETS, distinct])
+
+    def test_readback_distinguishes_a_duplicate_from_verified_removal(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from docx import Document
+        from tailoring.phase9f_prefit_dedupe_v39 import verify_saved_fit_removals
+
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / 'outputs' / 'tailored_resumes' / 'app_162_test.docx'
+            path.parent.mkdir(parents=True)
+            row = project('CyberSphere', SLIDER_BULLETS, [[], []])
+            fitted = dedupe_prepared_projects({'recommended_projects': [row]})
+            fit = {'docx_path': path, 'fit_one_page': True,
+                   'v39_auto_dedupe': fitted['_v39_auto_dedupe'], 'tailored_projects_used': fitted}
+            doc = Document()
+            doc.add_heading('Projects')
+            doc.add_paragraph('CyberSphere')
+            doc.add_paragraph(SLIDER_BULLETS[0], style='List Bullet')
+            doc.save(path)
+            self.assertEqual(verify_saved_fit_removals(fit, repo_root=root, application_id=162)['status'], 'verified')
+            doc.add_paragraph(SLIDER_BULLETS[1], style='List Bullet')
+            doc.save(path)
+            audit = verify_saved_fit_removals(fit, repo_root=root, application_id=162)
+            self.assertEqual(audit['status'], 'partial')
+            self.assertEqual(audit['remaining_achievements'][0]['wordings'], SLIDER_BULLETS)
+
     def test_ci_auto_removes_base_on_tie(self):
         raw={'recommended_projects': [project('Job AI Helper', [CI_LIB, CI_BASE, COVER],
                         [['library'], ['base'], ['library']], [9, 9, 0])]}

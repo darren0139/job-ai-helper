@@ -65,7 +65,7 @@ def saved_fit_labels(state):
     else:
         screening = "Not recorded"
     skills = {"balanced": "Balanced", "preserve_supported": "Preserve all supported",
-              "jd_focused": "JD-focused", "manual": "Manual", "legacy": "Keep generated selection (legacy)"}
+              "full_pool_optimized": "Full-pool optimized", "jd_focused": "JD-focused", "manual": "Manual", "legacy": "Keep generated selection (legacy)"}
     return effort_label, screening, skills.get(saved.get("adaptive_skills_mode"), "Not recorded")
 
 

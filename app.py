@@ -7594,6 +7594,7 @@ elif page == "Application Sessions":
                         adaptive_choices = {
                             "Balanced (recommended)": "balanced",
                             "Preserve all supported": "preserve_supported",
+                            "Full-pool optimized": "full_pool_optimized",
                             "JD-focused": "jd_focused",
                             "Manual": "manual",
                             "Keep generated selection (legacy)": "legacy",
@@ -7680,6 +7681,13 @@ elif page == "Application Sessions":
                                 "previously ranked candidates for fitting. "
                                 "Selection is not a new Job Match score."
                             )
+                            if adaptive_skills_mode == "full_pool_optimized":
+                                selection = adaptive_preview["adaptive_fit_selection"]
+                                st.caption(
+                                    f'{selection["screened_skill_count"]} screened · '
+                                    f'{selection["eligible_skill_count"]} eligible · '
+                                    f'{len(selection["exclusion_reasons"])} equivalent Skill aliases excluded.'
+                                )
                             if adaptive_skills_mode == "preserve_supported":
                                 st.caption(
                                     "With Skills compaction enabled, remaining supported "
@@ -7886,7 +7894,8 @@ elif page == "Application Sessions":
                                     help="Separate review-only comparison with up to three native requests.",
                                 )
                         else:
-                            required_complete = joint_optimization_effort in {"extended", "custom"}
+                            required_complete = (joint_optimization_effort in {"extended", "custom"}
+                                                 or adaptive_skills_mode == "full_pool_optimized")
                             complete = _b214_settings_widget(
                                 st, current_application_id, "checkbox",
                                 "Screen the complete eligible evidence pool",
@@ -7917,7 +7926,14 @@ elif page == "Application Sessions":
                                            "Search can stop after two rounds without a verified improvement.")
                         if joint_controls_disabled and not phase9f_f_fit_settings_locked:
                             st.caption("Joint search requires automatic Projects and Skills selection and Skills compaction.")
-                        previous_render_cache = (st.session_state.get(tailored_fit_result_key) or {}).get("b230_native_render_cache") or {}
+                        latest_attempt = st.session_state.get(f"optimizer_latest_attempt_{current_application_id}") or {}
+                        latest_fit = latest_attempt.get("fit") or st.session_state.get(tailored_fit_result_key) or {}
+                        if latest_attempt.get("generation_id"):
+                            active_id = latest_attempt["active_generation_id"]
+                            tried_id = latest_attempt["generation_id"]
+                            st.caption(f"Latest optimization draft {str(tried_id)[:8]} · "
+                                       f"Active after optimization {str(active_id)[:8]}")
+                        previous_render_cache = latest_fit.get("b230_native_render_cache") or {}
                         if previous_render_cache:
                             st.caption(
                                 f"Last persistent render cache · {previous_render_cache.get('hits', 0)} PDF conversions reused · "
@@ -7927,6 +7943,8 @@ elif page == "Application Sessions":
                                 f"{previous_render_cache.get('errors', 0)} cache errors. "
                                 "Search and document verification still run normally."
                             )
+                            if previous_render_cache.get("layout_hits"):
+                                st.caption(f'{previous_render_cache["layout_hits"]} saved layout measurements reused')
                             if previous_render_cache.get("lookup_version"):
                                 st.caption(
                                     "Saved native-render receipt · "
@@ -7946,7 +7964,24 @@ elif page == "Application Sessions":
                             else:
                                 st.caption("Historical B2.30a receipt; cross-application diagnostics not recorded.")
                             st.caption("Whole-fit reuse can restore an older receipt without running native conversion again.")
-                        previous_joint = (st.session_state.get(tailored_fit_result_key) or {}).get("b228_live_joint") or {}
+                        previous_joint = latest_fit.get("b228_live_joint") or {}
+                        warm = latest_fit.get("optimizer_warm_start") or {}
+                        if warm:
+                            st.caption(f'Warm start from {str(warm["source_generation_id"])[:8]} · '
+                                       f'verified Job Match {warm["verified_score"]}/100')
+                        skill_diagnostics = latest_fit.get("optimizer_skill_diagnostics") or {}
+                        if skill_diagnostics:
+                            st.caption(
+                                f'{skill_diagnostics["available"]} Skills available · '
+                                f'{skill_diagnostics["eligible"]} eligible · '
+                                f'{skill_diagnostics["screened"]} screened · '
+                                f'{skill_diagnostics["initial"]} initially selected · '
+                                f'{skill_diagnostics["printed"]} printed'
+                            )
+                            if skill_diagnostics["exclusions"]:
+                                with st.expander("Skill exclusions"):
+                                    st.dataframe(skill_diagnostics["exclusions"], hide_index=True)
+
                         if previous_joint:
                             campaign = previous_joint.get("campaign") or {}
                             counts = [f'{previous_joint.get("render_requests", 0)} challenger requests']
@@ -7955,6 +7990,15 @@ elif page == "Application Sessions":
                                                f'{campaign.get("challenger_native_verifications", 0)} verified'])
                             reason = campaign.get("stop_reason") or previous_joint.get("reason") or ""
                             st.caption("Last joint optimization · " + " · ".join([*counts, reason.replace("_", " ")]))
+                            if "checkpoint_restored" in campaign:
+                                st.caption(
+                                    f'{"Checkpoint restored" if campaign["checkpoint_restored"] else "New search"} · '
+                                    f'{campaign["persisted_candidates_reused"]} previous outcomes reused · '
+                                    f'{campaign["overflow_candidates_avoided"]} known overflows avoided · '
+                                    f'{campaign["screening_seconds"]:.2f}s screening · '
+                                    f'{campaign["render_seconds"]:.2f}s rendering · '
+                                    f'{campaign["verification_seconds"]:.2f}s verification'
+                                )
 
                     page_density_options = [
                         "Fit only",
@@ -8331,6 +8375,13 @@ elif page == "Application Sessions":
                                     "2/3  Fitting returned; restoring the saved draft"
                                 )
                                 generation = normal_fit["generation"]
+                                attempted_fit = normal_fit.get("attempted_fit_result")
+                                if attempted_fit:
+                                    st.session_state[f"optimizer_latest_attempt_{current_application_id}"] = {
+                                        "fit": attempted_fit,
+                                        "generation_id": normal_fit.get("new_draft_generation_id") or generation.get("generation_id"),
+                                        "active_generation_id": generation.get("generation_id"),
+                                    }
                                 # Record the native fit handler response BEFORE any
                                 # other downstream action or st.rerun can fail.
                                 v312b12_fit_result = generation.get("fit_result") or {}
@@ -8711,6 +8762,9 @@ elif page == "Application Sessions":
 
             tailored_resume_copy_path = st.session_state.get(tailored_docx_key)
             fit_result = st.session_state.get(tailored_fit_result_key)
+            if phase9f_f_active and current_application_id is not None:
+                from tailoring.canonical_evidence_library_ui_b235 import render_active_fit_promotion
+                render_active_fit_promotion(st, application_id=int(current_application_id), fit_result=fit_result)
             # V3.9: report PRE-FIT duplicate removals against the ACTUAL saved DOCX.
             from tailoring.phase9f_prefit_dedupe_v39 import render_v39_dedupe_receipt
             render_v39_dedupe_receipt(
@@ -9933,6 +9987,8 @@ elif page == "Job Market Insights":
 elif page == "Profile & Evidence":
     st.divider()
     st.header("Profile & Evidence Library")
+    from tailoring.canonical_evidence_library_ui_b235 import render_history
+    render_history(st)
 
     st.caption(
         "Add truthful evidence that may not fit into your current one-page resume. "

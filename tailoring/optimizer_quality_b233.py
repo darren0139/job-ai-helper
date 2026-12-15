@@ -1,0 +1,72 @@
+"""Read-only optimizer hints. No scoring, approval, or persistence authority."""
+from copy import deepcopy
+from collections import defaultdict
+
+VERSION = "b233-evidence-first-v1"
+
+
+def protect_base_witnesses(projects, baseline):
+    """Protect exact already-credited project text in a copied fitting payload.
+
+    Caller must provide the authenticated frozen native baseline. No invented
+    requirement links or proxy points; this is a fit-time retention hint only.
+    """
+    result = deepcopy(projects)
+    rows = result.get("recommended_projects") or []
+    locations = defaultdict(list)
+    for row in rows:
+        texts = row.get("draft_bullets") or []
+        metas = row.get("bullet_evidence_priorities") or []
+        if len(texts) != len(metas) or any(not isinstance(m, dict) or m.get("bullet_text") != t or m.get("bullet_index") != i for i, (t,m) in enumerate(zip(texts,metas))):
+            continue
+        for i, text in enumerate(texts):
+            locations[text].append((row, i, metas[i]))
+    protected = []
+    for requirement in (baseline or {}).get("canonical_requirements", []):
+        if (requirement.get("score_eligible") is False or requirement.get("evidence_eligible") is False
+                or requirement.get("match_label") not in {"weak", "transferable", "direct"}):
+            continue
+        rid = requirement.get("requirement_id")
+        if not rid:
+            continue
+        for ev in requirement.get("evidence") or []:
+            text = ev.get("text")
+            if ev.get("section") != "projects" or not isinstance(text, str) or len(locations[text]) != 1:
+                continue
+            row, i, meta = locations[text][0]
+            meta["protect_during_fitting"] = True
+            meta["protected_requirement_ids"] = sorted(set(meta.get("protected_requirement_ids") or []) | {rid})
+            row["protected_bullet_indexes"] = sorted(set(row.get("protected_bullet_indexes") or []) | {i})
+            protected.append({"requirement_id": rid, "bullet": text, "project": row.get("display_title") or row.get("title")})
+    return result, protected
+
+
+def compatible_draft_reasons(previous, current, *, context_matches, lifecycle):
+    """Explain the existing strict compatibility predicate without relaxing it."""
+    if previous.get("generation_id") == current.get("generation_id"):
+        return ["same_generation"]
+    if previous.get("application_id") != current.get("application_id"):
+        return ["different_application"]
+    if previous.get("status") != "draft" or not context_matches:
+        return ["draft_or_context_mismatch"]
+    p, c = lifecycle(previous), lifecycle(current)
+    reasons = []
+    if not p.get("generation_input_fingerprint") or p.get("generation_input_fingerprint") != c.get("generation_input_fingerprint"):
+        reasons.append("generation_input_fingerprint")
+    pf, cf = p.get("fit") or {}, c.get("fit") or {}
+    if pf.get("status") != "completed" or cf.get("status") != "completed":
+        reasons.append("fit_not_completed")
+    ps, cs = pf.get("settings") or {}, cf.get("settings") or {}
+    if not cs or ps != cs:
+        reasons.extend("fit_setting:" + str(k) for k in sorted(set(ps) | set(cs)) if ps.get(k) != cs.get(k) or (k in ps) != (k in cs))
+        if not cs:
+            reasons.append("fit_settings_missing")
+    if cs.get("adaptive_skills_mode") not in {"preserve_supported", "full_pool_optimized"} or cs.get("adaptive_projects_mode") == "manual":
+        reasons.append("selection_policy")
+    if any((g.get("generation_settings") or {}).get("jd_rephrase_preview") for g in (previous, current)):
+        reasons.append("manual_rephrase_preview")
+    for section, name in (("projects", "adaptive_fit_original_projects"), ("skills", "adaptive_fit_original_skill_ranking")):
+        a, b = (previous.get(section) or {}).get(name), (current.get(section) or {}).get(name)
+        if a is None or a != b:
+            reasons.append(name)
+    return reasons

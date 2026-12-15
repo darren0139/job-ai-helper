@@ -7,9 +7,10 @@ from itertools import combinations, product
 import json
 
 from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _remap, _skill_lines
+from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v1"
+VERSION = "b228h-complete-pool-search-v6-b236"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -141,26 +142,104 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
 
     def order(candidate):
         cost = candidate["layout_line_estimate_delta"]
-        return (*_hits_key(candidate["gap_hits"]), max(0, cost), cost,
+        hits = _hits_key(candidate["gap_hits"])
+        # Exact Base recovery remains first. Reserve early attention for
+        # source-grounded redundancy consolidation ahead of speculative gains.
+        return (*hits[:2], int(not (candidate.get("b234_consolidation") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
+                max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
 
+    full_pool = settings.get("adaptive_skills_mode") == "full_pool_optimized"
+    from resume_builder.pdf_layout_geometry import estimate_skill_line_cost
+
     skill_moves, project_moves, standalone, jointly = [], [], [], []
-    skill_items = [item for item in admission["skills"] if item["admission"] == "eligible" and item["hits"]]
+    consolidation_moves = []
+    from tailoring.canonical_achievement_b235 import covered_pairs, introduced_conflicts
+    if full_pool and settings.get("allow_bullet_fusion") is True:
+        # A prior consolidation (including a promoted Library wording) may
+        # already coexist with another alternative. Offer a native-verified
+        # removal rather than silently modifying the incumbent or its sources.
+        for pos, row in enumerate(rows):
+            metadata = _meta(row)
+            if not metadata:
+                continue
+            for canonical, other in covered_pairs(row["draft_bullets"]):
+                if other == row["draft_bullets"][0] or metadata[other].get("lead_first_policy_version"):
+                    continue
+                p = _project_variant(projects, rows, pos, metadata,
+                                     [t for t in row["draft_bullets"] if t != other], [])
+                consolidation_moves.append(trial("remove_canonical_redundancy", p=p,
+                    project=full_title(row), bullet_removed=other, canonical_retained=canonical,
+                    density_improvement=True, edit_count=1))
+    if full_pool and settings.get("allow_bullet_fusion") is True:
+        from tailoring.optimizer_consolidation_b234 import propose_project_consolidations
+        for pos, row in enumerate(rows):
+            authorized = {item["text"] for item in admission["bullets"]
+                          if item.get("current_project") == full_title(row)
+                          and item.get("admission") == "already_visible" and item.get("sources")}
+            for alternative, proof in propose_project_consolidations(row, authorized):
+                p = {**projects, "recommended_projects": [*rows[:pos], alternative, *rows[pos+1:]]}
+                consolidation_moves.append(trial("auto_consolidate_project_bullets", p=p,
+                    project=full_title(row), b234_consolidation=[proof], density_improvement=True, edit_count=1))
+        from tailoring.project_narrative_b236 import propose as propose_narrative
+        for pos, row in enumerate(rows):
+            items = [item for item in admission['bullets'] if item.get('current_project') == full_title(row)
+                     and item.get('admission') in {'eligible', 'already_visible'} and item.get('sources')]
+            for alternative, method in propose_narrative(row, {item['text'] for item in items},
+                                                          [item for item in items if item['admission']=='eligible']):
+                if len(alternative['draft_bullets']) > max_bullets:
+                    continue
+                p = {**projects, 'recommended_projects': [*rows[:pos], alternative, *rows[pos+1:]]}
+                consolidation_moves.append(trial('improve_project_narrative', p=p, project=full_title(row),
+                    narrative_method=method, density_improvement=True, edit_count=1))
+        # One independent pair across projects can save enough space to avoid
+        # an intermediate render. Singles remain candidates if the pair fails.
+        preferred = sorted((c for c in consolidation_moves if c.get("b234_consolidation")), key=order)[:BEAM_WIDTH]
+        for left, right in combinations(preferred, 2):
+            a, b = left["project"], right["project"]
+            if a == b:
+                continue
+            left_rows = {full_title(r): r for r in left["projects"]["recommended_projects"]}
+            p = {**projects, "recommended_projects": [left_rows[a] if full_title(r)==a else r
+                 for r in right["projects"]["recommended_projects"]]}
+            jointly.append(trial("auto_consolidate_two_projects", p=p,
+                b234_consolidation=left["b234_consolidation"] + right["b234_consolidation"],
+                density_improvement=True, edit_count=2))
+    skill_items = [item for item in admission["skills"] if item["admission"] == "eligible"
+                   and (item["hits"] or (full_pool and int(ranking[item["key"]].get("evidence_strength") or 0) >= 4))]
     for item in skill_items:
         item = {**item, "ranking": ranking[item["key"]]}
-        for donor in [(None, None), *skill_donors]:
+        for donor in [(None, None), *(skill_donors if item["hits"] else [])]:
             key, text = donor
-            for compact in (False, True) if settings.get("allow_skills_compaction") else (False,):
+            for compact in (False, True) if item["hits"] and settings.get("allow_skills_compaction") else (False,):
                 result = _skill_variant(skills, item, key, compact)
                 if len({_key(x) for _, values in _skill_lines(result) for x in values}) < minimum_skills:
                     continue
                 skill_moves.append(trial("exchange_skill" if key else "restore_skill", s=result,
                                          hits=item["hits"], skill_added=item["text"], skill_removed=text,
-                                         skill_compacted=compact, edit_count=1 + bool(key)))
+                                         skill_compacted=compact, edit_count=1 + bool(key),
+                                         density_improvement=full_pool and key is None,
+                                         horizontal_fit_hint=estimate_skill_line_cost(
+                                             fit.get("layout_geometry") or {}, item["category"], item["text"]
+                                         ) if full_pool and key is None else None))
     for key, text in skill_donors:
         if len(visible_skills) > minimum_skills:
             standalone.append(trial("trim_skill", s=_skill_variant(skills, removed=key),
                                     skill_removed=text, edit_count=1))
+    if full_pool and settings.get("allow_skills_compaction"):
+        from tailoring.adaptive_skill_selection_v2 import full_pool_skill_identity
+        alias_groups = defaultdict(list)
+        for key, text in visible_skills.items():
+            alias_groups[full_pool_skill_identity(text)].append((key, text))
+        for group in alias_groups.values():
+            if len(group) < 2 or len(visible_skills) <= minimum_skills:
+                continue
+            for key, text in group:
+                if key in protected_skills:
+                    continue
+                # Both alternatives can compete; native evidence decides which spelling is safe.
+                standalone.append(trial("remove_equivalent_skill_alias", s=_skill_variant(skills, removed=key),
+                                        skill_removed=text, density_improvement=True, edit_count=1))
     if settings.get("allow_skills_compaction"):
         standalone.append(trial("consolidate_skill_categories", s=_skill_variant(skills, compact=True)))
     if settings.get("project_header_layout") == "auto" and header == "stacked":
@@ -177,12 +256,20 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             text = item["text"]
             for donor in [None, *bullet_donors[pos]]:
                 texts = [t for t in row["draft_bullets"] if t != donor] + [text]
-                if len(texts) > max_bullets:
+                if len(texts) > max_bullets or any(same_achievement(text, other) for other in texts[:-1]):
                     continue
                 p = _project_variant(projects, rows, pos, {**metadata, text: item["metadata"]}, texts, [item])
                 project_moves.append(trial("exchange_bullet" if donor else "restore_bullet", p=p, hits=item["hits"],
                                            bullet_added=text, bullet_removed=donor, project=full_title(row),
                                            edit_count=1 + bool(donor)))
+        if full_pool:
+            from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
+
+            deduped = dedupe_prepared_projects({"recommended_projects": [row]})["recommended_projects"][0]
+            if deduped["draft_bullets"] != row["draft_bullets"]:
+                p = _project_variant(projects, rows, pos, metadata, deduped["draft_bullets"], [])
+                project_moves.append(trial("remove_repeated_achievement", p=p, project=full_title(row),
+                                           density_improvement=True, edit_count=1))
         for donor in bullet_donors[pos]:
             p = _project_variant(projects, rows, pos, metadata,
                                  [t for t in row["draft_bullets"] if t != donor], [])
@@ -194,7 +281,10 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             if {h["requirement_id"] for h in left["hits"]} == {h["requirement_id"] for h in right["hits"]}:
                 continue
             texts = [*row["draft_bullets"], left["text"], right["text"]]
-            if len(texts) > max_bullets:
+            if (len(texts) > max_bullets
+                    or any(same_achievement(texts[index], prior)
+                           for index in (len(texts) - 2, len(texts) - 1)
+                           for prior in texts[:index])):
                 continue
             p = _project_variant(projects, rows, pos, {**metadata, **{x["text"]: x["metadata"] for x in (left, right)}},
                                  texts, [left, right])
@@ -208,8 +298,12 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             continue
         available = [item for item in admission["bullets"] if item["project"] == title and item["admission"] == "eligible"]
         available.sort(key=lambda item: (*_hits_key(item["hits"]), len(item["text"]), item["text"]))
+        distinct_work = []
+        for item in available:
+            if not any(same_achievement(item["text"], other["text"]) for other in distinct_work):
+                distinct_work.append(item)
         for depth in (1, 2, 3):
-            subset = available[:min(depth, max_bullets)]
+            subset = distinct_work[:min(depth, max_bullets)]
             if not subset or len(subset) < depth or not any(item["hits"] for item in subset):
                 continue
             texts = [item["text"] for item in subset]
@@ -260,7 +354,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         left_drop, right_drop = left.get("skill_removed"), right.get("skill_removed")
         if a == b or (left_drop and left_drop == right_drop):
             continue
-        if {hit["requirement_id"] for hit in left["gap_hits"]} == {hit["requirement_id"] for hit in right["gap_hits"]}:
+        horizontal_pack = full_pool and left.get("horizontal_fit_hint") == right.get("horizontal_fit_hint") == 0
+        if not horizontal_pack and {hit["requirement_id"] for hit in left["gap_hits"]} == {hit["requirement_id"] for hit in right["gap_hits"]}:
             continue
         second = _skill_variant(left["skills"], by_skill[b], _key(right_drop) if right_drop else None,
                                 right.get("skill_compacted", False))
@@ -268,10 +363,15 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             multi_skill.append(trial("restore_complementary_skills", s=second,
                                     hits=left["gap_hits"] + right["gap_hits"], skills_added=[a, b],
                                     skills_removed=[x for x in (left_drop, right_drop) if x],
-                                    edit_count=left["edit_count"] + right["edit_count"]))
+                                    edit_count=left["edit_count"] + right["edit_count"],
+                                    density_improvement=horizontal_pack, horizontal_fit_hint=0 if horizontal_pack else None))
     for a, b in product([*skill_beam, *sorted(multi_skill, key=order)[:BEAM_WIDTH]], project_beam):
-        if len({hit["requirement_id"] for hit in a["gap_hits"] + b["gap_hits"]}) > 1:
-            jointly.append(combine(a, b))
+        if (len({hit["requirement_id"] for hit in a["gap_hits"] + b["gap_hits"]}) > 1
+                or (full_pool and a.get("density_improvement") and b.get("density_improvement"))):
+            combined = combine(a, b)
+            if full_pool and (a.get("density_improvement") or b.get("density_improvement")):
+                combined["density_improvement"] = True
+            jointly.append(combined)
     for layout in standalone:
         if layout["signature"] != initial_key and layout["strategy"] in {"consolidate_skill_categories", "compact_project_headers"}:
             for b in project_beam:
@@ -287,25 +387,62 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                              bullets_added=[t for c in (left, right) for t in c.get("bullets_added", [c.get("bullet_added")]) if t],
                              edit_count=left["edit_count"] + right["edit_count"]))
 
-    raw = [*jointly, *multi_skill, *skill_moves, *project_moves, *standalone]
+    # A literal lost Base witness is more important than speculative additive
+    # gains. Offer bounded cross-project substitutions before rendering.
+    # Never remove a lead, an exact incumbent witness, or protected metadata.
+    if full_pool:
+        donors = []
+        for pos, row in enumerate(rows):
+            for text in bullet_donors[pos]:
+                overlap = any(partial_overlap(text, other) for other in row["draft_bullets"] if other != text)
+                donors.append((not overlap, -len(text), pos, text))
+        donors.sort()
+        for move in project_moves:
+            if not any(h.get("restores_base") and h.get("reason") == "literal_base_witness" for h in move["gap_hits"]):
+                continue
+            if move.get("bullet_removed") or move.get("strategy") != "restore_bullet":
+                continue
+            for _, _, pos, donor in donors[:BEAM_WIDTH]:
+                row = rows[pos]
+                if full_title(row) == move.get("project"):
+                    continue
+                moved_rows = move["projects"]["recommended_projects"]
+                if full_title(moved_rows[pos]) != full_title(row):
+                    continue
+                p = _project_variant(move["projects"], moved_rows, pos, _meta(row),
+                                     [t for t in row["draft_bullets"] if t != donor], [])
+                jointly.append(trial("recover_base_with_cross_project_swap", p=p, hits=move["gap_hits"],
+                                     project=move.get("project"), bullet_added=move.get("bullet_added"),
+                                     bullet_removed=donor, donor_project=full_title(row), edit_count=2))
+    raw = [*consolidation_moves, *jointly, *multi_skill, *skill_moves, *project_moves, *standalone]
     distinct = {}
+    from tailoring.optimizer_consolidation_b234 import reintroduced_sources
+    from tailoring.project_narrative_b236 import reintroduced as narrative_reintroduced
     for candidate in sorted(raw, key=order):
+        if reintroduced_sources(candidate["projects"]) or narrative_reintroduced(candidate['projects']):
+            continue
+        if full_pool and settings.get("allow_bullet_fusion") is True and introduced_conflicts(projects, candidate["projects"]):
+            continue
         if candidate["signature"] != initial_key:
             distinct.setdefault(candidate["signature"], candidate)
     # Defer only oversized estimates. Keep two lines of slack for wrap error,
     # and rescreen from actual PDF geometry when a neutral layout frees room.
     free = _geometry(fit)
     line_allowance = 2 + int(free // 10) if free is not None else None
+    if full_pool and free is not None:
+        # Existing native geometry is authoritative for the incumbent. The
+        # estimate is still coarse; retain one line of exploration tolerance.
+        line_allowance = 1 + max(0, int(free // 12))
     useful, deferred = [], []
     for move in distinct.values():
-        if not move["gap_hits"]:
+        if not move["gap_hits"] and not move.get("density_improvement"):
             continue
         if line_allowance is not None and move["layout_line_estimate_delta"] > line_allowance:
             deferred.append(move)
         else:
             useful.append(move)
     if useful or deferred:
-        useful.extend(c for c in distinct.values() if not c["gap_hits"]
+        useful.extend(c for c in distinct.values() if not c["gap_hits"] and not c.get("density_improvement")
                       and c["layout_line_estimate_delta"] < 0)
     shortlisted = Counter(c["strategy"] for c in useful)
     membership = defaultdict(set)
@@ -342,6 +479,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                      duplicate_candidate_count=len(raw) - len(distinct), shortlisted_candidate_count=len(useful),
                      candidate_families=dict(shortlisted), combination_beam_width=BEAM_WIDTH,
                      layout_deferred_candidate_count=len(deferred), layout_line_allowance=line_allowance,
+                     b234_consolidation_candidates=sum(bool(c.get("b234_consolidation")) for c in consolidation_moves),
+                     b235_canonical_trim_candidates=sum(c.get("strategy") == "remove_canonical_redundancy" for c in consolidation_moves),
                      candidate_space="complete_individual_pool_with_bounded_combinations")
     return useful, admission
 

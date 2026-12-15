@@ -5,7 +5,7 @@ from resume_builder.skills_section_compactor import skill_priority_score
 from tailoring.adaptive_skill_selection_v2 import _key
 from tailoring.skill_project_support import reconcile_skill_project_support
 
-VERSION = "b228-adaptive-restoration-v2.1-consistent-shortlist"
+VERSION = "b228-adaptive-restoration-v2.1-consistent-shortlist+b231a-horizontal-packing-v1+b231a1-full-pool"
 ROUND_WIDTH = 3
 INITIAL_PROBES = 6
 MAX_PROBES = 12
@@ -87,11 +87,11 @@ def restoration_skill_keys(skills):
     return relevant
 
 
-def deferred_skill_changes(skills):
+def deferred_skill_changes(skills, *, horizontal_extra_keys=()):
     selection = skills.get("adaptive_fit_selection") or {}
     eligible = set(selection.get("restoration_eligible_skill_keys") or [])
     deferred = set(selection.get("initially_deferred_skill_keys") or []) & eligible
-    worthwhile = restoration_skill_keys(skills)
+    worthwhile = restoration_skill_keys(skills) | (set(horizontal_extra_keys) & eligible)
     return [{
         "section": "skills",
         "change_type": "remove_skill",

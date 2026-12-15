@@ -1,12 +1,13 @@
 """Measurements of rendered résumé geometry. DOCX margins describe the usable box."""
 from __future__ import annotations
 
+from pathlib import Path
 from statistics import mean, median
 from zipfile import BadZipFile
 
 from docx.opc.exceptions import OpcError
 
-VERSION = "b228-native-layout-geometry-v1"
+VERSION = "b228-native-layout-geometry-v2"
 _HEADINGS = {
     "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
     "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
@@ -28,10 +29,29 @@ def measure_resume_layout(pdf_path, docx_path, *, skill_categories=()):
         if any(value is None for value in margins):
             return {"version": VERSION, "status": "unresolved_docx_margins"}
         left, top, right, bottom = [value.pt for value in margins]
-        with pymupdf.open(str(pdf_path)) as doc:
+        from resume_builder.native_render_cache_b230 import _hash, _json_hash, active_render_cache
+
+        cache = active_render_cache()
+        key = None
+        categories = tuple(skill_categories)
+        if cache is not None:
+            pdf_bytes = Path(pdf_path).read_bytes()
+            key = _json_hash([VERSION, pymupdf.VersionBind, _hash(pdf_bytes),
+                              [left, top, right, bottom], categories,
+                              None if cache.cross_application else cache.application_id])
+            cached = cache.get_layout(key)
+            if cached is not None:
+                return cached
+            document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        else:
+            document = pymupdf.open(str(pdf_path))
+        with document as doc:
             flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
-            pages = [_measure_page(page, left, top, right, bottom, skill_categories, flags) for page in doc]
-        return {"version": VERSION, "status": "measured", "pages": pages}
+            pages = [_measure_page(page, left, top, right, bottom, categories, flags) for page in doc]
+        result = {"version": VERSION, "status": "measured", "pages": pages}
+        if key is not None:
+            cache.put_layout(key, result)
+        return result
     except (ImportError, OSError, RuntimeError, ValueError, AttributeError, BadZipFile, OpcError):
         return {"version": VERSION, "status": "measurement_unavailable"}
 
@@ -49,6 +69,7 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
                 lines.append((line["bbox"], text))
     lines.sort(key=lambda row: (round(row[0][1], 0), row[0][0]))
     skill_lines = {}
+    project_lines = []
     previous = None
     current_section = ""
     active_category = None
@@ -68,6 +89,10 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         if is_heading:
             active_category = None
             current_section = heading
+        elif current_section in {"PROJECTS", "TECHNICAL PROJECTS"}:
+            project_lines.append({"width_pt": round(box[2] - box[0], 2),
+                                  "height_pt": round(box[3] - box[1], 2),
+                                  "top_pt": round(box[1], 2), "bottom_pt": round(box[3], 2)})
         elif current_section in {"SKILLS", "TECHNICAL SKILLS"}:
             for category in skill_categories:
                 if text.casefold().startswith(category.casefold() + ":"):
@@ -97,16 +122,17 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         "line_count": len(lines),
         "skill_categories": {key: {"line_count": len(rows), "wrapped_lines": len(rows) - 1,
                                    "last_line": rows[-1]} for key, rows in skill_lines.items()},
+        "project_line_measurements": project_lines,
         "observed_internal_gaps": gaps,
     }
 
 
 def estimate_skill_line_cost(layout, category, label):
     """Use measured tail width for ordering. Actual renders decide feasibility."""
-    pages = layout.get("pages") or []
+    pages = (layout or {}).get("pages") or []
     if not pages:
         return None
-    line = (pages[0]["skill_categories"].get(category) or {}).get("last_line")
+    line = ((pages[0].get("skill_categories") or {}).get(category) or {}).get("last_line")
     if not line:
         return 1
     mean_character_width = line["width_pt"] / max(1, line["characters"])

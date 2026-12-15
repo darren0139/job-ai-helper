@@ -160,6 +160,7 @@ class RenderCache:
                       'lookup_version':LOOKUP_VERSION,
                       'cross_application_enabled':self.cross_application,
                       'same_application_hits':0,'cross_application_hits':0,
+                      'layout_hits':0,'layout_misses':0,'layout_stores':0,
                       'cross_application_source_ids':{},'miss_reasons':{},
                       'bypass_reasons':{},'invalid_entries':{}}
 
@@ -300,8 +301,59 @@ class RenderCache:
         except Exception:
             self.stats['errors']+=1
 
+    def _layout_connection(self):
+        con = self._connect()
+        try:
+            con.execute("""CREATE TABLE IF NOT EXISTS layout_cache (
+                key TEXT PRIMARY KEY, application_id INTEGER NOT NULL, geometry TEXT NOT NULL,
+                digest TEXT NOT NULL, touched REAL NOT NULL
+            )""")
+            return con
+        except sqlite3.Error:
+            con.close()
+            raise
+
+    def get_layout(self, key):
+        from contextlib import closing
+
+        try:
+            with closing(self._layout_connection()) as con:
+                row = con.execute("SELECT application_id, geometry, digest FROM layout_cache "
+                                  "WHERE key=? AND touched>?", (key, time.time() - MAX_AGE)).fetchone()
+            if row and (self.cross_application or row[0] == self.application_id):
+                geometry = json.loads(row[1])
+                if _json_hash(geometry) == row[2] and geometry.get("status") == "measured":
+                    self.stats["layout_hits"] += 1
+                    return geometry
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            self.stats["errors"] += 1
+        self.stats["layout_misses"] += 1
+        return None
+
+    def put_layout(self, key, geometry):
+        from contextlib import closing
+
+        try:
+            payload = json.dumps(geometry, allow_nan=False)
+            if len(payload) > 256 * 1024 or geometry.get("status") != "measured":
+                return
+            with closing(self._layout_connection()) as con, con:
+                con.execute("INSERT OR REPLACE INTO layout_cache VALUES (?, ?, ?, ?, ?)",
+                            (key, self.application_id, payload, _json_hash(geometry), time.time()))
+                con.execute("DELETE FROM layout_cache WHERE touched<?", (time.time() - MAX_AGE,))
+                con.execute("DELETE FROM layout_cache WHERE key IN "
+                            "(SELECT key FROM layout_cache ORDER BY touched DESC LIMIT -1 OFFSET ?)",
+                            (MAX_ROWS,))
+            self.stats["layout_stores"] += 1
+        except (OSError, sqlite3.Error, ValueError, TypeError):
+            self.stats["errors"] += 1
+
     def receipt(self):
         return json.loads(json.dumps(self.stats))
+
+
+def active_render_cache():
+    return _ACTIVE.get()
 
 
 def begin_render_cache(application_id, *, enabled=True, path=None, env_factory=None, cross_application=True):

@@ -78,7 +78,12 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     skills = fit["tailored_skills_used"]
     current_rows = projects.get("recommended_projects", [])
     originals = source_projects.get("recommended_projects", [])
-    present_skills = {_key(item) for group in skills["skill_lines"] for item in group["items"]}
+    full_pool = settings.get("adaptive_skills_mode") == "full_pool_optimized"
+    if full_pool:
+        from tailoring.adaptive_skill_selection_v2 import full_pool_skill_identity
+    else:
+        full_pool_skill_identity = _key
+    present_skills = {full_pool_skill_identity(item) for group in skills["skill_lines"] for item in group["items"]}
     present_bullets = {clean(text).casefold() for row in current_rows for text in row["draft_bullets"]}
     historical = {_key(item) for item in (skills.get("adaptive_fit_selection") or {}).get("restoration_eligible_skill_keys", [])}
     exclude_skills = {_key(item) for item in settings.get("excluded_skill_keys", [])}
@@ -124,12 +129,17 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         return list(hits.values())
 
     skill_rows = []
+    seen_identities = set()
     for row in ranked:
         key, text = _key(row["skill"]), row["skill"]
         signals = {hit["requirement_id"]: hit["match_label"] for hit in row.get("requirement_match_details", [])}
         hits = potential(text, signals, experience=False)
+        identity = full_pool_skill_identity(text)
         reason = ("user_excluded" if key in exclude_skills else "skills_locked" if skill_lock
-                  else "already_visible" if key in present_skills else "eligible")
+                  else "equivalent_alias" if full_pool and identity in seen_identities
+                  else "already_visible" if identity in present_skills else "eligible")
+        if reason in {"already_visible", "eligible"}:
+            seen_identities.add(identity)
         skill_rows.append({"key": key, "text": text, "category": row["category"],
                            "sources": row["skill_sources"], "selected_project_support": row["selected_project_support"],
                            "previously_shortlisted": key in historical, "hits": hits, "admission": reason})
