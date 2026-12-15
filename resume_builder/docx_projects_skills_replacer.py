@@ -5903,6 +5903,12 @@ def _find_libreoffice_executable() -> str | None:
     return shutil.which("soffice") or shutil.which("libreoffice")
 
 
+from resume_builder.native_render_cache_b230 import (
+    cached_single_conversion, cached_batch_conversion,
+)
+
+
+@cached_single_conversion
 def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
     """
     Convert DOCX to PDF using LibreOffice if it is installed.
@@ -6022,6 +6028,7 @@ def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
             pass
 
 
+@cached_batch_conversion
 def convert_docx_batch_to_pdf_if_possible(
     docx_paths: list[str | Path],
     *, deadline: float | None = None,

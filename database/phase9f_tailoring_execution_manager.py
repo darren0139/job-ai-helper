@@ -3854,7 +3854,11 @@ def run_phase9f_normal_fit(
         confirmation=prepared["confirmation"],
         expected_identity=execution.get("source_artifact") or {},
     )
+    from resume_builder.native_render_cache_b230 import begin_render_cache, end_render_cache
     source_path, temporary = _materialise_exact_source_docx(artifact)
+    native_render_cache, native_render_cache_token = begin_render_cache(
+        application_id, enabled=native_selection_enabled,
+    )
     try:
         generation_values = lifecycle.get("settings") or {}
         fit_max_bullets = resolve_effective_fitting_bullet_ceiling(
@@ -4204,7 +4208,30 @@ def run_phase9f_normal_fit(
             )
             raise
     finally:
+        end_render_cache(native_render_cache_token)
         temporary.cleanup()
+    if native_render_cache is not None:
+        fit_result["b230_native_render_cache"] = native_render_cache.receipt()
+        _cache_stats = fit_result["b230_native_render_cache"]
+        _cache_message = (
+            "Persistent render cache: "
+            f"{_cache_stats['hits']} PDF conversions reused "
+            f"({_cache_stats.get('same_application_hits', 0)} same-app, "
+            f"{_cache_stats.get('cross_application_hits', 0)} cross-app), "
+            f"{_cache_stats['misses']} misses, {_cache_stats['stores']} stored, "
+            f"{_cache_stats['bypassed']} bypassed, {_cache_stats['errors']} cache errors."
+        )
+        print("[B2.30a.2] " + _cache_message, flush=True)
+        print("[B2.30a.2] Cross-application enabled:", _cache_stats.get("cross_application_enabled"),
+              "| sources:", _cache_stats.get("cross_application_source_ids", {}),
+              "| miss reasons:", _cache_stats.get("miss_reasons", {}),
+              "| bypass reasons:", _cache_stats.get("bypass_reasons", {}),
+              "| invalid entries:", _cache_stats.get("invalid_entries", {}), flush=True)
+        if joint_progress is not None:
+            try:
+                joint_progress(_cache_message)
+            except Exception:
+                pass  # UI feedback is not document authority.
     if not bool(fit_result.get("fit_one_page")):
         lifecycle["fit"] = {
             "status": "failed",

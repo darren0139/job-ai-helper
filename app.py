@@ -7917,6 +7917,35 @@ elif page == "Application Sessions":
                                            "Search can stop after two rounds without a verified improvement.")
                         if joint_controls_disabled and not phase9f_f_fit_settings_locked:
                             st.caption("Joint search requires automatic Projects and Skills selection and Skills compaction.")
+                        previous_render_cache = (st.session_state.get(tailored_fit_result_key) or {}).get("b230_native_render_cache") or {}
+                        if previous_render_cache:
+                            st.caption(
+                                f"Last persistent render cache · {previous_render_cache.get('hits', 0)} PDF conversions reused · "
+                                f"{previous_render_cache.get('misses', 0)} misses · "
+                                f"{previous_render_cache.get('stores', 0)} stored · "
+                                f"{previous_render_cache.get('bypassed', 0)} bypassed · "
+                                f"{previous_render_cache.get('errors', 0)} cache errors. "
+                                "Search and document verification still run normally."
+                            )
+                            if previous_render_cache.get("lookup_version"):
+                                st.caption(
+                                    "Saved native-render receipt · "
+                                    f"{previous_render_cache.get('same_application_hits', 0)} same-application hits · "
+                                    f"{previous_render_cache.get('cross_application_hits', 0)} cross-application hits · "
+                                    f"Cross-application reuse {'enabled' if previous_render_cache.get('cross_application_enabled') else 'disabled'} for that run."
+                                )
+                                _sources = previous_render_cache.get("cross_application_source_ids") or {}
+                                if _sources:
+                                    st.caption("Reused from: " + ", ".join(f"App {k}: {v}" for k, v in sorted(_sources.items())))
+                                for _label, _field in (("Miss reasons", "miss_reasons"),
+                                                       ("Bypass reasons", "bypass_reasons"),
+                                                       ("Invalid entries", "invalid_entries")):
+                                    _counts = previous_render_cache.get(_field) or {}
+                                    if _counts:
+                                        st.caption(_label + ": " + ", ".join(f"{k.replace('_', ' ')}: {v}" for k, v in sorted(_counts.items())))
+                            else:
+                                st.caption("Historical B2.30a receipt; cross-application diagnostics not recorded.")
+                            st.caption("Whole-fit reuse can restore an older receipt without running native conversion again.")
                         previous_joint = (st.session_state.get(tailored_fit_result_key) or {}).get("b228_live_joint") or {}
                         if previous_joint:
                             campaign = previous_joint.get("campaign") or {}
