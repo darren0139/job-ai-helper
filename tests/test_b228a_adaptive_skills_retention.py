@@ -32,9 +32,18 @@ class AdaptiveRetentionTests(unittest.TestCase):
         self.assertEqual(got["deterministic_skill_ranking"], before["deterministic_skill_ranking"])
 
     def test_bound_kept_and_no_silent_truncation(self):
-        self.assertEqual(len(select(fixture(MAX_PRESERVE_SUPPORTED), mode="preserve_supported")["skill_priorities"]), MAX_PRESERVE_SUPPORTED)
-        with self.assertRaisesRegex(ValueError, str(MAX_PRESERVE_SUPPORTED)):
-            select(fixture(MAX_PRESERVE_SUPPORTED + 1), mode="preserve_supported")
+        # MAX_PRESERVE_SUPPORTED is now a compatibility constant, not a cap.
+        for count in (MAX_PRESERVE_SUPPORTED, MAX_PRESERVE_SUPPORTED + 1, 500):
+            with self.subTest(count=count):
+                source = fixture(count)
+                before = deepcopy(source)
+                got = select(source, mode="preserve_supported")
+                expected = {row["skill_key"] for row in source["deterministic_skill_ranking"]}
+                self.assertEqual(len(got["skill_priorities"]), count)
+                self.assertEqual({row["skill_key"] for row in got["skill_priorities"]}, expected)
+                self.assertEqual(sum(len(line["items"]) for line in got["skill_lines"]), count)
+                self.assertEqual(got["adaptive_fit_selection"]["not_selected_skill_keys"], [])
+                self.assertEqual(source, before)
         with self.assertRaisesRegex(ValueError, "Too many manually"):
             normalise_adaptive_fit_settings("manual", [f"tool{i}" for i in range(101)])
 

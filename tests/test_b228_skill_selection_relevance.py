@@ -60,9 +60,20 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
         self.assertEqual(focused["skill_priorities"][0]["skill"], "Python")
         self.assertEqual(balanced["adaptive_fit_selection"]["selected_count"], 24)
         receipt = preserve["adaptive_fit_selection"]
-        self.assertEqual(receipt["initial_rendered_skill_count"], 18)
-        self.assertEqual(len(receipt["restoration_eligible_skill_keys"]), 131)
-        self.assertEqual(len(receipt["initially_deferred_skill_keys"]), 113)
+        # No prior skill_lines footprint: the current minimum-eight seed applies.
+        self.assertEqual(receipt["initial_rendered_skill_count"], 8)
+        self.assertEqual(receipt["selected_count"], 8)
+        eligible = receipt["restoration_eligible_skill_keys"]
+        selected = receipt["selected_skill_keys"]
+        deferred = receipt["initially_deferred_skill_keys"]
+        self.assertEqual(len(eligible), 131)
+        self.assertEqual(len(set(eligible)), 131)
+        self.assertEqual(len(deferred), 123)
+        self.assertEqual(len(set(selected)), 8)
+        self.assertEqual(len(set(deferred)), 123)
+        self.assertEqual(set(selected) | set(deferred), set(eligible))
+        self.assertFalse(set(selected) & set(deferred))
+        self.assertEqual(preserve["skill_priorities"][0]["skill"], "Python")
         self.assertEqual(receipt["protected_skill_keys"], [])
         self.assertEqual(full["adaptive_fit_selection"]["selected_count"], 131)
         self.assertEqual(full["adaptive_fit_selection"]["restoration_eligible_skill_keys"], [])

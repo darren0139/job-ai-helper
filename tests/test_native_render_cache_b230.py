@@ -80,7 +80,7 @@ class NativeRenderCacheTests(unittest.TestCase):
     def test_persistent_hit_across_scopes_fresh_output_path(self):
         first=self.single_wrapper()(self.a); expected=first.read_bytes(); first.unlink()
         self.open_scope(); second=self.single_wrapper()(self.b)
-        self.assertEqual(second,PREVIEW_DIR/'b.pdf'); self.assertEqual(second.read_bytes(),expected)
+        self.assertEqual(second.resolve(strict=True),(PREVIEW_DIR/'b.pdf').resolve(strict=True)); self.assertEqual(second.read_bytes(),expected)
         self.assertEqual(len(self.calls),1); self.assertEqual(self.scope.stats['hits'],1)
 
     def test_changed_content_and_environment_miss(self):
@@ -101,7 +101,7 @@ class NativeRenderCacheTests(unittest.TestCase):
         expected=self.single_wrapper()(self.a).read_bytes()
         self.open_scope(application_id=43)
         out=self.single_wrapper()(self.b)
-        self.assertEqual(out,PREVIEW_DIR/'b.pdf')
+        self.assertEqual(out.resolve(strict=True),(PREVIEW_DIR/'b.pdf').resolve(strict=True))
         self.assertEqual(out.read_bytes(),expected)
         self.assertEqual(len(self.calls),1)
         self.assertEqual(self.scope.stats['cross_application_hits'],1)

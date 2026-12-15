@@ -1,0 +1,90 @@
+"""B2.30b.2: shared checkpoint queue, exact JSON roundtrip, bounded fail-open behavior."""
+import copy
+import json
+import sqlite3
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+from contextlib import closing
+from unittest.mock import patch
+from tailoring.optimizer_search_checkpoint import SearchCheckpoint, _encode_queue, _decode_queue, QUEUE_CODEC
+
+
+class SharedCheckpointTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cache = SearchCheckpoint(Path(tmp.name) / "cache.sqlite3", "fixture")
+
+    def test_large_app162_shape_roundtrip_and_conclusive_outcomes(self):
+        # Model the large repeated metadata in the actual export, not private data.
+        projects = {"ranking": [{"text": "x" * 18000, "id": i} for i in range(53)],
+                    "recommended_projects": [{"draft_bullets": ["base"]}]}
+        skills = {"ranking": [{"text": "y" * 9000, "id": i} for i in range(30)], "skill_lines": []}
+        pending = [{"signature": str(i), "projects": {**projects, "recommended_projects": [{"draft_bullets": [str(i)]}]},
+                    "skills": skills, "header_layout": "stacked", "strategy": "restore"} for i in range(70)]
+        queue = {"pending": pending, "best": pending[0], "frontier": pending[1]}
+        # Expanded JSON exceeds the existing limit, but no fields are dropped.
+        self.assertGreater(len(json.dumps(queue).encode()), 64 * 1024 * 1024)
+        self.cache.save("search", queue)
+        self.cache.save("overflow", {"conclusive": True, "pages": 2, "reason": "native_overflow"})
+        other = SearchCheckpoint(self.cache.path, self.cache.identity)
+        saved = other.load()
+        self.assertEqual(saved["search"], queue)
+        self.assertTrue(saved["overflow"]["conclusive"])
+        self.assertEqual(self.cache.errors + other.errors, 0)
+        self.assertLess(self.cache.diagnostics()["queue_encoded_bytes"], 2 * 1024 * 1024)
+        self.assertEqual(self.cache.diagnostics()["successful_queue_saves"], 1)
+        self.assertEqual(self.cache.diagnostics()["successful_outcome_saves"], 1)
+        self.assertEqual(SearchCheckpoint(self.cache.path, "another").load(), {})
+
+    def test_equal_copies_and_unicode_order_preserved(self):
+        row = {"a": ["中文", "C#", None, True, 1, 1.0], "b": {"z": 1, "a": 2}}
+        queue = {"pending": [row, copy.deepcopy(row)], "best": None}
+        raw, stats = _encode_queue(queue)
+        result = _decode_queue(json.loads(raw))
+        self.assertEqual(json.dumps(result, ensure_ascii=False), json.dumps(queue, ensure_ascii=False))
+        self.assertGreater(stats["queue_shared_references"], 0)
+        self.assertIs(type(result["pending"][0]["a"][-1]), float)
+
+    def test_legacy_plain_json_remains_readable(self):
+        self.cache.save("search", {"pending": []})
+        old = {"pending": [{"signature": "old"}], "best": None}
+        with closing(sqlite3.connect(self.cache.path)) as con, con:
+            con.execute("UPDATE optimizer_search_checkpoints SET payload=?", (zlib.compress(json.dumps(old).encode()),))
+        self.assertEqual(self.cache.load()["search"], old)
+        self.assertEqual(self.cache.errors, 0)
+
+    def test_failed_save_preserves_last_durable_queue_and_reports_reason(self):
+        old = {"pending": []}
+        self.cache.save("search", old)
+        with patch("tailoring.optimizer_search_checkpoint.MAX_UNCOMPRESSED", 100):
+            self.cache.save("search", {"pending": ["large" * 100]})
+        self.assertEqual(self.cache.load()["search"], old)
+        self.assertEqual(self.cache.diagnostics()["error_reasons"], {"save_queue:uncompressed_limit": 1})
+
+    def test_malformed_forward_reference_fails_open(self):
+        self.cache.save("search", {"pending": []})
+        invalid = {"checkpoint_codec": QUEUE_CODEC, "nodes": [["list", [[0]]]], "root": [0]}
+        with closing(sqlite3.connect(self.cache.path)) as con, con:
+            con.execute("UPDATE optimizer_search_checkpoints SET payload=?", (zlib.compress(json.dumps(invalid).encode()),))
+        self.assertEqual(self.cache.load(), {})
+        self.assertEqual(self.cache.diagnostics()["error_reasons"], {"load:invalid_queue_reference": 1})
+
+    def test_cycle_nonfinite_and_expansion_rejected(self):
+        cyclic = {}; cyclic["self"] = cyclic
+        self.cache.save("search", cyclic)
+        self.cache.save("search", {"value": float("nan")})
+        with patch("tailoring.optimizer_search_checkpoint.MAX_EXPANDED_QUEUE_BYTES", 100):
+            self.cache.save("search", {"pending": ["x" * 120]})
+        self.assertEqual(self.cache.errors, 3)
+        self.assertEqual(self.cache.load(), {})
+
+    def test_native_pdf_table_untouched(self):
+        with closing(sqlite3.connect(self.cache.path)) as con, con:
+            con.execute("CREATE TABLE pdf_cache (key TEXT PRIMARY KEY, pdf BLOB)")
+            con.execute("INSERT INTO pdf_cache VALUES (?, ?)", ("key", b"unchanged"))
+        self.cache.save("search", {"pending": []})
+        with closing(sqlite3.connect(self.cache.path)) as con:
+            self.assertEqual(con.execute("SELECT * FROM pdf_cache").fetchall(), [("key", b"unchanged")])

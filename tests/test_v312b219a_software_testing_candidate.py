@@ -123,7 +123,7 @@ class SoftwareTestingPolicyTests(unittest.TestCase):
             legacy = prefit()
         self.assertEqual((legacy['removed_saved_evidence_points'], legacy['retained_saved_evidence_points']), (9, 9))
         self.assertEqual(legacy['retained'], library)
-        self.assertIn('source/order tie break', legacy['selection_reason'])
+        self.assertEqual(legacy['selection_reason'], 'Retained specific achievement details, then used source and order as tie breakers')
 
         active = prefit()
         self.assertEqual((active['removed_saved_evidence_points'], active['retained_saved_evidence_points']), (0, 9))

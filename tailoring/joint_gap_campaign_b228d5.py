@@ -406,7 +406,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if (not isinstance(saved_pending, list) or any(not valid_move(item) for item in saved_pending)
                 or any(saved_search.get(key) is not None and not valid_move(saved_search[key]) for key in ("best", "frontier"))):
             saved_search = {}
-            checkpoint.errors += 1
+            checkpoint.record_error("load", "invalid_queue_shape")
         conclusive = {
             key: value for key, value in stored.items()
             if key != "search" and isinstance(value, dict) and value.get("conclusive") is True
@@ -643,6 +643,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         pending_complete.update(retryable)
         save_search()
         receipt["checkpoint_errors"] = checkpoint.errors
+        receipt["checkpoint_storage"] = checkpoint.diagnostics()
     receipt['elapsed_seconds']=round(perf_counter()-started,3)
     receipt['render_requests_used']=len(receipt['probes'])
     if complete:
