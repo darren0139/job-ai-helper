@@ -8,6 +8,10 @@ from typing import Any
 
 import streamlit as st
 from tailoring.phase8_row_ui import render_phase8_rows
+from tailoring.phase8_version_selection_b230a3 import (
+    selection_state, record_selection, return_to_preferred,
+    saved_fit_labels, receipt_is_selected,
+)
 
 from database.tailoring_generation_control import (
     get_application_generation_control,
@@ -103,6 +107,7 @@ def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initia
     if result.get('document_analysis'):
         selected_only = (result.get('starting_document_contract') or {}).get('mode') == 'selected_base_docx_only'
         st.markdown('### Step 6 — Final Résumé Analysis / Phase8')
+        st.caption('Analysis for fitted version: ' + str(result.get('generation_id') or '')[:8])
         if selected_only:
             st.info('This Tailor Resume handoff has a frozen actual Selected Base DOCX and a fitted final DOCX. '
                     'There is no separately uploaded Initial DOCX. The document comparison below is '
@@ -716,29 +721,60 @@ def render_phase8_verification(
         else ""
     )
     preferred_id = str(preferred_generation_id or "").strip()
-    default_generation_id = preferred_id or approved_id
-    default_index = next(
-        (
-            index
-            for index, state in enumerate(eligible)
-            if str(state.get("generation_id") or "")
-            == default_generation_id
-        ),
-        0,
-    )
-    by_id = {
-        str(state["generation_id"]): state
-        for state in eligible
-    }
+    by_id = {str(state["generation_id"]): state for state in eligible}
+    state_key = f"phase8_inspection_b230a3_{application_id}"
+    widget_key = f"phase8_generation_{application_id}"
+    previous_selection = st.session_state.get(state_key)
+    inspection = selection_state(previous_selection, by_id, preferred_id, approved_id)
+    st.session_state[state_key] = inspection
+    target_id = inspection["target"]
+    # Assign before widget creation. The callback records deliberate selections
+    # independently of widget state, including when Streamlit changes options.
+    st.session_state[widget_key] = inspection["selected"]
+
+    def _inspection_label(value):
+        state = by_id[value]
+        effort, screening, _ = saved_fit_labels(state)
+        marker = ("Workspace preferred" if value == preferred_id else
+                  "Approved" if value == approved_id else "Other version")
+        return f"{_label(state)} · {marker} · {effort} · {screening}"
+
     selected_id = st.selectbox(
         "Fitted version",
         options=list(by_id),
-        index=default_index,
-        format_func=lambda value: _label(by_id[value]),
-        key=f"phase8_generation_{application_id}",
+        format_func=_inspection_label,
+        key=widget_key,
+        on_change=record_selection,
+        args=(st.session_state, state_key, widget_key, tuple(by_id)),
     )
     selected = by_id[selected_id]
-    st.caption("Phase 8 inspects the fitted version selected here. For supported Phase 9F sessions, Step 1, Step 4 and the sidebar use the active workspace draft or current approved résumé, not an alternate inspected version.")
+    st.session_state[state_key] = {**inspection, "selected": selected_id}
+    short_id = selected_id[:8]
+    if preferred_id in by_id:
+        st.caption(f"Active workspace / preferred fitted version: {preferred_id[:8]}")
+    else:
+        st.caption("No eligible workspace-preferred version is available in this selector.")
+    if selected_id == preferred_id:
+        st.info(f"Inspecting {short_id} — active workspace / preferred fitted version.")
+    elif target_id and selected_id != target_id:
+        st.warning(f"Inspecting {short_id} — alternate saved version. "
+                   f"The preferred version remains {target_id[:8]}.")
+        st.button("Return to preferred fitted version", width="stretch",
+                  key=f"phase8_return_preferred_b230a3_{application_id}",
+                  on_click=return_to_preferred,
+                  args=(st.session_state, state_key, target_id))
+    else:
+        st.info(f"Inspecting {short_id} — saved fitted version.")
+    effort, screening, skill_policy = saved_fit_labels(selected)
+    st.caption(f"Saved fit: {effort} · {screening} · Skills: {skill_policy}")
+    if selected.get("created_at"):
+        st.caption(f"Created: {selected['created_at']}")
+    st.caption("Inspection does not change the active workspace résumé or approval target. "
+               "For supported Phase 9F sessions, Step 1, Step 4 and the sidebar follow the active workspace draft or current approved résumé.")
+
+    def _selected_receipt_current(receipt):
+        return (receipt_is_selected(receipt, selected_id)
+                and phase8_verification_is_current(receipt, selected))
 
     status_col, pages_col, cost_col = st.columns(3)
     status_col.metric(
@@ -798,8 +834,9 @@ def render_phase8_verification(
             return f"{prefix}: reused the current exact-snapshot verification."
         return f"{prefix}: saved a new zero-cost verification for the exact fitted snapshot."
 
-    latest = get_latest_tailoring_verification(application_id, selected_id)
-    if not phase8_verification_is_current(latest, selected):
+    with st.spinner(f"Loading Phase 8 receipt for {short_id}…"):
+        latest = get_latest_tailoring_verification(application_id, selected_id)
+    if not _selected_receipt_current(latest):
         refresh_reason = phase8_verification_refresh_reason(latest, selected)
         st.caption(
             "Automatically verifying the exact fitted résumé because the "
@@ -807,11 +844,11 @@ def render_phase8_verification(
         )
         try:
             with st.spinner(
-                "Automatically verifying the exact fitted résumé deterministically..."
+                f"Automatically verifying fitted version {short_id} deterministically..."
             ):
                 auto_saved = _execute_selected_verification()
             latest = get_latest_tailoring_verification(application_id, selected_id)
-            if phase8_verification_is_current(latest, selected):
+            if _selected_receipt_current(latest):
                 st.success(_cache_message(auto_saved, automatic=True))
             else:
                 latest = None
@@ -826,11 +863,11 @@ def render_phase8_verification(
             latest = None
             st.error(f"Automatic Phase 8 verification failed: {exc}")
 
-    if phase8_verification_is_current(latest, selected):
-        st.caption(
-            "✓ Phase 8 is current for this exact fitted snapshot. Approval remains "
-            "a separate explicit user action."
-        )
+    if _selected_receipt_current(latest):
+        st.success(f"Phase 8 loaded for {short_id} — current exact fitted snapshot. "
+                   "Approval remains a separate explicit user action.")
+    else:
+        st.warning(f"No current Phase 8 receipt for {short_id}. Scores and downloads are withheld.")
 
     if st.button(
         "Re-run Phase 8 verification",
@@ -841,9 +878,9 @@ def render_phase8_verification(
         ),
     ):
         try:
-            with st.spinner("Re-running deterministic Phase 8 verification..."):
+            with st.spinner(f"Re-running deterministic Phase 8 verification for {short_id}…"):
                 manual_saved = _execute_selected_verification()
-            st.session_state[f"phase8_flash_{application_id}"] = _cache_message(
+            st.session_state[f"phase8_flash_{application_id}_{selected_id}"] = _cache_message(
                 manual_saved,
                 automatic=False,
             )
@@ -853,11 +890,11 @@ def render_phase8_verification(
         except Exception as exc:
             st.error(f"Phase 8 verification failed: {exc}")
 
-    flash = st.session_state.pop(f"phase8_flash_{application_id}", "")
-    if flash:
-        st.success(flash)
+    flash = st.session_state.pop(f"phase8_flash_{application_id}_{selected_id}", "")
+    if flash and _selected_receipt_current(latest):
+        st.success(f"{short_id}: {flash}")
 
-    if isinstance(latest, dict):
+    if _selected_receipt_current(latest):
         refreshed_latest = (
             latest
             if phase9f_generation_id
@@ -881,7 +918,10 @@ def render_phase8_verification(
                 result=refreshed_latest,
             )
             refreshed_latest.pop("cache_status", None)
-        current = phase8_verification_is_current(refreshed_latest, selected)
+        current = _selected_receipt_current(refreshed_latest)
+        if not current:
+            st.warning(f"Phase 8 receipt for {short_id} is no longer current. Scores and downloads are withheld.")
+            return
         bonus = None
         if current:
             from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
