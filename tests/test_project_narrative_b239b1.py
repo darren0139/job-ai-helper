@@ -138,6 +138,18 @@ class QualityPreservationTests(unittest.TestCase):
         self.assertIn('b239b1_known_overlap_regressed',c)
         self.assertIn('b239b1_cumulative_quality_frontiers',c)
         self.assertIn('b239b1_stale_overlap_candidates_skipped',c)
-        self.assertIn('prefer_historical_quality(',m)
+        # B2.37b supersedes the original quality-only retention helper.
+        # Check the actual final historical retention path, not a token elsewhere.
+        h=m.split('def _retain_compatible_verified_draft(',1)[1].split('def run_phase9f_normal_fit(',1)[0]
+        self.assertIn('recorded_approval_matches(receipt, candidate)',h)
+        self.assertIn('authenticated_quality(',h)
+        self.assertIn('compare_native_evidence(current_analysis, old_analysis)',h)
+        self.assertIn('reason = historical_preference(decision, current, old_analysis, current_analysis,',h)
+        self.assertIn('fresh, fresh_jd = old_verifier(candidate["fit_result"])',h)
+        self.assertIn('parity(old_analysis, fresh_analysis)["status"] != "matched"',h)
+        self.assertIn('fresh_reason = historical_preference(fresh_decision, current, fresh_analysis, current_analysis,',h)
+        self.assertIn('compare_native_evidence(current_analysis, fresh_analysis)',h)
+        self.assertLess(h.index('fresh, fresh_jd = old_verifier('),h.index('fresh_reason = historical_preference('))
+        self.assertLess(h.index('fresh_reason = historical_preference('),h.index('retained.append('))
         self.assertIn('recorded_approval_matches(receipt, candidate)',m)
         self.assertIn('b239b1_warm_start_diagnostics',m)

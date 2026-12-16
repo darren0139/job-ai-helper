@@ -771,6 +771,8 @@ def build_phase8_verification(
     document_mode = bool((baseline_report.get('meta') or {}).get('document_analysis'))
     document_authority = None
     selected_base = None
+    exact_reference_context = None
+    document_parity = None
     if document_mode:
         from tailoring.document_grounded_analysis import validate_document_report, selected_base_analysis
         selected_base = selected_base_analysis(baseline_report)
@@ -831,8 +833,18 @@ def build_phase8_verification(
             raise ValueError('Fitted DOCX is missing or unreadable') from exc
         if readback_digest != final_digest:
             raise ValueError('Fitted DOCX changed during document readback')
+        from tailoring.stable_document_parity_b237a import (
+            VERSION as PARITY_VERSION, exact_reference, parity_profile, parity,
+        )
+        exact_reference_context = exact_reference(
+            final_resume_text, canonical_jd_text, baseline_report, initial_report, validate_document_report)
+        scoring_report = exact_reference_context[1] if exact_reference_context else baseline_report
+        scoring_kwargs = {}
+        if exact_reference_context:
+            scoring_kwargs["canonical_requirements"] = scoring_report["stable_analysis"]["canonical_requirements"]
         final_document = analyze_actual_resume_against_jd(resume_text=final_resume_text,
-            jd_text=canonical_jd_text, jd_profile=baseline_report.get('jd_profile') or {}, resume_profile=final_profile)
+            jd_text=canonical_jd_text, jd_profile=scoring_report.get('jd_profile') or {},
+            resume_profile=parity_profile(exact_reference_context, final_profile), **scoring_kwargs)
         preferred = ((baseline_report.get('meta') or {}).get('jd_user_inputs') or {}).get('preferred_requirement_overrides') or []
         final_document = apply_application_session_jd_user_inputs(final_document, raw_jd_text=canonical_jd_text,
             raw_resume_text=final_resume_text, preferred_requirements=preferred)
@@ -840,6 +852,10 @@ def build_phase8_verification(
         final_document.setdefault('meta', {})['document_analysis'] = final_document.pop('document_analysis')
         seal_document_report(final_document)
         after = final_document['stable_analysis']
+        if exact_reference_context:
+            document_parity = {"version": PARITY_VERSION, "reference": exact_reference_context[0],
+                "source_document_analysis_fingerprint": exact_reference_context[2]["fingerprint"],
+                "raw_native": parity(scoring_report["stable_analysis"], after)}
         document_authority = {'initial': authority, 'final': final_document['meta']['document_analysis'],
             'final_document_sha256': final_digest}
     raw_comparison = compare_stable_analyses(before, after)
@@ -873,6 +889,11 @@ def build_phase8_verification(
         final_document['stable_analysis'] = after
         seal_document_report(final_document)
         document_authority['final'] = final_document['meta']['document_analysis']
+    if document_parity is not None:
+        document_parity["final_native"] = parity(exact_reference_context[1]["stable_analysis"], after)
+    parity_ok = document_parity is None or (
+        document_parity["raw_native"]["status"] == "matched"
+        and document_parity["final_native"]["status"] == "matched")
     final_scoring_seed = build_final_scoring_seed(after)
     final_scoring_seed_fingerprint = (
         fingerprint_final_scoring_seed(final_scoring_seed)
@@ -925,9 +946,14 @@ def build_phase8_verification(
     comparison_valid = bool(
         comparison.get("canonical_requirement_ids_stable")
         and job_match_ab.get("comparable") is True
+        and parity_ok
     )
 
-    if not comparison.get("canonical_requirement_ids_stable"):
+    if not parity_ok:
+        verdict = "invalid_identical_document_parity"
+        verdict_message = ("Identical document text produced conflicting native outcomes. "
+                           "Review B2.37a parity diagnostics; approval is blocked.")
+    elif not comparison.get("canonical_requirement_ids_stable"):
         verdict = "invalid_canonical_mismatch"
         verdict_message = (
             "Verification stopped: the before and after analyses produced "
@@ -982,6 +1008,7 @@ def build_phase8_verification(
     return {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
         "document_analysis": document_authority,
+        "b237a_document_parity": document_parity,
         "selected_base_analysis": selected_base,
         "selected_base_job_match_ab": selected_base_job_match_ab,
         "verification_mode": "zero_cost_deterministic",

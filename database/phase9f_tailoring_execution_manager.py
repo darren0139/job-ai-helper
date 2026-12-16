@@ -3794,9 +3794,10 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     from tailoring.b228_base_preservation import (
         assess_normal_candidate, compare_native_evidence, recorded_approval_matches,
     )
-    from tailoring.full_pool_guard_b231a1 import should_retain_previous
-    from tailoring.project_narrative_b239b import prefer_historical_quality, authenticated_quality
-    from tailoring.optimizer_quality_b233 import compatible_draft_reasons
+    from tailoring.project_narrative_b239b import authenticated_quality
+    from tailoring.optimizer_quality_b233 import compatible_draft_reasons, compatible_search_policy_revision
+    from tailoring.stable_document_parity_b237a import METRICS, parity
+    from tailoring.historical_draft_protection_b237b import historical_preference
 
     section = execution.get("section_scope") or {}
     if not (section.get("projects_addressable") and section.get("skills_addressable")):
@@ -3809,6 +3810,10 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
         reasons = compatible_draft_reasons(candidate, saved,
                 context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
                 lifecycle=lambda row: _optimizer_compatible_lifecycle(row, requested_mode=selected_mode))
+        if quality_mode and reasons == ['fit_setting:joint_optimization_policy']:
+            previous_settings = (_optimizer_compatible_lifecycle(candidate, requested_mode=selected_mode).get('fit') or {}).get('settings') or {}
+            if compatible_search_policy_revision(previous_settings.get('joint_optimization_policy'), selected_settings.get('joint_optimization_policy')):
+                reasons = []
         if reasons:
             print("[B2.33] Historical draft rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
             continue
@@ -3829,21 +3834,44 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     current = assess_normal_candidate(verification, saved, raw_jd=raw_jd,
         base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
     retained = []
+    current_analysis = verification.get("after_stable_analysis") or {}
+    current_q = authenticated_quality(saved["fit_result"], current.get("candidate_docx_sha256")) if quality_mode else None
     for candidate, receipt, decision in prior:
-        comparison = compare_native_evidence(receipt.get("after_stable_analysis") or {},
-                                             verification.get("after_stable_analysis") or {})
-        quality_retained = quality_mode and prefer_historical_quality(
-            candidate.get('fit_result') or {}, saved['fit_result'], decision, current, comparison,
-            receipt.get('after_stable_analysis') or {}, verification.get('after_stable_analysis') or {})
-        if should_retain_previous(decision, current, comparison) or quality_retained:
-            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256')) if quality_mode else None
-            retained.append((candidate, decision, q if q is not None else (-999,)*5, quality_retained))
+        source_id = str(candidate["generation_id"])
+        try:
+            old_analysis = receipt.get("after_stable_analysis") or {}
+            q = authenticated_quality(candidate.get("fit_result") or {}, decision.get("candidate_docx_sha256")) if quality_mode else None
+            comparison = compare_native_evidence(current_analysis, old_analysis)
+            reason = historical_preference(decision, current, old_analysis, current_analysis,
+                                           comparison, q, current_q, quality_mode=quality_mode)
+            if not reason.startswith("retain_"):
+                print("[B2.37b] Historical draft held", source_id[:8], reason, flush=True)
+                continue
+            # Verify the exact old generation against the same current frozen
+            # source. Do not promote or rewrite an old receipt or its artifacts.
+            old_verifier = _normal_fit_verifier(execution=execution, artifact=artifact, target=candidate,
+                projects=candidate.get("projects") or {}, skills=candidate.get("skills") or {})
+            fresh, fresh_jd = old_verifier(candidate["fit_result"])
+            fresh_decision = assess_normal_candidate(fresh, candidate, raw_jd=fresh_jd,
+                base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
+            fresh_analysis = fresh.get("after_stable_analysis") or {}
+            if (fresh_decision.get("candidate_docx_sha256") != decision.get("candidate_docx_sha256")
+                    or parity(old_analysis, fresh_analysis)["status"] != "matched"):
+                print("[B2.37b] Historical draft held", source_id[:8], "receipt_reverification_mismatch", flush=True)
+                continue
+            fresh_reason = historical_preference(fresh_decision, current, fresh_analysis, current_analysis,
+                compare_native_evidence(current_analysis, fresh_analysis), q, current_q, quality_mode=quality_mode)
+            if fresh_reason.startswith("retain_"):
+                retained.append((candidate, fresh_decision,
+                    tuple(fresh_analysis[k] for k in METRICS), q if q is not None else (-999,)*5, fresh_reason))
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            print("[B2.37b] Historical draft held", source_id[:8], type(exc).__name__, str(exc), flush=True)
     if not retained:
         return None
-    # Stable choice among verified alternatives. Never move to a lower score.
-    candidate, decision, _, quality_retained = max(retained, key=lambda item: (item[1]["after_score"], item[2], str(item[0]["generation_id"])))
-    message = (("B2.39b.1: retained compatible narrative-quality draft " if quality_retained else "B2.31a.1: retained compatible verified draft ") + str(candidate["generation_id"])[:8]
-               + " (new draft " + str(saved["generation_id"])[:8] + " saved for review).")
+    candidate, decision, _, _, reason = max(retained,
+        key=lambda item: (item[2], item[3], str(item[0]["generation_id"])))
+    message = ("B2.37b: retained freshly reverified compatible draft " + str(candidate["generation_id"])[:8]
+               + " (" + reason + "; new draft " + str(saved["generation_id"])[:8] + " saved for review).")
     print(message, flush=True)
     if joint_progress is not None:
         try:
