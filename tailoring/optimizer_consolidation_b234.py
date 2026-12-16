@@ -58,6 +58,25 @@ def candidate_wording(a, b):
     return None
 
 
+def compact_ci_wording(a, b, *, styled=False):
+    """Shorter grammatical variant of a proven CI fusion; retain all clauses."""
+    original = candidate_wording(a,b)
+    if not original or original[1] != 'ci_testing_validation': return None
+    x,y = _CI.fullmatch(a), _CI.fullmatch(b)
+    if not x or not y: return None
+    validate = next((m for m in (x,y) if m['tail'].lower().startswith(' to validate ')),None)
+    running = next((m for m in (x,y) if m['tail'].lower().startswith(', running ')),None)
+    if not validate or not running or running['action'].casefold() != 'added automated unit tests': return None
+    action = validate['action']
+    if styled:
+        if not action.startswith('Built '): return None
+        action = 'Developed ' + action[6:]
+    result = (action + ' and automated unit tests; GitHub Actions CI on ' + validate['os']
+              + ' validates ' + validate['tail'][13:] + ', running ' + running['tail'][10:] + '.')
+    # Keep all validation targets/checks; only remove duplicate CI scaffolding.
+    return result if len(result) < len(original[0]) else None
+
+
 def _safe_original_choice(a, b, ma, mb):
     """Literal subsumption only: a complete original plus a separate conjunction.
 
@@ -105,6 +124,8 @@ def _proof_valid(record, texts):
             return False
         from tailoring.project_narrative_b236 import ci_style_variant
         return proposal[0] == out or (proposal[1] == 'ci_testing_validation' and ci_style_variant(proposal[0]) == out)
+    if record.get('method') == 'compact_shared_clause_fusion':
+        return out in {compact_ci_wording(*src), compact_ci_wording(*src, styled=True)}
     if record.get('method') == 'literal_original_selection':
         return out in src and _safe_original_choice(out, next(t for t in src if t != out), {}, {})
     return False

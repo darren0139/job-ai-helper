@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v9-b239b1"
+VERSION = "b228h-complete-pool-search-v10-b239b2"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -240,6 +240,23 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         quality_moves = [c for c in consolidation_moves if c.get('project')]
         combine_quality([c for c in quality_moves if c['layout_line_estimate_delta'] <= 0], 'combined_space_saving_edits')
         combine_quality(quality_moves, 'combined_quality_edits')
+        # Explicit bounded reinvestment: pair a compacting project with a
+        # different expanding project, preserving each exact derived row.
+        compactors = sorted((c for c in quality_moves if c['layout_line_estimate_delta']<0),key=order)[:4]
+        expansions = sorted((c for c in quality_moves if c.get('b239b_method') in {
+            'compact_ci_consolidation','compact_specific_integration_detail','compact_specific_feature_replacement',
+            'consolidate_unprinted_source_and_vary_verb','restore_specific_integration_detail'}),key=order)[:6]
+        for left in compactors:
+            for right in expansions:
+                if left['project']==right['project']: continue
+                lrows={full_title(r):r for r in left['projects']['recommended_projects']}
+                p={**projects,'recommended_projects':[lrows[left['project']] if full_title(r)==left['project'] else r for r in right['projects']['recommended_projects']]}
+                proofs=left.get('b234_consolidation',[])+right.get('b234_consolidation',[])
+                jointly.append(trial('compact_narrative_space_reinvestment',p=p,hits=left['gap_hits']+right['gap_hits'],
+                    b239b_method='compact_joint_reinvestment',density_improvement=True,
+                    b239b_combined_methods=[left.get('b239b_method') or left['strategy'],right.get('b239b_method') or right['strategy']],
+                    bullets_added=left.get('bullets_added',[])+right.get('bullets_added',[]),edit_count=2,
+                    **({'b234_consolidation':proofs} if proofs else {})))
         # One independent pair across projects can save enough space to avoid
         # an intermediate render. Singles remain candidates if the pair fails.
         preferred = sorted((c for c in consolidation_moves if c.get("b234_consolidation")), key=order)[:BEAM_WIDTH]
@@ -534,6 +551,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                      b234_consolidation_candidates=sum(bool(c.get("b234_consolidation")) for c in consolidation_moves),
                      b235_canonical_trim_candidates=sum(c.get("strategy") == "remove_canonical_redundancy" for c in consolidation_moves),
                      b236a_narrative_diagnostics=narrative_diagnostics,
+                     b239b2_compact_shortlisted=sum(str(c.get("b239b_method", "")).startswith("compact_") for c in useful),
+                     b239b2_compact_deferred=sum(str(c.get("b239b_method", "")).startswith("compact_") for c in deferred),
                      b239b_narrative_diagnostics=b239b_diagnostics,
                      b239b_narrative_shortlisted=sum(bool(c.get("b239b_method")) for c in useful),
                      b239b_narrative_deferred=sum(bool(c.get("b239b_method")) for c in deferred),

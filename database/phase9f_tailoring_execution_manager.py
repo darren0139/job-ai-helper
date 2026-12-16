@@ -3687,7 +3687,7 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
     )
     from resume_builder.pdf_layout_geometry import measure_resume_layout
     from tailoring.b228_base_preservation import assess_normal_candidate, compare_native_evidence, recorded_approval_matches
-    from tailoring.optimizer_quality_b233 import compatible_draft_reasons
+    from tailoring.optimizer_quality_b233 import compatible_draft_reasons, compatible_search_policy_revision
 
     from tailoring.project_narrative_b239b import authenticated_quality, component_floors
     quality_mode = settings.get('adaptive_skills_mode') == 'full_pool_optimized' and settings.get('allow_bullet_fusion') is True
@@ -3708,6 +3708,14 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
                 row, requested_mode=settings.get("adaptive_skills_mode")
             ),
         )
+        # A known search-version change alone can be retried as a new
+        # document candidate. All context, source ranking, exact old receipt,
+        # DOCX hash, native rerender, and current verification checks remain.
+        if quality_mode and reasons == ['fit_setting:joint_optimization_policy']:
+            previous_settings = (_optimizer_compatible_lifecycle(candidate, requested_mode=settings.get('adaptive_skills_mode')).get('fit') or {}).get('settings') or {}
+            if compatible_search_policy_revision(previous_settings.get('joint_optimization_policy'),settings.get('joint_optimization_policy')):
+                note(candidate,['b239b2_search_revision_reverification_required'])
+                reasons=[]
         if reasons:
             note(candidate,reasons)
             print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
@@ -3955,7 +3963,7 @@ def run_phase9f_normal_fit(
 
         from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
-        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1"
+        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1+b239b2-compact-narrative-v1"
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,

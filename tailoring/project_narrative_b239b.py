@@ -15,9 +15,9 @@ from tailoring.phase9f_bullet_redundancy import same_achievement
 from tailoring.canonical_achievement_b235 import canonical_covers
 from tailoring.optimizer_consolidation_b234 import (
     PROOF as FUSION_PROOF, _metadata, _proof_valid, candidate_wording,
-    propose_project_consolidations,
+    propose_project_consolidations, compact_ci_wording,
 )
-from tailoring.project_narrative_b236 import PROOF as NARRATIVE_PROOF, VERSION as NARRATIVE_VERSION, propose as propose_prior_narrative, _LEAD as _INTEGRATION_LEAD, _SETUP as _INTEGRATION_SETUP, query_detail_wording
+from tailoring.project_narrative_b236 import PROOF as NARRATIVE_PROOF, VERSION as NARRATIVE_VERSION, propose as propose_prior_narrative, _LEAD as _INTEGRATION_LEAD, _SETUP as _INTEGRATION_SETUP, _FEATURES as _INTEGRATION_FEATURES, query_detail_wording
 
 VERSION = 'b239b-general-project-narrative-v1'
 PROOF = 'b239b_narrative_trials'
@@ -95,6 +95,36 @@ def literal_credit(projects):
     return total
 
 
+def compact_integration_wording(lead, setup, feature):
+    rich = query_detail_wording(lead,setup,feature)
+    if not rich: return None
+    # The exact lead names the stack. Keep environment setup, features and
+    # outcome in the detail, removing only repeated stack/wordy phrasing.
+    return rich.replace('Set up the React and Supabase project environment', 'Set up the project environment', 1)
+
+
+def compact_feature_wording(lead, setup, feature):
+    # A source substitution, not a claim that setup and implementation are
+    # equivalent. The setup claim is deliberately omitted from this option.
+    if not query_detail_wording(lead,setup,feature): return None
+    m=_INTEGRATION_FEATURES.fullmatch(feature)
+    if not m or _UNCERTAIN.search(feature): return None
+    return 'Implemented '+m['features']+' for the '+m['domain']+' frontend.'
+
+
+_ENGINE_BROAD = re.compile(r'^Contributed to engine-level systems and gameplay feature support in an? (?P<n>[2-9]|[1-9][0-9])-person team project\.$', re.I)
+_ENGINE_ASSET = re.compile(r'^Built an? [^.;]+ asset manager (?:for a custom game engine|that centralised engine asset loading)[^.;]*\.$', re.I)
+_ENGINE_AUDIO = re.compile(r'^Integrated (?P<tech>[^,.;]+) into gameplay systems, supporting (?P<outcome>[^,.;]+) in (?P<article>an?) (?P<n>[2-9]|[1-9][0-9]|two|three|four|five|six|seven|eight|nine|ten)-person engine project\.$', re.I)
+_NUMBERS = dict(zip(('two','three','four','five','six','seven','eight','nine','ten'),map(str,range(2,11))))
+
+
+def compact_engine_team(broad, asset, audio):
+    b,a,c = _ENGINE_BROAD.fullmatch(broad), _ENGINE_ASSET.fullmatch(asset), _ENGINE_AUDIO.fullmatch(audio)
+    if not (b and a and c) or _UNCERTAIN.search(broad+' '+asset+' '+audio) or b['n'] != _NUMBERS.get(c['n'].casefold(), c['n']): return None
+    # Preserve team membership explicitly, not an invented leadership claim.
+    return 'Integrated '+c['tech']+' into gameplay systems in '+c['article']+' '+c['n']+'-person engine team, supporting '+c['outcome']+'.'
+
+
 def _integration_overlap(a,b):
     # Same explicit, previously supported lead/setup grammar. Shared stack
     # names alone are not evidence of a repeated activity.
@@ -146,7 +176,8 @@ def quality_priority(before, candidate):
         bucket = 3
     else:
         bucket = 4
-    return (bucket, *(-v for v in new[:5]), max(0, cost), cost)
+    compact = candidate.get("b239b_method", "").startswith("compact_")
+    return (bucket, *(-v for v in new[:5]), max(0, cost), int(not compact), cost)
 
 
 
@@ -342,6 +373,17 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
             for item in eligible:
                 t=item['text']
                 if not query_detail_wording(lead,setup,t): continue
+                # Prefer a concrete feature to an unprotected setup-only row.
+                # Do not transfer metadata from a deliberately omitted claim.
+                short=compact_feature_wording(lead,setup,t)
+                if short and short not in ts and not _protected_removal(meta[old]):
+                    short_audit=car([lead,t],lead+' '+short)
+                    if short_audit.get('preserves_minimum'):
+                        c=_remap(row,[short if x==old else x for x in ts],{**meta,short:item.get('metadata') or {}})
+                        if trim_proof is not None:
+                            c[PROOF]=[p for p in c.get(PROOF,[]) if p!=trim_proof]
+                        _record_source(c,item);_record_source(c,authorized[setup]);_record_source(c,authorized[lead])
+                        finish(c,'compact_specific_feature_replacement',[item],replaced=[setup,t]+([old] if old!=setup else []),retained=short,witness=lead,allow_fusion_gain=True,car_audit=short_audit)
                 texts=[*ts[:i],setup,t,*ts[i+1:]]
                 c=_remap(row,texts,{**meta,setup:meta[old],t:item.get('metadata') or {}})
                 if trim_proof is not None:
@@ -388,6 +430,69 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
                 log('car_rejected',method=method,source=old,reasons=audit.get('reasons',[]));continue
             c=_remap(row,[t if x==old else x for x in ts],{**meta,t:meta[old]});_record_source(c,authorized[old])
             finish(c,method,replaced=[old],retained=t,witness=witness,car_audit=audit)
+    # Compact alternatives compete with the original full-length candidates.
+    # Do not rewrite pre-existing retained fusions: only upgrade a newly
+    # constructed alternative with a reproducible, authenticated source proof.
+    for candidate, method, added, proof in list(out):
+        if method.startswith('consolidate_unprinted_source') and proof:
+            sources=proof.get('sources',[]); retained=proof.get('retained')
+            if len(sources)!=2 or not set(sources)<=set(authorized): continue
+            text=compact_ci_wording(*sources, styled=retained.startswith('Developed '))
+            if not text or text in candidate['draft_bullets']: continue
+            if car is None:
+                from resume_builder.car_retention import evaluate_car_retention as car
+            audit=car(sources,text)
+            if not audit.get('preserves_minimum'): continue
+            cm=dict(zip(candidate['draft_bullets'],_metadata(candidate)))
+            c=_remap(candidate,[text if t==retained else t for t in candidate['draft_bullets']],{**cm,text:cm[retained]})
+            cp={**proof,'method':'compact_shared_clause_fusion','retained':text,'car_retention':deepcopy(audit)}
+            c[FUSION_PROOF]=[cp if p==proof else p for p in c.get(FUSION_PROOF,[])]
+            if _proof_valid(cp,c['draft_bullets']):
+                finish(c,'compact_ci_consolidation',added,cp,replaced=[retained],retained=text,allow_fusion_gain=True,car_audit=audit)
+        if method=='restore_specific_integration_detail':
+            for proof in candidate.get(NARRATIVE_PROOF,[]):
+                src=proof.get('replaced',[]);lead=proof.get('lead');ret=proof.get('retained')
+                if proof.get('method')!='consolidate_lead_details' or len(src)!=2 or lead not in authorized or not set(src)<=set(authorized) or ret not in candidate['draft_bullets']: continue
+                text=compact_integration_wording(lead,*src)
+                if not text or text==ret: continue
+                if car is None:
+                    from resume_builder.car_retention import evaluate_car_retention as car
+                audit=car([lead,*src],lead+' '+text)
+                if not audit.get('preserves_minimum'): continue
+                cm=dict(zip(candidate['draft_bullets'],_metadata(candidate)))
+                c=_remap(candidate,[text if t==ret else t for t in candidate['draft_bullets']],{**cm,text:cm[ret]})
+                c[NARRATIVE_PROOF]=[{**p,'retained':text} if p==proof else p for p in c.get(NARRATIVE_PROOF,[])]
+                finish(c,'compact_specific_integration_detail',added,replaced=[ret,*src],retained=text,witness=lead,allow_fusion_gain=True,car_audit=audit)
+    # A broad engine/team statement may be absorbed into explicit engine and
+    # gameplay achievements ONLY with matching team count, exact authorized
+    # sources and intact protected metadata. CAR and native floors decide.
+    for broad in ts:
+        if broad not in authorized or _protected_removal(meta[broad]) or _prior_owned(row,broad): continue
+        for asset in ts:
+            if asset==broad or asset not in authorized: continue
+            for audio in ts:
+                if audio in (asset,broad) or audio not in authorized or _prior_owned(row,audio) or _protected_rewrite(meta[audio]): continue
+                text=compact_engine_team(broad,asset,audio)
+                if not text or text in ts: continue
+                if car is None:
+                    from resume_builder.car_retention import evaluate_car_retention as car
+                audit=car([broad,asset,audio],asset+' '+text)
+                if not audit.get('preserves_minimum'): continue
+                if fuse is None:
+                    from resume_builder.evidence_aware_fitting import fuse_project_bullets as fuse
+                # Place the broad source adjacent to the audio for metadata union.
+                ordered=[t for t in ts if t!=broad];idx=ordered.index(audio);ordered.insert(idx+1,broad)
+                c=_remap(row,ordered,meta)
+                fuse(c,first_index=idx,second_index=idx+1,merged_bullet=text)
+                expected=[*ordered[:idx],text,*ordered[idx+2:]]
+                if c.get('draft_bullets')!=expected or _metadata(c) is None: continue
+                m=c['bullet_evidence_priorities'][idx]
+                if any(not (set(meta[broad].get(k) or [])|set(meta[audio].get(k) or []))<=set(m.get(k) or []) for k in ('supported_requirement_ids','protected_requirement_ids')): continue
+                if _protected_removal(meta[audio]) and not m.get('protect_during_fitting'): continue
+                if int(m.get('fusion_source_count') or 0)<2: continue
+                c=_remap(c,expected,dict(zip(expected,c['bullet_evidence_priorities'])))
+                for source in (broad,asset,audio):_record_source(c,authorized[source])
+                finish(c,'compact_engine_team_context',replaced=[broad,audio],retained=text,witness=asset,car_audit=audit)
     # Keep one best candidate for each independently constructed text slate;
     # complete source enumeration is cheap; native rendering remains bounded.
     return out
@@ -412,7 +517,14 @@ def specific_integration_credit(projects):
             src=proof.get('replaced',[]); lead=proof.get('lead'); ret=proof.get('retained')
             if (proof.get('version')==NARRATIVE_VERSION and proof.get('method')=='consolidate_lead_details' and len(src)==2
                     and all(isinstance(t,str) for t in (lead,ret,*src)) and lead in ts and ret in ts
-                    and not any(t in ts for t in src) and query_detail_wording(lead,*src)==ret):
+                    and not any(t in ts for t in src) and ret in {query_detail_wording(lead,*src),compact_integration_wording(lead,*src)}):
+                valid.add(ret)
+        for proof in row.get(PROOF,[]):
+            src=proof.get('replaced',[]); lead=proof.get('witness'); ret=proof.get('retained')
+            if (proof.get('version')==VERSION and proof.get('method')=='compact_specific_feature_replacement'
+                    and len(src) in (2,3) and all(isinstance(t,str) for t in (lead,ret,*src))
+                    and lead in ts and ret in ts and not any(t in ts for t in src)
+                    and compact_feature_wording(lead,*src[:2])==ret):
                 valid.add(ret)
         total+=len(valid)
     return total

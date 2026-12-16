@@ -70,3 +70,13 @@ def compatible_draft_reasons(previous, current, *, context_matches, lifecycle):
         if a is None or a != b:
             reasons.append(name)
     return reasons
+
+
+def compatible_search_policy_revision(previous, current):
+    """Only recognized search-only version revisions, never unknown policies."""
+    known = {'b228d6-live-joint-v2+'+v for v in (
+        'b228h-complete-pool-search-v7-b236a',
+        'b228h-complete-pool-search-v8-b239b',
+        'b228h-complete-pool-search-v9-b239b1',
+        'b228h-complete-pool-search-v10-b239b2')}
+    return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current
