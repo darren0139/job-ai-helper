@@ -2652,15 +2652,10 @@ def _add_project_title_after(
     except Exception:
         pass
 
-    # Right tab stop for date.
-    if right_tab_position is not None:
-        try:
-            new_paragraph.paragraph_format.tab_stops.add_tab_stop(
-                right_tab_position,
-                WD_TAB_ALIGNMENT.RIGHT,
-            )
-        except Exception:
-            pass
+    # B2.46: a copied/inherited left tab can steal the date's only tab.
+    if right_tab_position is not None and period:
+        from resume_builder.source_template_fidelity_b246 import set_right_date_tab
+        set_right_date_tab(new_paragraph, right_tab_position)
 
     source_run = _get_first_run_template(template)
 
@@ -2910,11 +2905,11 @@ def replace_projects_section(
     section = document.sections[0]
     right_tab_position = section.page_width - section.left_margin - section.right_margin
 
+    from resume_builder.source_template_fidelity_b246 import inspect_source, resolve_layout, render_period
+    source_format = inspect_source(document)
     anchor = _clear_section_content(document, {"PROJECTS"})
     projects = tailored_projects.get("recommended_projects", [])[:max_projects]
-    resolved_layout = normalise_project_header_layout(project_header_layout)
-    if resolved_layout == "auto":
-        resolved_layout = "stacked"
+    resolved_layout = resolve_layout(normalise_project_header_layout(project_header_layout), source_format)
     resolved_metadata_style = normalise_project_metadata_style(project_metadata_style)
 
     if not projects:
@@ -2924,7 +2919,8 @@ def replace_projects_section(
     for project_index, project in enumerate(projects):
         title = _format_project_heading(project)
         metadata = format_project_metadata(project, style=resolved_metadata_style)
-        period = str(project.get("period", "")).strip()
+        # Display only: do not modify source facts or project payloads.
+        period = render_period(project.get("period"), title, source_format)
         bullets = project.get("draft_bullets", [])[:max_bullets_per_project]
 
         should_add_spacing_before = project_index > 0 or add_spacing_before_first_project
@@ -3736,10 +3732,10 @@ def prepare_fitting_input_snapshot(
     requested_project_header_layout = normalise_project_header_layout(
         project_header_layout
     )
-    active_project_header_layout = (
-        "stacked"
-        if requested_project_header_layout == "auto"
-        else requested_project_header_layout
+    from resume_builder.source_template_fidelity_b246 import inspect_source, resolve_layout
+    # Auto is source inheritance, not permission to redesign the résumé.
+    active_project_header_layout = resolve_layout(
+        requested_project_header_layout, inspect_source(Document(str(saved_resume_docx_path)))
     )
     active_project_metadata_style = normalise_project_metadata_style(
         project_metadata_style
@@ -4136,7 +4132,9 @@ def generate_tailored_resume_copy_fit_one_page(
             or active_project_header_layout
         )
         if candidate_project_header_layout == "auto":
-            candidate_project_header_layout = "stacked"
+            candidate_project_header_layout = active_project_header_layout
+        if candidate_project_header_layout != active_project_header_layout:
+            raise ValueError("b246_project_header_layout_locked")
         candidate_layout_options = {
             **render_layout_options,
             "margin_profile": margin_profile,
@@ -4747,69 +4745,9 @@ def generate_tailored_resume_copy_fit_one_page(
         f"elapsed={time.perf_counter() - fitting_started_at:.3f}s"
     )
 
-    # Auto may save vertical space, but an overlong inline project header
-    # cannot faithfully represent the source's title / metadata / date rows.
-    # Explicitly requested Inline remains the user's choice.  The conservative
-    # Auto guard only prevents *automatic* header layout degradation.
-    auto_inline_safe = _auto_inline_project_header_budget_allows(
-        working_projects, metadata_style=active_project_metadata_style
-    )
-    if (
-        requested_project_header_layout == "auto"
-        and working_projects
-        and int(current_render["page_count"]) > 1
-        and not auto_inline_safe
-    ):
-        _fit_log("auto inline header skipped: long title/metadata/date; keep stacked")
-
-    if (
-        requested_project_header_layout == "auto"
-        and working_projects
-        and int(current_render["page_count"]) > 1
-        and auto_inline_safe
-    ):
-        inline_render = render_candidate(
-            working_projects,
-            working_skills,
-            attempt_type="project_header_inline_compaction",
-            change_applied={
-                "section": "formatting",
-                "change_type": "project_header_layout",
-                "from": "stacked",
-                "to": "inline",
-                "evidence_loss_score": 0,
-            },
-            probe_candidate=True,
-            quality_loss=0,
-            project_header_layout_override="inline",
-        )
-        if inline_render["pdf_path"] is not None:
-            baseline_overflow = _rendered_overflow_value(current_render)
-            inline_overflow = _rendered_overflow_value(inline_render)
-            inline_improved = (
-                int(inline_render.get("page_count") or 99) <= 1
-                or inline_overflow
-                <= baseline_overflow - _LAYOUT_EFFECT_THRESHOLD
-            )
-            inline_render["attempt_entry"]["project_header_auto_probe"] = True
-            inline_render["attempt_entry"]["project_header_auto_accepted"] = (
-                inline_improved
-            )
-            if inline_improved:
-                _delete_generated_output(
-                    current_render.get("docx_path"),
-                    current_render.get("pdf_path"),
-                )
-                current_render["attempt_entry"]["superseded_output_deleted"] = True
-                current_render = inline_render
-                active_project_header_layout = "inline"
-                project_header_compaction_used = True
-            else:
-                _delete_generated_output(
-                    inline_render.get("docx_path"),
-                    inline_render.get("pdf_path"),
-                )
-                inline_render["attempt_entry"]["temporary_output_deleted"] = True
+    # B2.46: layout is immutable during fitting. To request Inline explicitly,
+    # select it before Generate & Fit. The source-owned Auto choice is not a
+    # space donor; evidence-safe fitting retains the chosen header structure.
 
     fitting_render: dict[str, Any] | None = None
 
@@ -5636,6 +5574,16 @@ def generate_tailored_resume_copy_fit_one_page(
     ):
         restoration_stop_reason = "restoration_budget_reached"
 
+    from resume_builder.source_template_fidelity_b246 import inspect_source, audit_rendered_headers
+    b246_source = inspect_source(Document(str(saved_resume_docx_path)))
+    b246_format = audit_rendered_headers(
+        best_render["docx_path"], best_render["pdf_path"], active_project_header_layout,
+        check_projects=bool(best_projects),
+        source=b246_source,
+    )
+    b246_format["source_layout"] = b246_source["layout"]
+    b246_format["source_layout_detection"] = b246_source["layout_detection"]
+    b246_format["source_date_separator"] = b246_source["separator"]
     fill_metrics = best_render.get("fill_metrics", {}) or {}
     if not best_layout:
         best_layout = measure_candidate_layout(best_render, best_skills)
@@ -5702,8 +5650,9 @@ def generate_tailored_resume_copy_fit_one_page(
         "docx_path": best_render["docx_path"],
         "pdf_path": best_render["pdf_path"],
         "page_count": best_render["page_count"],
-        "fit_one_page": True,
-        "fit_status": "verified_one_page",
+        "fit_one_page": b246_format["status"] != "failed",
+        "fit_status": ("format_verification_failed" if b246_format["status"] == "failed" else "verified_one_page"),
+        "b246_format_fidelity": b246_format,
         "attempts": attempt_logs,
         "tailored_projects_used": best_projects,
         "tailored_skills_used": best_skills,

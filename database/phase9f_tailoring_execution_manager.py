@@ -3708,6 +3708,12 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
                                       "fit": {"status": "completed", "settings": settings}}}
     prior = []
     for candidate in list_tailoring_generations(app_id):
+        # Old drafts remain inspectable; no silent warm reuse across format policies.
+        format_audit = (candidate.get("fit_result") or {}).get("b246_format_fidelity") or {}
+        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+        if format_audit.get("version") != source_format_version or format_audit.get("status") != "passed":
+            note(candidate,["b246_format_revalidation_required"])
+            continue
         reasons = compatible_draft_reasons(
             candidate, current,
             context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
@@ -3815,6 +3821,12 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     quality_mode = selected_mode == "full_pool_optimized" and selected_settings.get("allow_bullet_fusion") is True
     prior = []
     for candidate in list_tailoring_generations(int(saved["application_id"])):
+        # A high historical score is not permission to restore a malformed header.
+        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+        format_audit = (candidate.get("fit_result") or {}).get("b246_format_fidelity") or {}
+        if format_audit.get("version") != source_format_version or format_audit.get("status") != "passed":
+            print("[B2.46] Historical draft requires format revalidation", str(candidate.get("generation_id"))[:8], flush=True)
+            continue
         reasons = compatible_draft_reasons(candidate, saved,
                 context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
                 lifecycle=lambda row: _optimizer_compatible_lifecycle(row, requested_mode=selected_mode))
@@ -4002,6 +4014,9 @@ def run_phase9f_normal_fit(
         from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
         v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1+b239b2-compact-narrative-v1"
+    if native_selection_enabled:
+        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+        v312b11_effective_render_policy += "+" + source_format_version
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,
@@ -4364,6 +4379,8 @@ def run_phase9f_normal_fit(
                         fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
                     joint_jd = ""
                     def _b228_live_render(alternative_projects, alternative_skills, header_layout):
+                        if header_layout != prepared_input.active_project_header_layout:
+                            raise ValueError("b246_project_header_layout_locked")
                         payload = deepcopy(fitter_payload)
                         payload.update(tailored_projects=deepcopy(alternative_projects),
                                        tailored_skills=deepcopy(alternative_skills),
@@ -4400,6 +4417,8 @@ def run_phase9f_normal_fit(
                     # Use requested layout controls and effective fitting ceiling, not
                     # the candidate's temporary locks as the user's section policy.
                     joint_settings = {**fitter_payload, **canonical_fit}
+                    # No layout-and-content exchange may implicitly override Auto.
+                    joint_settings["project_header_layout"] = prepared_input.active_project_header_layout
                     if accepted_manual_wording:
                         joint_settings["lock_projects"] = True
                     source_pool_error = None
