@@ -8765,6 +8765,8 @@ elif page == "Application Sessions":
             if phase9f_f_active and current_application_id is not None:
                 from tailoring.canonical_evidence_library_ui_b235 import render_active_fit_promotion
                 render_active_fit_promotion(st, application_id=int(current_application_id), fit_result=fit_result)
+                from tailoring.evidence_redundancy_audit_ui_b239a import render_redundancy_audit
+                render_redundancy_audit(st, application_id=int(current_application_id), fit_result=fit_result, repo_root=Path.cwd())
             # V3.9: report PRE-FIT duplicate removals against the ACTUAL saved DOCX.
             from tailoring.phase9f_prefit_dedupe_v39 import render_v39_dedupe_receipt
             render_v39_dedupe_receipt(

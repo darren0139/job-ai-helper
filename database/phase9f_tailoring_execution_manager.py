@@ -3677,7 +3677,7 @@ def _optimizer_compatible_lifecycle(generation, *, requested_mode):
     return {**state, "fit": {**fit, "settings": settings}}
 
 
-def _compatible_warm_start(*, execution, target, projects, skills, settings, artifact, verify):
+def _compatible_warm_start(*, execution, target, projects, skills, settings, artifact, verify, diagnostics=None):
     """Authenticate prior same-application evidence before building a new fit."""
     from shutil import copyfile
 
@@ -3689,6 +3689,11 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
     from tailoring.b228_base_preservation import assess_normal_candidate, compare_native_evidence, recorded_approval_matches
     from tailoring.optimizer_quality_b233 import compatible_draft_reasons
 
+    from tailoring.project_narrative_b239b import authenticated_quality, component_floors
+    quality_mode = settings.get('adaptive_skills_mode') == 'full_pool_optimized' and settings.get('allow_bullet_fusion') is True
+    def note(candidate, reasons):
+        if diagnostics is not None:
+            diagnostics.append({'generation_id':str(candidate.get('generation_id')), 'reasons':list(reasons)})
     app_id = int(target["application_id"])
     current = {**target, "projects": projects, "skills": skills}
     current["generation_settings"] = {**(target.get("generation_settings") or {}),
@@ -3704,17 +3709,22 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
             ),
         )
         if reasons:
+            note(candidate,reasons)
             print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
             continue
         receipt = get_latest_tailoring_verification(app_id, candidate["generation_id"], read_only=True)
         if not receipt or receipt.get("approval_ready") is not True or not recorded_approval_matches(receipt, candidate):
+            note(candidate,["approval_receipt_missing_or_not_current"])
             print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], "approval_receipt_missing_or_not_current", flush=True)
             continue
         decision = receipt["b228_base_preservation"]
         if decision.get("base_docx_sha256") == artifact["sha256"]:
-            prior.append((decision["after_score"], candidate["generation_id"], candidate, receipt))
+            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256')) if quality_mode else None
+            prior.append((decision["after_score"], q if q is not None else (-999,)*5, candidate["generation_id"], candidate, receipt))
+        else:
+            note(candidate,['base_docx_sha256'])
 
-    for _, source_id, candidate, receipt in sorted(prior, key=lambda item: item[:2], reverse=True):
+    for _, _, source_id, candidate, receipt in sorted(prior, key=lambda item: item[:3], reverse=True):
         previous = deepcopy(candidate["fit_result"])
         copied = []
         try:
@@ -3747,12 +3757,16 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
             prior_comparison = compare_native_evidence(
                 receipt.get("after_stable_analysis") or {}, verification.get("after_stable_analysis") or {},
             )
-            if decision.get("eligible") is True and prior_comparison.get("status") in {"equivalent", "improved"}:
+            components_ok = not quality_mode or not component_floors(receipt.get('after_stable_analysis') or {}, receipt.get('after_stable_analysis') or {}, verification.get('after_stable_analysis') or {})
+            if decision.get("eligible") is True and prior_comparison.get("status") in {"equivalent", "improved"} and components_ok:
+                note(candidate,['accepted_reverified'])
                 previous["optimizer_warm_start"] = {
                     "source_generation_id": source_id, "verified_score": decision["after_score"],
                 }
                 return previous
+            note(candidate,["native_reverification_failed", str(prior_comparison.get("status")), "component_floor_passed:"+str(components_ok)])
         except (KeyError, OSError, TypeError, ValueError) as exc:
+            note(candidate,["artifact_rejected",type(exc).__name__,str(exc)])
             print("[B2.33] Warm start artifact rejected", str(source_id)[:8], type(exc).__name__, str(exc), flush=True)
         for path in copied:
             try:
@@ -3773,14 +3787,15 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
         assess_normal_candidate, compare_native_evidence, recorded_approval_matches,
     )
     from tailoring.full_pool_guard_b231a1 import should_retain_previous
+    from tailoring.project_narrative_b239b import prefer_historical_quality, authenticated_quality
     from tailoring.optimizer_quality_b233 import compatible_draft_reasons
 
     section = execution.get("section_scope") or {}
     if not (section.get("projects_addressable") and section.get("skills_addressable")):
         return None
-    selected_mode = ((_normal_lifecycle_state(saved).get("fit") or {}).get("settings") or {}).get(
-        "adaptive_skills_mode"
-    )
+    selected_settings = ((_normal_lifecycle_state(saved).get("fit") or {}).get("settings") or {})
+    selected_mode = selected_settings.get("adaptive_skills_mode")
+    quality_mode = selected_mode == "full_pool_optimized" and selected_settings.get("allow_bullet_fusion") is True
     prior = []
     for candidate in list_tailoring_generations(int(saved["application_id"])):
         reasons = compatible_draft_reasons(candidate, saved,
@@ -3809,13 +3824,17 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     for candidate, receipt, decision in prior:
         comparison = compare_native_evidence(receipt.get("after_stable_analysis") or {},
                                              verification.get("after_stable_analysis") or {})
-        if should_retain_previous(decision, current, comparison):
-            retained.append((candidate, decision))
+        quality_retained = quality_mode and prefer_historical_quality(
+            candidate.get('fit_result') or {}, saved['fit_result'], decision, current, comparison,
+            receipt.get('after_stable_analysis') or {}, verification.get('after_stable_analysis') or {})
+        if should_retain_previous(decision, current, comparison) or quality_retained:
+            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256')) if quality_mode else None
+            retained.append((candidate, decision, q if q is not None else (-999,)*5, quality_retained))
     if not retained:
         return None
     # Stable choice among verified alternatives. Never move to a lower score.
-    candidate, decision = max(retained, key=lambda item: (item[1]["after_score"], str(item[0]["generation_id"])))
-    message = ("B2.31a.1: retained compatible verified draft " + str(candidate["generation_id"])[:8]
+    candidate, decision, _, quality_retained = max(retained, key=lambda item: (item[1]["after_score"], item[2], str(item[0]["generation_id"])))
+    message = (("B2.39b.1: retained compatible narrative-quality draft " if quality_retained else "B2.31a.1: retained compatible verified draft ") + str(candidate["generation_id"])[:8]
                + " (new draft " + str(saved["generation_id"])[:8] + " saved for review).")
     print(message, flush=True)
     if joint_progress is not None:
@@ -3936,7 +3955,7 @@ def run_phase9f_normal_fit(
 
         from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
-        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1"
+        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1"
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,
@@ -4165,6 +4184,7 @@ def run_phase9f_normal_fit(
             import time as _v312b141_time
             v312b141_fit_started = _v312b141_time.perf_counter()
             warm_fit = None
+            warm_diagnostics = []
             if (
                 native_selection_enabled and canonical_fit.get("joint_screening_mode") == "complete"
                 and not fitter_payload["lock_projects"] and not fitter_payload["lock_skills"]
@@ -4174,9 +4194,10 @@ def run_phase9f_normal_fit(
                 try:
                     warm_fit = _compatible_warm_start(
                         execution=execution, target=target, projects=projects, skills=skills,
-                        settings=canonical_fit, artifact=artifact, verify=verify_normal_fit,
+                        settings=canonical_fit, artifact=artifact, verify=verify_normal_fit, diagnostics=warm_diagnostics,
                     )
-                except (OSError, ValueError, sqlite3.Error):
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    warm_diagnostics.append({"reasons":["warm_start_unavailable",type(exc).__name__,str(exc)]})
                     warm_fit = None
             if warm_fit is None:
                 fit_result = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(
@@ -4415,6 +4436,7 @@ def run_phase9f_normal_fit(
                 fit_result["b228_base_preservation"] = selection
                 fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
                 fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
+            fit_result["b239b1_warm_start_diagnostics"] = warm_diagnostics
         except Exception:
             lifecycle["fit"] = {
                 "status": "failed",
