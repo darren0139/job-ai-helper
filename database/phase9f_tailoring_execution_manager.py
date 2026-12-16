@@ -2306,6 +2306,10 @@ def _prepare_normal_generation(
     fingerprint_settings["phase9f_f_project_bullet_source_policy"] = (
         "phase9f-combined-project-bullet-sources-v2.7"
     )
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    if NATIVE_POLICY_ACTIVE:
+        from tailoring.technical_evidence_linking_p3c2c1 import VERSION as technical_linking_version
+        fingerprint_settings["phase9f_f_technical_evidence_linking_policy"] = technical_linking_version
     fingerprint_settings["phase9f_f_evidence_pool"] = {
         key: deepcopy(evidence_pool[key])
         for key in (

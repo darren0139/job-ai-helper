@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v10-b239b2"
+VERSION = "b228h-complete-pool-search-v11-b241b-b239g"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -237,6 +237,34 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 b239b_combined_methods=[move.get('b239b_method') or move.get('narrative_method') or move['strategy'] for move in selected],
                 bullets_added=[t for move in selected for t in move.get('bullets_added', [])],
                 edit_count=len(selected), **({'b234_consolidation':proofs} if proofs else {})))
+        # Same-project merge-and-reinvest: combine a proof-bearing consolidation
+        # with one authenticated complementary bullet before any native render.
+        from tailoring.candidate_quality_b241b_b239g import reinvest_items
+        for move in sorted((c for c in consolidation_moves
+                            if c.get('b234_consolidation') and c.get('project')), key=order)[:4]:
+            changed_rows = move['projects']['recommended_projects']
+            positions = [i for i, r in enumerate(changed_rows) if full_title(r) == move['project']]
+            if len(positions) != 1:
+                continue
+            pos = positions[0]
+            changed = changed_rows[pos]
+            metadata = _meta(changed)
+            if not metadata or len(changed['draft_bullets']) >= max_bullets:
+                continue
+            visible = changed['draft_bullets']
+            removed = {text for proof in move['b234_consolidation'] for text in proof.get('sources', [])}
+            items = [item for item in admission['bullets'] if item.get('current_project') == move['project']]
+            for item, facets in reinvest_items(items, visible, removed, normal['canonical_requirements']):
+                text = item['text']
+                if any(same_achievement(text, existing) for existing in visible):
+                    continue
+                p = _project_variant(move['projects'], changed_rows, pos,
+                                     {**metadata, text: item['metadata']}, [*visible, text], [item])
+                jointly.append(trial('merge_and_reinvest', p=p,
+                    hits=move['gap_hits']+item.get('hits', []), project=move['project'],
+                    b234_consolidation=move['b234_consolidation'],
+                    b239g_distinct_activity_hints=sorted(facets), bullet_added=text,
+                    bullets_added=[text], density_improvement=True, edit_count=2))
         quality_moves = [c for c in consolidation_moves if c.get('project')]
         combine_quality([c for c in quality_moves if c['layout_line_estimate_delta'] <= 0], 'combined_space_saving_edits')
         combine_quality(quality_moves, 'combined_quality_edits')

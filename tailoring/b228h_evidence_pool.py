@@ -112,8 +112,17 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     def potential(text, signals, *, experience):
         hits = {}
         for rid, row in normal_rows.items():
-            scoped = b229_recognition.evidence_requirement(row)
-            native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
+            from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+            from tailoring.technical_evidence_linking_p3c2c1 import evaluate as technical_evaluate
+            technical = technical_evaluate(row, text, experience=experience) if NATIVE_POLICY_ACTIVE else None
+            if technical is not None:
+                # A recognized negative decision must not fall through to a broad retrieval cue.
+                if technical[0] == "none":
+                    continue
+                native_hint = technical
+            else:
+                scoped = b229_recognition.evidence_requirement(row)
+                native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
             label = (native_hint or (signals.get(rid),))[0]
             restore = rid in lost and (
                 clean(text).casefold() in base_witnesses[rid]

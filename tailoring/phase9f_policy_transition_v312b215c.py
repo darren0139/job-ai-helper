@@ -55,6 +55,30 @@ def _canonical_rows(snapshot: dict) -> dict:
     return by_id
 
 
+def _p3c2a_surviving_requirement_matches(previous, current, path):
+    """Allow only the exact, source-supported credential-policy migration.
+
+    All other row fields (including eligibility, provenance, wording and
+    weights) remain byte-for-value identical. No generic metadata bypass.
+    """
+    if previous == current:
+        return True
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A
+    if not path or tuple(path[-2:]) != (B229D, P3C2A):
+        return False
+    if set(previous) != set(current):
+        return False
+    if previous.get("credential_policy") != "" or current.get("credential_policy") != "explicit_education":
+        return False
+    if {k: v for k, v in previous.items() if k != "credential_policy"} != {
+        k: v for k, v in current.items() if k != "credential_policy"
+    }:
+        return False
+    from analysis_stability.qualification_duration_p3c2a import qualification_spec
+    focus = current.get("atomic_focus") or current.get("text") or ""
+    return qualification_spec(focus) is not None
+
+
 def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str) -> dict:
     """Authenticate the exact JD and the registered route between scoring policies."""
     stable = (decision.get('effective_starting_comparison') or decision.get('comparison') or {}).get('stable_analysis_snapshot') or {}
@@ -99,7 +123,15 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
     else:
         _require(set(new) == set(old), 'A scoring-only upgrade requires identical canonical scope.')
     if not scope_changed:
-        _require(all(old[rid] == row for rid, row in new.items()), 'A surviving canonical requirement changed; scope review is required.')
+        # P3c.2a changes credential classification, not JD scope.
+        # Preserve strict equality for every other field and policy transition.
+        if any(old[rid] != row for rid, row in new.items()):
+            _require(all(_p3c2a_surviving_requirement_matches(old[rid], row, path)
+                         for rid, row in new.items()),
+                     'A surviving canonical requirement changed; scope review is required.')
+            _require(historical['canonical_requirement_fingerprint'] ==
+                     current_jd['canonical_requirement_fingerprint'],
+                     'A credential policy migration requires identical canonical scope.')
     _require(not stable.get('matching_policy_identity') and not stable.get('effective_requirement_scope'), 'Reviewed or custom requirement scopes need separate migration.')
     stable_rows = stable.get('canonical_requirements') or []
     _require(len(stable_rows) == len(old) and sorted(r.get('requirement_id') for r in stable_rows) == sorted(old), 'Historical scoring scope does not match the bound JD.')

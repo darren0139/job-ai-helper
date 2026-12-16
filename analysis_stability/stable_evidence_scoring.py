@@ -899,6 +899,10 @@ def classify_credential_requirement(value: Any) -> str:
         flags=re.IGNORECASE,
     ):
         return "explicit_certification"
+    if _V312A17_RUNTIME_ACTIVE and not (_REVIEW419_LEGACY_PARSER.get() or _PRE_B229_JD_PARSER.get()):
+        from analysis_stability.qualification_duration_p3c2a import qualification_spec
+        if qualification_spec(surface):
+            return "explicit_education"
     if re.search(
         r"\b(?:degree|bachelors?|master(?:'s|s)?|phd|doctorate|diploma|"
         r"academic qualifications?|educational background)\b",
@@ -5326,6 +5330,14 @@ def build_stable_analysis(
                 evidence[0]['evidence_similarity'] = f'{coverage:.3f}'
     if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
         _apply_b229_recognition(taxonomy_validated, evidence_index, raw_resume_text, canonical["acronym_map"])
+    p3c2a_audit = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.qualification_duration_p3c2a import apply_policy as apply_qualification_duration
+        p3c2a_audit = apply_qualification_duration(
+            taxonomy_validated, evidence_index, resume_profile, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"],
+        )
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5366,6 +5378,11 @@ def build_stable_analysis(
             "policy_version": "v312b229a0-ci-cd-single-witness-v1",
             "selection_count": len(b229a0_audit), "audit": b229a0_audit,
         }} if _V312A17_RUNTIME_ACTIVE else {}),
+        **({"native_qualification_duration_p3c2a": {
+            "policy_version": "p3c2a-qualification-duration-v1",
+            "selection_count": len(p3c2a_audit),
+            "audit": p3c2a_audit,
+        }} if p3c2a_audit else {}),
         "scoring_version": scoring_version,
         **({"matching_policy_identity": policy_identity,
             "effective_requirement_scope": canonical["effective_requirement_scope"]} if policy_identity else {}),

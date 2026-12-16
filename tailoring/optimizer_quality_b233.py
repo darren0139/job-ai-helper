@@ -78,5 +78,6 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v7-b236a',
         'b228h-complete-pool-search-v8-b239b',
         'b228h-complete-pool-search-v9-b239b1',
-        'b228h-complete-pool-search-v10-b239b2')}
+        'b228h-complete-pool-search-v10-b239b2',
+        'b228h-complete-pool-search-v11-b241b-b239g')}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current

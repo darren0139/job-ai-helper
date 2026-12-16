@@ -76,6 +76,9 @@ def partial_overlap(left: str, right: str) -> str:
     team = r"integrated team members code into a working (?:build|android application)"
     if re.match(team, a) and re.match(team, b):
         return "team_code_integration"
+    from tailoring.candidate_quality_b241b_b239g import deployment_wording
+    if deployment_wording(left, right):
+        return "containerized_deployment"
     shared = activity_facets(left) & activity_facets(right)
     if {"ci_pipeline", "testing_validation"} <= shared:
         return "ci_testing_validation"

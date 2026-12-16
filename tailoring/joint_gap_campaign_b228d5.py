@@ -495,7 +495,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 for key in stale: pending_complete.pop(key)
                 receipt['b239b1_stale_overlap_candidates_skipped'] = receipt.get('b239b1_stale_overlap_candidates_skipped',0)+len(stale)
             pending = list(pending_complete.values())
-            wave = pending[:size]
+            from tailoring.candidate_quality_b241b_b239g import pick_wave
+            wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"])
+            receipt["candidate_selection_policy"] = "b241b-b239g-candidate-quality-v1"
             callback = settings.get("joint_search_progress")
             if callback and diagnostic:
                 callback(f'Joint optimization: screened {diagnostic["counts"]["skills"]["total"]} skills and '

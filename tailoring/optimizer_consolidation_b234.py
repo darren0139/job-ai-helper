@@ -33,6 +33,11 @@ def candidate_wording(a, b):
     safe fusion builder. No project-specific strings, guessed facts or numbers.
     """
     activity = partial_overlap(a, b)
+    if activity == 'containerized_deployment':
+        from tailoring.candidate_quality_b241b_b239g import deployment_wording
+        merged = deployment_wording(a, b)
+        if _shorter(a, b, merged):
+            return merged, activity
     if activity == 'team_code_integration':
         x, y = _TEAM.fullmatch(a), _TEAM.fullmatch(b)
         if x and y:

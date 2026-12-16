@@ -789,6 +789,15 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import project_witness
+        technical = project_witness(requirement, project_profile.get("evidence_records", []))
+        if technical is not None:
+            label, reason, record = technical
+            return label, [record["evidence_id"]] if record else [], [record["text"]] if record else [], {
+                "recognised": True, "family": None, "capability_id": None,
+                "rule": reason, "source": "python_p3c2c1_technical_witness",
+            }
     scoped = b229_recognition.evidence_requirement(requirement)
     if scoped:
         hits = []
@@ -1138,6 +1147,11 @@ def _bullet_supports_requirement_match(
     match: dict[str, Any],
 ) -> bool:
     """Return whether one bullet carries the matched requirement capability."""
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import link_value
+        value = link_value(match, bullet)
+        if value is not None:
+            return value > 0
     if match.get("b229_context"):
         spec = b229_recognition.evidence_requirement(match["b229_context"], include_unmarked_data=True)
         hit = b229_recognition.evaluate(spec, bullet)
@@ -1238,6 +1252,11 @@ def build_bullet_evidence_priorities(
             if requirement_id not in supported:
                 continue
             points = float(match.get("coverage_points", 0.0) or 0.0)
+            if PROJECT_TECHNOLOGY_ENABLED:
+                from tailoring.technical_evidence_linking_p3c2c1 import link_value
+                value = link_value(match, bullet)
+                if value is not None:
+                    points *= value
             evidence_value += points
             if (
                 requirement_id in protected_ids
