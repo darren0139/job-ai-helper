@@ -359,6 +359,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         other = sum(RANK.get(r['label'], -1) * 10 + r['strength']
                     for r in rows if r['importance'] in {'preferred', 'supporting'})
         rank = (s['score'], hard, other)
+        if full_pool and automatic_consolidation:
+            from tailoring.unified_content_quality_b243 import quality as shared_quality
+            rank += shared_quality(fit['tailored_projects_used'],fit['tailored_skills_used'],basev['after_stable_analysis'])
         if full_pool:
             duplicates = sum(len(repeated_achievements(texts))
                              for _, texts in _project_signature(fit['tailored_projects_used']))
@@ -369,6 +372,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 # Repeated activities are the primary narrative risk, even
                 # when exact-duplicate or canonical-covered counts are zero.
                 rank += (general_quality(fit['tailored_projects_used'])[0],)
+                # Only a bound, native-verified fit reaches rank(). The same
+                # canonical scope is used for every candidate in this campaign.
+                from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, quality as marginal_quality
+                rank += marginal_quality(fit['tailored_projects_used'], marginal_scope(basev['after_stable_analysis']))
+                # Shared content quality is ranked once, before legacy tie-breaks.
             rank += (-duplicates,)
             if automatic_consolidation:
                 # Reward a retained, reproducible consolidation decision, not
@@ -396,6 +404,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return receipt
     current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs, incumbent_fit)
     receipt['incumbent_rank']=best_rank
+    if full_pool and automatic_consolidation:
+        from tailoring.unified_content_quality_b243 import audit as content_audit
+        receipt['b243_incumbent_content_audit'] = content_audit(incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],basev['after_stable_analysis'])
     receipt['incumbent_docx_sha256']=basehash
     receipt['normal_fit_vs_selected_base'] = compare_phase8_to_base(basev)
     receipt['incumbent_search_eligible'] = True
@@ -496,8 +507,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 receipt['b239b1_stale_overlap_candidates_skipped'] = receipt.get('b239b1_stale_overlap_candidates_skipped',0)+len(stale)
             pending = list(pending_complete.values())
             from tailoring.candidate_quality_b241b_b239g import pick_wave
-            wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"])
-            receipt["candidate_selection_policy"] = "b241b-b239g-candidate-quality-v1"
+            wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"],
+                             current_projects=current["tailored_projects_used"] if automatic_consolidation else None)
+            receipt["candidate_selection_policy"] = "b2431-marginal-utility-refinement-v1" if automatic_consolidation else "b241b-b239g-candidate-quality-v1"
             callback = settings.get("joint_search_progress")
             if callback and diagnostic:
                 callback(f'Joint optimization: screened {diagnostic["counts"]["skills"]["total"]} skills and '
@@ -604,6 +616,27 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         if key in after}
                     p["retained_skills"] = _skill_lines(f["tailored_skills_used"])
                     p["retained_projects"] = _project_signature(f["tailored_projects_used"])
+                # B2.43.1: native readback already authenticated exact skills.
+                # Run before neutral frontiers as well as final adoption.
+                if automatic_consolidation and full_pool:
+                    from tailoring.unified_content_quality_b243 import skill_tradeoff, quality as shared_content_quality
+                    from tailoring.space_aware_marginal_b239g1 import scope as utility_scope, delta as utility_delta
+                    frozen=basev['after_stable_analysis']
+                    activity_delta=utility_delta(current['tailored_projects_used'],f['tailored_projects_used'],utility_scope(frozen))
+                    old_rep=shared_content_quality(current['tailored_projects_used'],current['tailored_skills_used'],frozen)[0]
+                    new_rep=shared_content_quality(f['tailored_projects_used'],f['tailored_skills_used'],frozen)[0]
+                    tradeoff=skill_tradeoff(current['tailored_skills_used'],f['tailored_skills_used'],frozen,
+                        before_pt=_geometry(current),after_pt=_geometry(f),
+                        native_improved=previous['status']=='improved',distinct_gain=activity_delta[0],
+                        representative_gain=new_rep-old_rep,identity=full_pool_skill_identity)
+                    p['b2431_skill_tradeoff']=tradeoff
+                    if tradeoff['lost']:
+                        component=component_floors(basev['after_stable_analysis'],cv['after_stable_analysis'],after)
+                        if (previous['status'] not in {'equivalent','improved'} or normal['status'] not in {'equivalent','improved'}
+                                or component or not bonus_safe(cb,b)):
+                            raise ValueError('b2431_skill_native_floor')
+                        if not tradeoff['allowed']:
+                            raise ValueError('b2431_no_meaningful_skill_tradeoff')
                 if (complete and normal["status"] in {"equivalent", "improved"}
                         and previous["status"] == "equivalent" and bonus_safe(cb, b)
                         and (not automatic_consolidation or general_quality(f['tailored_projects_used'])[:5] >= general_quality(current['tailored_projects_used'])[:5])
@@ -611,6 +644,44 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         and (neutral is None or _geometry(f) > _geometry(neutral[0]))):
                     neutral = (f, v, s, b)
                     checkpoint_frontier = c
+                if automatic_consolidation and normal["status"] == "equivalent":
+                    from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, quality as marginal_quality
+                    active_facets = marginal_scope(basev["after_stable_analysis"])
+                    if active_facets:
+                        prior_marginal = marginal_quality(current["tailored_projects_used"], active_facets)
+                        next_marginal = marginal_quality(f["tailored_projects_used"], active_facets)
+                        p["b241b1_marginal_quality_before"] = list(prior_marginal)
+                        p["b241b1_marginal_quality_after"] = list(next_marginal)
+                        if next_marginal[0] < prior_marginal[0]:
+                            raise ValueError("b241b1_distinct_activity_regression")
+                        if next_marginal > prior_marginal:
+                            component = component_floors(basev["after_stable_analysis"], cv["after_stable_analysis"], after)
+                            if previous["status"] not in {"equivalent", "improved"} or component or not bonus_safe(cb,b):
+                                raise ValueError("b241b1_marginal_native_floor")
+                            from tailoring.evidence_redundancy_audit_b239a import read_fitted_projects
+                            _, actual_hash = read_fitted_projects(f, Path(f["docx_path"]).read_bytes())
+                            if actual_hash != digest:
+                                raise ValueError("b241b1_marginal_docx_readback_failed")
+                if automatic_consolidation:
+                    from tailoring.unified_content_quality_b243 import audit as content_audit
+                    p['b243_candidate_audit'] = content_audit(f['tailored_projects_used'],f['tailored_skills_used'],basev['after_stable_analysis'])
+                if automatic_consolidation and normal['status'] == 'equivalent':
+                    from tailoring.content_refinement_b239 import quality as content_quality
+                    old_content = content_quality(current['tailored_projects_used'], current['tailored_skills_used'], basev['after_stable_analysis'])
+                    new_content = content_quality(f['tailored_projects_used'], f['tailored_skills_used'], basev['after_stable_analysis'])
+                    p['b239_content_quality_before'] = list(old_content)
+                    p['b239_content_quality_after'] = list(new_content)
+                    from tailoring.unified_content_quality_b243 import regression
+                    if regression(old_content,new_content):
+                        raise ValueError('b243_known_content_regression')
+                    if new_content > old_content:
+                        component = component_floors(basev['after_stable_analysis'], cv['after_stable_analysis'], after)
+                        if previous['status'] not in {'equivalent','improved'} or component or not bonus_safe(cb,b):
+                            raise ValueError('b239_content_native_floor')
+                        from tailoring.evidence_redundancy_audit_b239a import read_fitted_projects
+                        _, actual_hash = read_fitted_projects(f, Path(f['docx_path']).read_bytes())
+                        if actual_hash != digest:
+                            raise ValueError('b239_content_readback_failed')
                 candidate_rank = rank(s, f)
                 score_neutral_quality = (full_pool and normal["status"] == "equivalent"
                                          and candidate_rank > tuple(receipt["incumbent_rank"]))
@@ -640,7 +711,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         ) and bonus_safe(cb,b) and candidate_rank > best_rank:
                     best_rank=candidate_rank;winner=(f,v,s,b)
                     checkpoint_frontier = c
-                    if automatic_consolidation and general_quality(f['tailored_projects_used'])[:5] > general_quality(current['tailored_projects_used'])[:5]:
+                    if automatic_consolidation and (general_quality(f['tailored_projects_used'])[:5] > general_quality(current['tailored_projects_used'])[:5]
+                            or tuple(p.get('b239_content_quality_after') or ()) > tuple(p.get('b239_content_quality_before') or ())):
                         # Adopt the verified quality frontier immediately;
                         # re-screen next round on its actual recovered space.
                         receipt['b239b1_cumulative_quality_frontiers'] = receipt.get('b239b1_cumulative_quality_frontiers', 0) + 1
@@ -680,7 +752,18 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         elif complete:
             if neutral:
                 current,cv,cs,cb=neutral
+                stagnant=0
                 receipt["neutral_frontiers_explored"] = receipt.get("neutral_frontiers_explored", 0) + 1
+            else:
+                stagnant+=1
+                if automatic_consolidation:
+                    from tailoring.performance_b238_b241 import should_stop
+                    if should_stop(list(pending_complete.values()), receipt["probes"], stagnant,
+                                   bool(receipt.get("best_feasible"))):
+                        receipt["stop_reason"]="b241_adaptive_convergence"
+                        receipt["b241_adaptive_stop"]={"stagnant_rounds":stagnant,
+                            "pending_candidates":len(pending_complete),"optimality_claim":False}
+                        break
         else:
             stagnant+=1
             if stagnant>=2:

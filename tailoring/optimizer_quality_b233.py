@@ -79,5 +79,11 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v8-b239b',
         'b228h-complete-pool-search-v9-b239b1',
         'b228h-complete-pool-search-v10-b239b2',
-        'b228h-complete-pool-search-v11-b241b-b239g')}
+        'b228h-complete-pool-search-v11-b241b-b239g',
+        'b228h-complete-pool-search-v12-p3c2c2',
+        'b228h-complete-pool-search-v13-b239g1-b241b1',
+        'b228h-complete-pool-search-v14-b239-content',
+        'b228h-complete-pool-search-v15-b238-b241-performance',
+        'b228h-complete-pool-search-v16-b243-unified-content',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility')}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current

@@ -44,7 +44,7 @@ def unique_gains(candidate, incumbent):
         best[rid] = max(best.get(rid,(0,0,0,0)),value)
     return tuple(sum(x[i] for x in best.values()) for i in range(4))
 
-def pick_wave(pending, size, probes, stable_analysis):
+def pick_wave(pending, size, probes, stable_analysis, *, current_projects=None):
     """Deterministic family-diverse shortlist. Never discard or adopt a candidate.
     Exact Base recoveries remain first; among promising hard-gap/quality moves,
     give underexplored families a chance before repeating one family.
@@ -53,12 +53,15 @@ def pick_wave(pending, size, probes, stable_analysis):
         return []
     incumbent = {r["requirement_id"]:r for r in stable_analysis.get("canonical_requirements",[])
                  if r.get("requirement_id")}
+    from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, delta as marginal_delta
+    active = marginal_scope(stable_analysis) if current_projects is not None else frozenset()
     attempted = Counter(family(p) for p in probes)
     entries=[]
     for ordinal,c in enumerate(pending):
         restore_hard,restore,hard,gain=unique_gains(c,incumbent)
+        marginal = marginal_delta(current_projects, c["projects"], active) if active and isinstance(c.get("projects"), dict) else (0,0)
         quality = bool(c.get("b234_consolidation") or c.get("b239b_method") or
-                       c.get("strategy") == "merge_and_reinvest")
+                       c.get("strategy") == "merge_and_reinvest" or marginal[0]>0 or c.get("b239_content"))
         tier = (0 if restore_hard else 1 if restore else 2 if hard or quality
                 else 3 if gain else 4)
         try:
@@ -68,13 +71,19 @@ def pick_wave(pending, size, probes, stable_analysis):
         # Normalize repeated hits and use space cost only as a cheap tie-break.
         # A quality proof is not a score increase; it only prioritizes a trial.
         benefit = gain/(1+cost)
-        entries.append((ordinal,c,tier,restore_hard,restore,benefit,quality,cost))
+        content = tuple(c.get("b239_content_quality_delta") or (0,0,0,0,0))
+        entries.append((ordinal,c,tier,restore_hard,restore,benefit,quality,cost,marginal,content))
     selected=[]
     while entries and len(selected)<size:
         i=min(range(len(entries)),key=lambda i:(
             entries[i][2],-entries[i][3],-entries[i][4],
-            attempted[family(entries[i][1])],-entries[i][5],
-            -int(entries[i][6]),entries[i][7],entries[i][0]))
+            -int(entries[i][1].get("b239b_method")=="compact_generic_migration_overlap"
+                 and not any(x.get("b239b_method")=="compact_generic_migration_overlap" for x in selected)),
+            -int(bool(entries[i][1].get("b243_priority")) and not any(x.get("b243_priority") for x in selected)),
+            attempted[family(entries[i][1])],
+            -entries[i][8][0]/(1+entries[i][7]),-entries[i][8][1],
+            tuple(-v for v in entries[i][9]),
+            -entries[i][5],-int(entries[i][6]),entries[i][7],entries[i][0]))
         _,candidate,*_=entries.pop(i)
         selected.append(candidate)
         attempted[family(candidate)]+=1

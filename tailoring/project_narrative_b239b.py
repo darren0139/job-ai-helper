@@ -493,6 +493,97 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
                 c=_remap(c,expected,dict(zip(expected,c['bullet_evidence_priorities'])))
                 for source in (broad,asset,audio):_record_source(c,authorized[source])
                 finish(c,'compact_engine_team_context',replaced=[broad,audio],retained=text,witness=asset,car_audit=audit)
+    # B2.39: compact only exact, source-backed repeated product context.
+    from tailoring.content_refinement_b239 import lead_detail_wording, compact_deployment_wording
+    for lead in ts[:1]:
+        if lead not in authorized:
+            continue
+        for old in ts[1:]:
+            if _protected_rewrite(meta[old]) or _protected_removal(meta[old]):
+                continue
+            source = old
+            prior_style = None
+            if old not in authorized or _prior_owned(row, old):
+                # Upgrade only the existing reproducible Built -> Developed edit.
+                for prior in row.get(PROOF, []):
+                    src = prior.get('replaced', [])
+                    if (prior.get('version') == VERSION and prior.get('method') == 'vary_source_opening_verb'
+                            and prior.get('retained') == old and not prior.get('witness')
+                            and len(src) == 1 and src[0] in authorized and src[0] not in ts
+                            and src[0].startswith('Built ') and old == 'Developed ' + src[0][6:]):
+                        prior_style = prior
+                        source = src[0]
+                        break
+                if prior_style is None:
+                    continue
+            # Never remove a prior consolidation's retained text or witness.
+            if any(old in (p.get('retained'), p.get('lead'), p.get('witness'))
+                   for key in (FUSION_PROOF, NARRATIVE_PROOF) for p in row.get(key, [])):
+                continue
+            text = lead_detail_wording(lead, old)
+            if not text or text in ts:
+                continue
+            if car is None:
+                from resume_builder.car_retention import evaluate_car_retention as car
+            audit = car([lead, source], lead + ' ' + text)
+            if not audit.get('preserves_minimum'):
+                continue
+            c = _remap(row, [text if t == old else t for t in ts], {**meta, text: meta[old]})
+            if prior_style is not None:
+                c[PROOF] = [p for p in c.get(PROOF, []) if p != prior_style]
+            _record_source(c, authorized[source])
+            _record_source(c, authorized[lead])
+            finish(c, 'compact_repeated_product_context', replaced=list(dict.fromkeys([source, old])),
+                   retained=text, witness=lead, allow_fusion_gain=True, car_audit=audit)
+    # Compact a previously verified deployment consolidation by replaying
+    # BOTH authorized original sources and preserving its existing proof.
+    for proof in row.get(FUSION_PROOF, []):
+        sources, retained = proof.get('sources', []), proof.get('retained')
+        if (proof.get('method') != 'shared_clause_fusion' or len(sources) != 2
+                or not set(sources) <= set(authorized) or not _proof_valid(proof, ts)):
+            continue
+        if any(retained in (p.get('retained'), p.get('lead'), p.get('witness'))
+               for key in (PROOF, NARRATIVE_PROOF) for p in row.get(key, [])):
+            continue
+        text = compact_deployment_wording(retained)
+        if not text or text in ts:
+            continue
+        if car is None:
+            from resume_builder.car_retention import evaluate_car_retention as car
+        audit = car(sources, text)
+        if not audit.get('preserves_minimum'):
+            continue
+        c = _remap(row, [text if t == retained else t for t in ts], {**meta, text: meta[retained]})
+        cp = {**proof, 'method': 'compact_deployment_shared_clause', 'retained': text,
+              'car_retention': deepcopy(audit)}
+        c[FUSION_PROOF] = [cp if p == proof else p for p in c.get(FUSION_PROOF, [])]
+        if _proof_valid(cp, c['draft_bullets']):
+            finish(c, 'compact_deployment_wording', proof=cp, replaced=[retained],
+                   retained=text, allow_fusion_gain=True, car_audit=audit)
+    # B2.43.1: a protected requirement is not a ban on a literal partial
+    # rewrite. Retain the full metadata, exact witness, CAR and native floors.
+    from tailoring.unified_content_quality_b243 import migration_refinements
+    def migration_car(sources,text):
+        if car is not None:
+            return car(sources,text)
+        from resume_builder.car_retention import evaluate_car_retention
+        return evaluate_car_retention(sources,text)
+    for old,witness,text,audit in migration_refinements(
+            ts,authorized,meta,lambda t:_prior_owned(row,t),_protected_rewrite,migration_car,log):
+        candidate = _remap(row,[text if t==old else t for t in ts],{**meta,text:meta[old]})
+        _record_source(candidate,authorized[old]);_record_source(candidate,authorized[witness])
+        # _remap must preserve protected flags, requirement links and index.
+        m=candidate['bullet_evidence_priorities'][ts.index(old)]
+        if any(m.get(k)!=meta[old].get(k) for k in (
+                'protect_during_fitting','protected_requirement_ids',
+                'supported_requirement_ids','unique_required_core_count')):
+            log('b2431_metadata_not_retained',method='compact_generic_migration_overlap',source=old)
+            continue
+        before_count=len(out)
+        finish(candidate,'compact_generic_migration_overlap',replaced=[old],retained=text,witness=witness,
+               allow_fusion_gain=True,car_audit=audit)
+        if len(out)==before_count:
+            log('b2431_proof_or_candidate_gate',method='compact_generic_migration_overlap',source=old)
     # Keep one best candidate for each independently constructed text slate;
     # complete source enumeration is cheap; native rendering remains bounded.
     return out
@@ -530,7 +621,7 @@ def specific_integration_credit(projects):
     return total
 
 
-def authenticated_quality(fit, expected_sha256):
+def authenticated_quality(fit, expected_sha256, *, marginal_analysis=None):
     """Return quality only for actual one-page saved wording and exact bytes."""
     from pathlib import Path
     from tailoring.evidence_redundancy_audit_b239a import read_fitted_projects
@@ -539,7 +630,22 @@ def authenticated_quality(fit, expected_sha256):
     try:
         _, digest = read_fitted_projects({**fit, 'docx_sha256':expected_sha256}, Path(fit['docx_path']).read_bytes())
         if digest != expected_sha256: return None
-        return quality(fit['tailored_projects_used'])[:5]
+        original = quality(fit['tailored_projects_used'])[:5]
+        if marginal_analysis is not None:
+            from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, quality as marginal_quality
+            # Keep the first two existing overlap/order floors in their exact
+            # positions; compare distinct activities before softer tie-breaks.
+            from tailoring.content_refinement_b239 import quality as content_quality
+            from docx import Document
+            from collections import Counter
+            from tailoring.joint_gap_campaign_b228d5 import _skill_lines
+            actual = Counter(p.text.strip() for p in Document(str(fit['docx_path'])).paragraphs)
+            skills = fit.get('tailored_skills_used') or {}
+            if any(actual[cat + ': ' + ', '.join(items)] != 1 for cat,items in _skill_lines(skills)):
+                return None
+            return (content_quality(fit['tailored_projects_used'], skills, marginal_analysis)
+                    + original[:2] + marginal_quality(fit['tailored_projects_used'], marginal_scope(marginal_analysis)) + original[2:])
+        return original
     except (KeyError, OSError, TypeError, ValueError):
         return None
 

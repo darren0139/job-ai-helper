@@ -5338,6 +5338,14 @@ def build_stable_analysis(
             coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
             acronym_map=canonical["acronym_map"],
         )
+    p3c2_stack_audit = []
+    p3c2_scope_proposals = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.context_stack_p3c2 import apply_stack_cap, classification_proposals
+        p3c2_stack_audit = apply_stack_cap(taxonomy_validated, evidence_index, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"])
+        p3c2_scope_proposals = classification_proposals(taxonomy_validated)
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5400,6 +5408,8 @@ def build_stable_analysis(
             raw_resume_text, raw_jd_text, taxonomy_version, registry_version, scoring_version, scope
         ),
         "canonical_requirements": taxonomy_validated,
+        "p3c2_named_stack_audit": p3c2_stack_audit,
+        "p3c2_scope_review_proposals": p3c2_scope_proposals,
         "capability_evidence_reselection": {
             "policy_version": CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION,
             "selection_count": len(evidence_reselection_audit),

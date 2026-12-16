@@ -3093,6 +3093,7 @@ def build_deterministic_skills_result(
             + (1 if candidate["selected_project_support"] else 0),
         )
 
+        raw_jd_relevance = relevance
         if relevance == 0:
             relevance = 3 if candidate["selected_project_support"] else 2 if candidate["resume_support"] else 1
 
@@ -3109,6 +3110,7 @@ def build_deterministic_skills_result(
                 "skill_key": candidate["skill_key"],
                 "category": _skill_category(candidate["skill"], candidate["category_hints"]),
                 "jd_relevance": relevance,
+                "b243_jd_relevance": raw_jd_relevance,
                 "evidence_strength": evidence_strength,
                 "required_match": required_match,
                 "preferred_match": preferred_match,
@@ -3161,7 +3163,12 @@ def build_deterministic_skills_result(
         or row["preferred_match"]
     ]
     secondary_rows = [row for row in rows if row not in primary_rows]
-    selected_rows = (primary_rows + secondary_rows)[: max(1, max_items)]
+    from tailoring.unified_content_quality_b243 import initial_skill_order, policy_active
+    ordered = primary_rows + secondary_rows
+    if policy_active(stable_analysis):
+        # Stable sort, actual JD matches before project-supported fallback.
+        ordered.sort(key=initial_skill_order, reverse=True)
+    selected_rows = ordered[: max(1, max_items)]
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in selected_rows:
         grouped[row["category"]].append(row)

@@ -63,8 +63,9 @@ def _p3c2a_surviving_requirement_matches(previous, current, path):
     """
     if previous == current:
         return True
-    from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A
-    if not path or tuple(path[-2:]) != (B229D, P3C2A):
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A, P3C2_CONTEXT_STACK
+    if not path or (tuple(path[-2:]) != (B229D, P3C2A)
+                    and tuple(path[-3:]) != (B229D, P3C2A, P3C2_CONTEXT_STACK)):
         return False
     if set(previous) != set(current):
         return False

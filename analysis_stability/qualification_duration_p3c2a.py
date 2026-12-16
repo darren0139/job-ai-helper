@@ -192,6 +192,21 @@ def experience_witnesses(spec, profile, index, raw):
             if section=="experience" and ROLE.search(title) and heading and interval and visible(title,raw) and visible(date,raw):
                 intervals.append(interval)
                 witnesses.append(heading)
+    # Contextual witnesses establish activity only, never duration.
+    if not witnesses:
+        from analysis_stability.context_stack_p3c2 import contextual_activity
+        for section in ("experience","projects"):
+            if section == "projects" and spec["professional_only"]:
+                continue
+            for i,item in enumerate(profile.get(section) or []):
+                if not isinstance(item,dict):
+                    continue
+                for k,bullet in enumerate(item.get("bullets") or []):
+                    if isinstance(bullet,str) and visible(bullet,raw) and contextual_activity(bullet):
+                        witness=index.get(f"resume_profile.{section}[{i}].bullets[{k}]")
+                        if witness:
+                            witnesses.append(witness)
+                            break
     months=max(Decimal(union_months(intervals)),explicit_months)
     direct=(months>spec["minimum_months"] if spec["strict"] else months>=spec["minimum_months"])
     if direct and witnesses:

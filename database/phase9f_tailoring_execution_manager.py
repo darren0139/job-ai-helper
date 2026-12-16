@@ -3566,6 +3566,8 @@ def create_application_jd_rephrase_batch_generation(
 def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
     """Reuse one frozen native baseline for all actual DOCX trial verifications."""
     baseline = contract = None
+    from tailoring.performance_b238_b241 import ExactVerificationMemo
+    memo = ExactVerificationMemo()
 
     def verify(fit):
         nonlocal baseline, contract
@@ -3579,11 +3581,12 @@ def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
                     source_artifact=artifact,
                 )
             baseline = resolved
-        return _verify_fit_against_frozen_source(
-            baseline=baseline, contract=contract, artifact=artifact,
-            generation={**target, "projects": projects, "skills": skills, "fit_result": fit},
-        )
+        generation = {**target, "projects": projects, "skills": skills, "fit_result": fit}
+        return memo.verify(baseline, contract, artifact, generation,
+            lambda: _verify_fit_against_frozen_source(
+                baseline=baseline, contract=contract, artifact=artifact, generation=generation))
 
+    verify.b238_stats = memo.stats
     return verify
 
 
@@ -3731,7 +3734,8 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
             continue
         decision = receipt["b228_base_preservation"]
         if decision.get("base_docx_sha256") == artifact["sha256"]:
-            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256')) if quality_mode else None
+            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256'),
+                                      marginal_analysis=receipt.get("after_stable_analysis") or {}) if quality_mode else None
             prior.append((decision["after_score"], q if q is not None else (-999,)*5, candidate["generation_id"], candidate, receipt))
         else:
             note(candidate,['base_docx_sha256'])
@@ -3839,12 +3843,14 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
         base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
     retained = []
     current_analysis = verification.get("after_stable_analysis") or {}
-    current_q = authenticated_quality(saved["fit_result"], current.get("candidate_docx_sha256")) if quality_mode else None
+    current_q = authenticated_quality(saved["fit_result"], current.get("candidate_docx_sha256"),
+                                      marginal_analysis=current_analysis) if quality_mode else None
     for candidate, receipt, decision in prior:
         source_id = str(candidate["generation_id"])
         try:
             old_analysis = receipt.get("after_stable_analysis") or {}
-            q = authenticated_quality(candidate.get("fit_result") or {}, decision.get("candidate_docx_sha256")) if quality_mode else None
+            q = authenticated_quality(candidate.get("fit_result") or {}, decision.get("candidate_docx_sha256"),
+                                      marginal_analysis=current_analysis) if quality_mode else None
             comparison = compare_native_evidence(current_analysis, old_analysis)
             reason = historical_preference(decision, current, old_analysis, current_analysis,
                                            comparison, q, current_q, quality_mode=quality_mode)
@@ -4121,6 +4127,10 @@ def run_phase9f_normal_fit(
                 resolved, _ = build_frozen_selected_base_document_report(
                     baseline_report=resolved, jd_text=str(resolved.get("raw_jd_text") or ""), source_artifact=artifact,
                 )
+            from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+            if NATIVE_POLICY_ACTIVE:
+                from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
+                fitter_projects = refresh_projects(fitter_projects, resolved.get("stable_analysis") or {})
             fitter_projects, base_witness_protection = protect_base_witnesses(
                 fitter_projects, resolved.get("stable_analysis") or {},
             )
@@ -4474,6 +4484,7 @@ def run_phase9f_normal_fit(
                     lock_projects=fitter_payload["lock_projects"], lock_skills=fitter_payload["lock_skills"],
                 )
                 fit_result["b228_base_preservation"] = selection
+                fit_result["b238_exact_verification_memo"] = dict(getattr(verify_normal_fit, "b238_stats", {}))
                 fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
                 fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
             fit_result["b239b1_warm_start_diagnostics"] = warm_diagnostics

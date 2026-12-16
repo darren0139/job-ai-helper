@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v11-b241b-b239g"
+VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -89,6 +89,12 @@ def _geometry_cost(projects, skills, header):
 def propose_complete(pool, source_projects, fit, normal, base, settings):
     from tailoring.b228h_evidence_pool import screen_pool
 
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    if NATIVE_POLICY_ACTIVE and not settings.get("lock_projects") and settings.get("adaptive_projects_mode") != "manual":
+        from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
+        # Only the search view is changed. The incumbent receipt and exact
+        # fitting snapshot retain their original bytes and identity.
+        fit = {**fit, "tailored_projects_used": refresh_projects(fit["tailored_projects_used"], normal)}
     admission, ranking = screen_pool(pool, fit, normal, base, source_projects, settings)
     projects, skills = fit["tailored_projects_used"], fit["tailored_skills_used"]
     rows = projects["recommended_projects"]
@@ -508,17 +514,89 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 jointly.append(trial("recover_base_with_cross_project_swap", p=p, hits=move["gap_hits"],
                                      project=move.get("project"), bullet_added=move.get("bullet_added"),
                                      bullet_removed=donor, donor_project=full_title(row), edit_count=2))
+    # B2.39g.1/B2.41b.1: use recovered space for distinct literal activities,
+    # even when the incumbent already satisfies the native requirement.
+    marginal_trials = 0
+    if full_pool and settings.get("allow_bullet_fusion") is True:
+        from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, variants as marginal_variants, delta as marginal_delta
+        active_facets = marginal_scope(normal)
+        # Current (including previously merged) frontier, then a few existing
+        # proof-bearing consolidations. Never reword a historical proof.
+        contexts = [(projects, [])] + [
+            (c["projects"], c["b234_consolidation"])
+            for c in sorted((c for c in consolidation_moves if c.get("b234_consolidation")), key=order)[:3]
+        ]
+        donors = [(pos, text) for pos, texts in bullet_donors.items() for text in texts]
+        for working, proofs in contexts:
+            for move in marginal_variants(
+                projects=working, skills=skills, header=header, admission=admission,
+                allowed_donors=donors, active=active_facets, witnesses=witnesses,
+                max_bullets=max_bullets, geometry_cost=_geometry_cost, meta_reader=_meta,
+                project_variant=_project_variant, title=full_title, same_achievement=same_achievement,
+                max_results=12 if not proofs else 4,
+            ):
+                item = move["item"]
+                gain = marginal_delta(projects, move["projects"], active_facets)
+                if gain[0] <= 0:
+                    continue
+                # Existing trial filter and actual page geometry remain authoritative.
+                details = {"b234_consolidation": proofs} if proofs else {}
+                donor = move["donor"]
+                jointly.append(trial("merge_and_reinvest", p=move["projects"],
+                    hits=item.get("hits", []), project=move["project"],
+                    b239b_method="compact_marginal_reinvestment", b239g1_marginal=True,
+                    b241b1_quality_delta=list(gain), b241b1_new_facets=move["new_facets"],
+                    bullet_added=item["text"], bullets_added=[item["text"]],
+                    bullet_removed=donor[1] if donor else None,
+                    donor_project=full_title(working["recommended_projects"][donor[0]]) if donor else None,
+                    density_improvement=True, edit_count=1 + bool(donor) + len(proofs), **details))
+                marginal_trials += 1
+    content_trials = 0
+    if full_pool and settings.get("allow_bullet_fusion") is True:
+        from tailoring.content_refinement_b239 import quality as content_quality, representative_items
+        from tailoring.space_aware_marginal_b239g1 import protected_proof_texts
+        for pos,row in enumerate(rows):
+            metadata = _meta(row)
+            available = [i for i in admission["bullets"] if i.get("current_project") == full_title(row)]
+            for item in representative_items(row, available, metadata, witnesses, protected_proof_texts(row)):
+                text = item["text"]
+                old = row["draft_bullets"][0]
+                p = _project_variant(projects, rows, pos, {**metadata, text:item["metadata"]}, [text], [item])
+                jointly.append(trial("representative_project_exchange", p=p, hits=item.get("hits", []),
+                    bullet_added=text, bullet_removed=old, project=full_title(row),
+                    b239_content=True, density_improvement=True, edit_count=2))
+                content_trials += 1
+        # Header repetition alone never constructs a skill-removal trial.
+        # Existing trim/exchange moves remain subject to native tradeoff checks.
     raw = [*consolidation_moves, *jointly, *multi_skill, *skill_moves, *project_moves, *standalone]
+    if full_pool and settings.get("allow_bullet_fusion") is True:
+        before_content = content_quality(projects, skills, normal)
+        for candidate in raw:
+            after_content = content_quality(candidate["projects"], candidate["skills"], normal)
+            candidate["b239_content_quality_delta"] = [b-a for a,b in zip(before_content, after_content)]
+            if after_content > before_content:
+                candidate["b239_content"] = True
+                candidate["density_improvement"] = True
+                if candidate.get("b239b_method") or candidate.get("strategy") in {
+                        "representative_project_exchange","trim_redundant_unrequested_skill"}:
+                    candidate["b243_priority"] = True
     distinct = {}
     from tailoring.optimizer_consolidation_b234 import reintroduced_sources
     from tailoring.project_narrative_b236 import reintroduced as narrative_reintroduced
     from tailoring.project_narrative_b239b import reintroduced as general_reintroduced
+    refinement_blocks = Counter()
     for candidate in sorted(raw, key=order):
+        is_refinement = candidate.get("b239b_method") == "compact_generic_migration_overlap"
+        if is_refinement:
+            refinement_blocks["constructed"] += 1
         if reintroduced_sources(candidate["projects"]) or narrative_reintroduced(candidate['projects']) or general_reintroduced(candidate['projects']):
+            if is_refinement: refinement_blocks["source_reintroduced"] += 1
             continue
         if full_pool and settings.get("allow_bullet_fusion") is True and introduced_conflicts(projects, candidate["projects"]):
+            if is_refinement: refinement_blocks["introduced_conflict"] += 1
             continue
         if full_pool and settings.get("allow_bullet_fusion") is True and not candidate["gap_hits"] and overlap_regression(projects, candidate["projects"]):
+            if is_refinement: refinement_blocks["legacy_overlap_regression"] += 1
             continue
         if candidate["signature"] != initial_key:
             distinct.setdefault(candidate["signature"], candidate)
@@ -531,7 +609,13 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         # estimate is still coarse; retain one line of exploration tolerance.
         line_allowance = 1 + max(0, int(free // 12))
     useful, deferred = [], []
+    dominated_deferred = 0
+    from tailoring.performance_b238_b241 import dominated_estimate
     for move in distinct.values():
+        if full_pool and settings.get("allow_bullet_fusion") is True and dominated_estimate(move):
+            dominated_deferred += 1
+            deferred.append(move)
+            continue
         if not move["gap_hits"] and not move.get("density_improvement"):
             continue
         if line_allowance is not None and move["layout_line_estimate_delta"] > line_allowance:
@@ -576,6 +660,16 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                      duplicate_candidate_count=len(raw) - len(distinct), shortlisted_candidate_count=len(useful),
                      candidate_families=dict(shortlisted), combination_beam_width=BEAM_WIDTH,
                      layout_deferred_candidate_count=len(deferred), layout_line_allowance=line_allowance,
+                     b241_dominated_estimates_deferred=dominated_deferred,
+                     b2431_refinement_pipeline={**dict(refinement_blocks),
+                         "shortlisted":sum(c.get("b239b_method")=="compact_generic_migration_overlap" for c in useful),
+                         "deferred":sum(c.get("b239b_method")=="compact_generic_migration_overlap" for c in deferred)},
+                     b243_quality_priority_shortlisted=sum(bool(c.get("b243_priority")) for c in useful),
+                     b239_content_trials=content_trials,
+                     b239_content_shortlisted=sum(bool(c.get("b239_content")) for c in useful),
+                     b239g1_marginal_candidates_constructed=marginal_trials,
+                     b239g1_marginal_candidates_shortlisted=sum(bool(c.get("b239g1_marginal")) for c in useful),
+                     b239g1_marginal_candidates_deferred=sum(bool(c.get("b239g1_marginal")) for c in deferred),
                      b234_consolidation_candidates=sum(bool(c.get("b234_consolidation")) for c in consolidation_moves),
                      b235_canonical_trim_candidates=sum(c.get("strategy") == "remove_canonical_redundancy" for c in consolidation_moves),
                      b236a_narrative_diagnostics=narrative_diagnostics,

@@ -99,8 +99,8 @@ class QualificationDurationTests(unittest.TestCase):
         self.assertEqual(run(D,p)[0]["match_label"],"transferable")
     def test_native_scorer_hook(self):
         from analysis_stability.stable_evidence_scoring import build_stable_analysis, classify_credential_requirement
-        from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, P3C2A, B229D, policy_path
-        self.assertEqual(DEFAULT_NATIVE_SCORER,P3C2A)
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, P3C2A, B229D, P3C2_CONTEXT_STACK, policy_path
+        self.assertEqual(DEFAULT_NATIVE_SCORER,P3C2_CONTEXT_STACK)
         self.assertEqual(policy_path(B229D,P3C2A),(B229D,P3C2A))
         self.assertEqual(classify_credential_requirement(Q),"explicit_education")
         p={"education":[{"degree":"Bachelor of Science in Computer Science","graduation_date":"Jan 2026"}],
@@ -108,7 +108,7 @@ class QualificationDurationTests(unittest.TestCase):
         result=build_stable_analysis(jd_profile={},keyword_match={},raw_jd_text="Requirements:\n"+Q+"\n"+D,
                                      resume_profile=p,raw_resume_text="Bachelor of Science in Computer Science\nJan 2026\nRequestFlow\nJune 2026 – August 2026\n"+CI+"\n"+BULLET,
                                      retrieval_mode_override="lexical")
-        self.assertEqual(result["scoring_version"],P3C2A)
+        self.assertEqual(result["scoring_version"],P3C2_CONTEXT_STACK)
         rows={r["text"]:r for r in result["canonical_requirements"]}
         self.assertEqual(rows[Q]["match_label"],"direct")
         self.assertEqual(rows[D]["match_label"],"transferable")

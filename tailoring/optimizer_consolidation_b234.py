@@ -129,6 +129,11 @@ def _proof_valid(record, texts):
             return False
         from tailoring.project_narrative_b236 import ci_style_variant
         return proposal[0] == out or (proposal[1] == 'ci_testing_validation' and ci_style_variant(proposal[0]) == out)
+    if record.get('method') == 'compact_deployment_shared_clause':
+        from tailoring.content_refinement_b239 import compact_deployment_wording
+        proposal = candidate_wording(*src)
+        return bool(proposal and proposal[1] == 'containerized_deployment'
+                    and compact_deployment_wording(proposal[0]) == out)
     if record.get('method') == 'compact_shared_clause_fusion':
         return out in {compact_ci_wording(*src), compact_ci_wording(*src, styled=True)}
     if record.get('method') == 'literal_original_selection':

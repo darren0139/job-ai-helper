@@ -44,7 +44,8 @@ def evaluate(requirement, text, *, experience=True):
     if not experience or not text or NEG.search(text):
         return "none", "technical_activity_not_established"
     if scope == "fullstack_duration":
-        if independent_fullstack_implementation(text) and not duration_spec(requirement.get("atomic_focus") or requirement.get("text") or "")["professional_only"]:
+        from analysis_stability.context_stack_p3c2 import contextual_activity
+        if (independent_fullstack_implementation(text) or contextual_activity(text)) and not duration_spec(requirement.get("atomic_focus") or requirement.get("text") or "")["professional_only"]:
             return "transferable", "fullstack_implementation_duration_unproven"
         return "none", "no_independent_fullstack_implementation"
     if scope == "agile_method":

@@ -13,7 +13,7 @@ from analysis_stability.stable_evidence_scoring import (
     requirement_is_score_eligible,
 )
 from job_discovery.matching import build_profile_evidence_context
-from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A, P3C2_CONTEXT_STACK
 from tests.b213_policy_support import DEFAULT_NATIVE_SCORER, ROLLBACK_B219A, EXPECTED_SCORING_VERSION
 
 
@@ -142,7 +142,8 @@ class TQD2732RealJobRegressionTests(unittest.TestCase):
         self.assertEqual(baseline["deterministic_alignment_score"], 12)
         self.assertEqual(SCORING_VERSION, EXPECTED_SCORING_VERSION)
         self.assertIn(SCORING_VERSION, (DEFAULT_NATIVE_SCORER, ROLLBACK_B219A))
-        interpersonal_policy = SCORING_VERSION == B229D
+        # Reviewed exact successors inherit B2.29d interpersonal evidence.
+        interpersonal_policy = SCORING_VERSION in {B229D, P3C2A, P3C2_CONTEXT_STACK}
         for key, expected in {
             "deterministic_alignment_score": 24 if interpersonal_policy else 20,
             "required_core_coverage_score": 19 if interpersonal_policy else 14,

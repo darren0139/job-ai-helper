@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from tests.b213_policy_support import (
-    EXPECTED_SCORING_VERSION, DEFAULT_NATIVE_SCORER, B229C, ACTIVE_B219B, ACTIVE_B222D1, ACTIVE_B219C, ROLLBACK_B219A,
+    EXPECTED_SCORING_VERSION, DEFAULT_NATIVE_SCORER, P3C2_CONTEXT_STACK, B229C, ACTIVE_B219B, ACTIVE_B222D1, ACTIVE_B219C, ROLLBACK_B219A,
 )
 
 import copy
@@ -90,17 +90,18 @@ _HISTORICAL_RANKING_PIN = {'fixture_version': 'phase9f-b-ranking-identity-pinned
  'comparison_result_fingerprints': ['2440ebf57a7243a7c1691d9a6fc62f04c3c01b3b36ab7df6935b53b5df6aa415',
                                     '0b73c180da1d7a67476056636cdb7aeb19000e9511772fc1aa9fb915936240b6']}
 _CURRENT_RANKING_PINS = {
-    DEFAULT_NATIVE_SCORER: {
-        "ranking_input_fingerprint": "a587f3d180db0fba39cc17182df37e86a4839df4f8c044c6286eab5723221b61",
-        "ranking_fingerprint": "9061e309cc4374b895f028ae769999d5cf9098bd081b5011cffcb7b463efdcc9",
-        "winner": "bb33757531f5dd8b6559b3226e43d0a55d2441d0ea4766e938aeeb2611e0c511",
+    # Exact replay; unchanged candidate metrics and native comparisons.
+    P3C2_CONTEXT_STACK: {
+        "ranking_input_fingerprint": "40380afa193346714bf58af00565d5f6ee91300683b12c81ca3c5fba82d3cfb2",
+        "ranking_fingerprint": "f681f2ffc3c4d4f1131e889fdc02a002444359817c863b382a6780fbd291a1df",
+        "winner": "d548f2a25ec036189f59d24382218973e6c0eb36560704ec2f77e7804f8e1ce3",
         "candidate_order": [
-            "bb33757531f5dd8b6559b3226e43d0a55d2441d0ea4766e938aeeb2611e0c511",
+            "d548f2a25ec036189f59d24382218973e6c0eb36560704ec2f77e7804f8e1ce3",
             "37ac1958a4ebe8265cd4557f4c1e84425cedc1ff341e828d01ead65c190d0c25"
         ],
         "candidate_metrics": [
             {
-                "normalized_source_fingerprint": "bb33757531f5dd8b6559b3226e43d0a55d2441d0ea4766e938aeeb2611e0c511",
+                "normalized_source_fingerprint": "d548f2a25ec036189f59d24382218973e6c0eb36560704ec2f77e7804f8e1ce3",
                 "deterministic_alignment_score": 93,
                 "required_core_coverage_score": 92,
                 "preferred_coverage_score": 100,

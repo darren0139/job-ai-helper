@@ -93,6 +93,9 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     project_lock = settings.get("lock_projects") or settings.get("adaptive_projects_mode") == "manual"
     allow_substitution = not project_lock and settings.get("allow_joint_project_substitution", True)
     normal_rows, base_rows = _scope_rows(normal), _scope_rows(base)
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    from tailoring.technical_metadata_refresh_p3c2c2 import scope_rows, refresh_bullet
+    technical_scope = scope_rows(normal) if NATIVE_POLICY_ACTIVE else {}
     lost = {
         rid for rid, row in base_rows.items() if rid in normal_rows
         and (RANK.get(row.get("match_label"), 0), row.get("evidence_strength", 0))
@@ -109,20 +112,35 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     # Current native rules own scoped skill matches. Historical lists are audit data.
     ranked_by_key = {_key(row["skill"]): row for row in ranked}
 
+    from tailoring.performance_b238_b241 import native_hint as cached_native_hint, json_bytes
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE
+    # Serialize each exact row once per frontier, not once per bullet/skill.
+    serialized_rows = {}
+    for rid,row in normal_rows.items():
+        try:
+            serialized_rows[rid] = json_bytes(row)
+        except (ValueError,TypeError,OverflowError):
+            pass
+    cache_before = cached_native_hint.cache_info()
+
     def potential(text, signals, *, experience):
         hits = {}
         for rid, row in normal_rows.items():
-            from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
-            from tailoring.technical_evidence_linking_p3c2c1 import evaluate as technical_evaluate
-            technical = technical_evaluate(row, text, experience=experience) if NATIVE_POLICY_ACTIVE else None
-            if technical is not None:
-                # A recognized negative decision must not fall through to a broad retrieval cue.
-                if technical[0] == "none":
+            if rid in serialized_rows:
+                recognized, native_hint = cached_native_hint(serialized_rows[rid], text, experience,
+                                                            DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
+                if recognized and native_hint[0] == "none":
                     continue
-                native_hint = technical
             else:
-                scoped = b229_recognition.evidence_requirement(row)
-                native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
+                from tailoring.technical_evidence_linking_p3c2c1 import evaluate as technical_evaluate
+                technical = technical_evaluate(row, text, experience=experience) if NATIVE_POLICY_ACTIVE else None
+                if technical is not None:
+                    if technical[0] == "none":
+                        continue
+                    native_hint = technical
+                else:
+                    scoped = b229_recognition.evidence_requirement(row)
+                    native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
             label = (native_hint or (signals.get(rid),))[0]
             restore = rid in lost and (
                 clean(text).casefold() in base_witnesses[rid]
@@ -183,6 +201,9 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         for item in evidence:
             text = item["text"]
             meta = old_metadata.get(text, {})
+            if technical_scope:
+                meta = refresh_bullet(text, meta, technical_scope,
+                                      original.get("requirement_matches", []) if original else [])
             signals = {hit["requirement_id"]: "direct" for hit in _gap_hits(text, meta, normal_rows.values())}
             hits = potential(text, signals, experience=True)
             info["hits"].extend(hit for hit in hits if hit not in info["hits"])
@@ -209,5 +230,10 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
             for hit in item["hits"] if hit["restores_base"]
         }),
         "limitations": pool.get("limitations", []),
+        "b241_screening_hint_cache": {
+            "hits": cached_native_hint.cache_info().hits - cache_before.hits,
+            "misses": cached_native_hint.cache_info().misses - cache_before.misses,
+            "scope": "exact_row_process_local",
+        },
     }, ranked_by_key
 

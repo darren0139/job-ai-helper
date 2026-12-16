@@ -73,7 +73,13 @@ class CompactTests(unittest.TestCase):
         self.assertIn('verification, raw_jd = verify(previous)',manager)
         search=(root/'tailoring/b228h_candidate_search.py').read_text(encoding='utf8')
         self.assertIn('compact_narrative_space_reinvestment',search)
-        self.assertIn('v10-b239b2',search)
+        # Version successors must be explicitly registered, not substring matches.
+        from tailoring.b228h_candidate_search import VERSION
+        prefix = 'b228d6-live-joint-v2+'
+        baseline = prefix + 'b228h-complete-pool-search-v10-b239b2'
+        active = prefix + VERSION
+        self.assertTrue(active == baseline or compatible_search_policy_revision(baseline, active))
+        self.assertFalse(compatible_search_policy_revision(baseline, prefix + 'unknown'))
 
     def test_real_compact_ci_and_query_preserve_prior_candidates(self):
         # Real CAR/merger are required on the user's complete checkout. If a
