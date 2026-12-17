@@ -6,7 +6,9 @@ import re
 from analysis_stability.qualification_duration_p3c2a import duration_spec
 from tailoring.fullstack_direct_evidence_v312a14 import independent_fullstack_implementation
 
-VERSION = "p3c2c1-technical-linking-v1"
+from analysis_stability import technical_recognition_p3c2d as recognition
+
+VERSION = "p3c2d1b-single-witness-v1"
 ORDER = {"none": 0, "weak": 1, "transferable": 2, "direct": 3}
 VALUES = {"none": 0., "weak": .25, "transferable": .55, "direct": 1.}
 CI = re.compile(r"\b(?:ci\s*/\s*cd|ci\s+and\s+cd|continuous integration|github actions|gitlab ci|jenkins|azure pipelines)\b", re.I)
@@ -26,6 +28,8 @@ AGILE_DETAIL = re.compile(r"\b(?:sprint planning|sprints?|stand.ups?|retrospecti
 
 def kind(requirement):
     text = str(requirement.get("atomic_focus") or requirement.get("text") or "")
+    if recognition.kind(requirement):
+        return "p3c2d_" + recognition.kind(requirement)
     if duration_spec(text):
         return "fullstack_duration"
     if JD_CI.search(text) and JD_AUTO.search(text) and re.search(r"\band\b", text, re.I):
@@ -40,6 +44,10 @@ def evaluate(requirement, text, *, experience=True):
     scope = kind(requirement)
     if scope is None:
         return None
+    if scope.startswith("p3c2d_"):
+        if not experience:
+            return "none", "technical_activity_not_established"
+        return recognition.evaluate(requirement, text)
     text = " ".join(str(text or "").split())
     if not experience or not text or NEG.search(text):
         return "none", "technical_activity_not_established"
