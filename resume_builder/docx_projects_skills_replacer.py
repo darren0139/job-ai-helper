@@ -3768,23 +3768,32 @@ def prepare_fitting_input_snapshot(
         else None
     )
     working_skills = deepcopy(tailored_skills) if tailored_skills else None
+    from resume_builder.paired_witness_fitting_p3c2d1b import preparation_guard, preparation_report, cap_project_pair_aware, scoped_requirements
+    pair_preparation_audit = []
     if working_projects:
         from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
+        before_pair_stage = deepcopy(working_projects)
         working_projects = dedupe_prepared_projects(
             working_projects, enabled=not lock_policy["lock_projects"]
         )
+        working_projects = preparation_guard(before_pair_stage, working_projects, "dedupe", pair_preparation_audit)
     # V3.10: preserve one grounded project overview and order it first.
     if working_projects:
         from tailoring.phase9f_lead_intro_v310 import apply_lead_first_prepared
+        before_pair_stage = deepcopy(working_projects)
         working_projects = apply_lead_first_prepared(
             working_projects, enabled=not lock_policy["lock_projects"]
         )
+        working_projects = preparation_guard(before_pair_stage, working_projects, "lead_first", pair_preparation_audit)
 
     if working_projects and not lock_policy["lock_projects"]:
+        before_pair_caps = deepcopy(working_projects)
         visible_projects = (
             working_projects.get("recommended_projects", []) or []
         )[:max_projects]
         for project in visible_projects:
+            if cap_project_pair_aware(project, payload_max_bullets, scoped_requirements(before_pair_caps)):
+                continue
             project["draft_bullets"] = (
                 project.get("draft_bullets", []) or []
             )[:payload_max_bullets]
@@ -3796,15 +3805,20 @@ def prepare_fitting_input_snapshot(
                 bullet_texts=project["draft_bullets"],
             )
         working_projects["recommended_projects"] = visible_projects
+        preparation_report(before_pair_caps, working_projects, "caps", pair_preparation_audit)
 
     # B1 repeats the conservative reduction AFTER fitter-side lead-bullet
     # enrichment and caps. The caller's explicit policy marker is required.
     if (isinstance(working_projects, dict) and
             working_projects.get("portfolio_quality_b1_active") == "portfolio-quality-v312b1-fit-input-marginal-v1"):
         from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
+        before_pair_stage = deepcopy(working_projects)
         working_projects = improve_portfolio_fit_input(
             working_projects, mode="portfolio_quality", stage="prepared"
         )
+        working_projects = preparation_guard(before_pair_stage, working_projects, "portfolio", pair_preparation_audit)
+    if working_projects and pair_preparation_audit:
+        working_projects["p3c2d1b_preparation_audit"] = pair_preparation_audit
 
     source_signature = source_docx_signature(saved_resume_docx_path)
     source_docx_bytes = Path(saved_resume_docx_path).read_bytes()
@@ -3847,7 +3861,7 @@ def prepare_fitting_input_snapshot(
             "requested_project_header_layout": requested_project_header_layout,
             "project_metadata_style": active_project_metadata_style,
         },
-        fitting_policy_version=PHASE6C_FITTING_VERSION,
+        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1",
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -4014,6 +4028,7 @@ def generate_tailored_resume_copy_fit_one_page(
         "libreoffice_fallback_processes": 0,
         "reduction_tier_batches": 0,
         "reduction_candidates_generated": 0,
+        "paired_witness_reductions_rejected": 0,
         "reduction_candidates_rendered": 0,
         "reduction_candidates_skipped_by_tier_stop": 0,
         "restoration_batch_count": 0,
@@ -4626,6 +4641,11 @@ def generate_tailored_resume_copy_fit_one_page(
         if v312b13_depth_aware_active:
             from tailoring.portfolio_quality_v312b13 import prioritize_portfolio_reductions
             candidates = prioritize_portfolio_reductions(projects_state, candidates)
+        from resume_builder.paired_witness_fitting_p3c2d1b import protect_reductions
+        candidates, pair_rejections = protect_reductions(projects_state, candidates)
+        optimization_stats["paired_witness_reductions_rejected"] += len(pair_rejections)
+        for rejection in pair_rejections:
+            _fit_log("P3c2d1b paired coverage loss: " + str(rejection))
         return candidates
 
     def build_safe_reduction_path(

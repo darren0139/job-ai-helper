@@ -4016,7 +4016,7 @@ def run_phase9f_normal_fit(
         v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1+b239b2-compact-narrative-v1"
     if native_selection_enabled:
         from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
-        v312b11_effective_render_policy += "+" + source_format_version
+        v312b11_effective_render_policy += "+" + source_format_version + "+p3c2d1b-native-reduction-protection-v1"
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,

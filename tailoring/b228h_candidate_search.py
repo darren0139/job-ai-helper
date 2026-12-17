@@ -568,6 +568,38 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 content_trials += 1
         # Header repetition alone never constructs a skill-removal trial.
         # Existing trim/exchange moves remain subject to native tradeoff checks.
+    pair_diagnostics = {"constructed": 0, "coverage_losses": 0}
+    from tailoring.paired_witness_p3c2d1b import requirements, pairs, losses
+    pair_scope = requirements(normal) if NATIVE_POLICY_ACTIVE else []
+    for pos, row in enumerate(rows):
+        metadata = _meta(row)
+        if not metadata or not pair_scope:
+            continue
+        title = full_title(row)
+        if sum(full_title(r)==title for r in rows)!=1:
+            continue
+        visible = list(row["draft_bullets"])
+        items = [i for i in admission["bullets"] if i.get("current_project")==title
+                 and i.get("admission") in {"eligible", "already_visible"} and i.get("sources")]
+        if len({i.get("project") for i in items})!=1:
+            continue
+        by_text = {i["text"]:i for i in items}
+        for req in pair_scope:
+            if req.get("match_label")=="direct":
+                continue
+            for a,b in pairs(req, by_text):
+                added = [t for t in (a,b) if t not in visible]
+                if not added or any(same_achievement(t,v) for t in added for v in visible if v not in (a,b)):
+                    continue
+                need = max(0,len(visible)+len(added)-max_bullets)
+                donors = [t for t in bullet_donors[pos] if t not in (a,b)]
+                for removed in combinations(donors,need):
+                    texts = [t for t in visible if t not in removed]+added
+                    if len(texts)>max_bullets: continue
+                    p = _project_variant(projects,rows,pos,{**metadata, **{t:by_text[t]["metadata"] for t in added}},texts,[by_text[t] for t in added])
+                    jointly.append(trial("same_project_test_pair",p=p,hits=[{"requirement_id":req["requirement_id"],"importance":req["importance"],"restores_base":False,"reason":"same_project_test_authorship_and_ci_execution","proposed_label":"direct"}],project=title,bullets_added=added,edit_count=len(added)+len(removed),paired_witnesses=[a,b]))
+                    pair_diagnostics["constructed"]+=1
+    admission["p3c2d1b_pairs"] = pair_diagnostics
     raw = [*consolidation_moves, *jointly, *multi_skill, *skill_moves, *project_moves, *standalone]
     if full_pool and settings.get("allow_bullet_fusion") is True:
         before_content = content_quality(projects, skills, normal)
@@ -597,6 +629,10 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             continue
         if full_pool and settings.get("allow_bullet_fusion") is True and not candidate["gap_hits"] and overlap_regression(projects, candidate["projects"]):
             if is_refinement: refinement_blocks["legacy_overlap_regression"] += 1
+            continue
+        lost_pairs = losses(pair_scope, [r["draft_bullets"] for r in rows], [r["draft_bullets"] for r in candidate["projects"]["recommended_projects"]])
+        if lost_pairs:
+            pair_diagnostics["coverage_losses"] += 1
             continue
         if candidate["signature"] != initial_key:
             distinct.setdefault(candidate["signature"], candidate)
