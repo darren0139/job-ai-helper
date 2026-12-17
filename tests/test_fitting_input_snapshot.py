@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 from copy import deepcopy
 import hashlib
 from pathlib import Path
@@ -106,7 +107,8 @@ class FittingInputSnapshotTests(unittest.TestCase):
     ):
         with TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.docx"
-            source.write_bytes(b"snapshot-source")
+            Document().save(source)
+            self._fixture_source_bytes = source.read_bytes()
             return prepare_fitting_input_snapshot(
                 saved_resume_docx_path=source,
                 tailored_projects=deepcopy(projects or _projects()),
@@ -241,10 +243,10 @@ class FittingInputSnapshotTests(unittest.TestCase):
         self.assertEqual(invocation["project_metadata_style"], "pipes")
         self.assertEqual(
             snapshot["source_artifact"]["sha256"],
-            hashlib.sha256(b"snapshot-source").hexdigest(),
+            hashlib.sha256(self._fixture_source_bytes).hexdigest(),
         )
         self.assertEqual(
-            snapshot["source_artifact"]["byte_size"], len(b"snapshot-source")
+            snapshot["source_artifact"]["byte_size"], len(self._fixture_source_bytes)
         )
 
     def test_named_fingerprint_covers_policy_search_settings_source_and_input(self) -> None:
@@ -284,7 +286,7 @@ class FittingInputSnapshotTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"snapshot-source")
+            Document().save(source)
             output = root / "candidate.docx"
             output.write_bytes(b"docx")
             pdf = root / "candidate.pdf"

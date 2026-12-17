@@ -5346,6 +5346,8 @@ def build_stable_analysis(
             coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
             acronym_map=canonical["acronym_map"])
         p3c2_scope_proposals = classification_proposals(taxonomy_validated)
+        from analysis_stability.technical_recognition_p3c2d import apply_policy as apply_p3c2d
+        apply_p3c2d(taxonomy_validated, evidence_index, raw_resume_text, coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity, acronym_map=canonical["acronym_map"])
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:

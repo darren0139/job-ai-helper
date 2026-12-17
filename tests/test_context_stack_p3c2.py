@@ -37,5 +37,5 @@ class ContextStackTests(unittest.TestCase):
         self.assertEqual(len(classification_proposals([r,t])),2)
         self.assertEqual(r["importance"],"core")
     def test_exact_upgrade_path(self):
-        self.assertEqual(DEFAULT_NATIVE_SCORER,P3C2_CONTEXT_STACK)
+        self.assertEqual(DEFAULT_NATIVE_SCORER,P3C2_CONTEXT_STACK + "+p3c2d-v1.1")
         self.assertEqual(policy_path(B229D,P3C2_CONTEXT_STACK),(B229D,P3C2A,P3C2_CONTEXT_STACK))

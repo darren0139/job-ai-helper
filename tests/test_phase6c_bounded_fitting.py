@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
@@ -88,7 +89,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"phase6c-bounded-source")
+            Document().save(source)
             candidate_counts: dict[str, int] = {}
             candidate_bullets: dict[str, list[str]] = {}
             sequence = 0
@@ -163,6 +164,12 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 }
 
             patches = (
+                patch(
+                    "resume_builder.source_template_fidelity_b246.audit_rendered_headers",
+                    return_value={"version": "b246-source-template-fidelity-v1",
+                                  "status": "passed", "headers": [],
+                                  "violations": [], "unresolved": []},
+                ),
                 patch(
                     "resume_builder.docx_projects_skills_replacer."
                     "source_docx_signature",
@@ -354,7 +361,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             candidate = root / "candidate.docx"
             candidate.write_bytes(b"docx")
             pdf = root / "candidate.pdf"
@@ -448,7 +455,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
     def test_libreoffice_batch_timeout_returns_no_verified_render(self) -> None:
         with TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             with (
                 patch(
                     "resume_builder.docx_projects_skills_replacer."
@@ -473,7 +480,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             candidate = root / "candidate.docx"
             candidate.write_bytes(b"docx")
 

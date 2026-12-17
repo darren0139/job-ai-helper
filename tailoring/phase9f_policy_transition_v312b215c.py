@@ -64,6 +64,12 @@ def _p3c2a_surviving_requirement_matches(previous, current, path):
     if previous == current:
         return True
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A, P3C2_CONTEXT_STACK
+    # Exact registered recognition successors do not alter credential geometry.
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import P3C2D, P3C2D1
+    if path and tuple(path[-2:]) == (P3C2D, P3C2D1):
+        path = path[:-2]
+    elif path and path[-1] == P3C2D:
+        path = path[:-1]
     if not path or (tuple(path[-2:]) != (B229D, P3C2A)
                     and tuple(path[-3:]) != (B229D, P3C2A, P3C2_CONTEXT_STACK)):
         return False

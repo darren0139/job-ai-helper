@@ -143,7 +143,7 @@ class TQD2732RealJobRegressionTests(unittest.TestCase):
         self.assertEqual(SCORING_VERSION, EXPECTED_SCORING_VERSION)
         self.assertIn(SCORING_VERSION, (DEFAULT_NATIVE_SCORER, ROLLBACK_B219A))
         # Reviewed exact successors inherit B2.29d interpersonal evidence.
-        interpersonal_policy = SCORING_VERSION in {B229D, P3C2A, P3C2_CONTEXT_STACK}
+        interpersonal_policy = SCORING_VERSION in {B229D, P3C2A, P3C2_CONTEXT_STACK, DEFAULT_NATIVE_SCORER}
         for key, expected in {
             "deterministic_alignment_score": 24 if interpersonal_policy else 20,
             "required_core_coverage_score": 19 if interpersonal_policy else 14,
