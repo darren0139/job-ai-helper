@@ -2,7 +2,7 @@
 from collections import Counter
 import re
 
-VERSION = "b241b-b239g-candidate-quality-v1"
+VERSION = "b241b-b239g-candidate-quality-v1+b247b2b1+b248"
 HARD = {"core", "required", "deal_breaker"}
 RANK = {"none":0, "weak":1, "transferable":2, "direct":3, "full":3}
 
@@ -74,9 +74,35 @@ def pick_wave(pending, size, probes, stable_analysis, *, current_projects=None):
         content = tuple(c.get("b239_content_quality_delta") or (0,0,0,0,0))
         entries.append((ordinal,c,tier,restore_hard,restore,benefit,quality,cost,marginal,content))
     selected=[]
+    # Reserve at most one existing, genuinely improving narrative trial per
+    # campaign, after exact Base recovery. Native verification remains decisive.
+    quality_trial = None
+    if current_projects is not None:
+        from tailoring.project_narrative_b239b import quality as narrative_quality, overlap_regression
+        baseline = narrative_quality(current_projects)[:5]
+        eligible = []
+        for entry in entries:
+            ordinal, candidate, tier, _, _, _, _, _, _, _ = entry
+            if any(p.get("b247b2b1_quality_trial") and (not candidate.get("signature") or p.get("signature")==candidate.get("signature")) for p in probes):
+                continue
+            if not candidate.get("b239b_method") or not isinstance(candidate.get("projects"), dict):
+                continue
+            cost = candidate.get("layout_line_estimate_delta")
+            if not isinstance(cost, (int, float)) or not cost <= 0:
+                continue
+            proposed = narrative_quality(candidate["projects"])[:5]
+            if proposed <= baseline or any(a < b for a,b in zip(proposed, baseline)):
+                continue
+            if overlap_regression(current_projects, candidate["projects"]):
+                continue
+            eligible.append((tuple(-v for v in proposed), cost, ordinal))
+        if eligible:
+            quality_trial = min(eligible)[2]
     while entries and len(selected)<size:
         i=min(range(len(entries)),key=lambda i:(
-            entries[i][2],-entries[i][3],-entries[i][4],
+            entries[i][2] if entries[i][0] != quality_trial else min(2, entries[i][2]),
+            -entries[i][3],-entries[i][4],
+            -int(entries[i][0] == quality_trial),
             -int(entries[i][1].get("b239b_method")=="compact_generic_migration_overlap"
                  and not any(x.get("b239b_method")=="compact_generic_migration_overlap" for x in selected)),
             -int(bool(entries[i][1].get("b243_priority")) and not any(x.get("b243_priority") for x in selected)),
@@ -84,7 +110,9 @@ def pick_wave(pending, size, probes, stable_analysis, *, current_projects=None):
             -entries[i][8][0]/(1+entries[i][7]),-entries[i][8][1],
             tuple(-v for v in entries[i][9]),
             -entries[i][5],-int(entries[i][6]),entries[i][7],entries[i][0]))
-        _,candidate,*_=entries.pop(i)
+        ordinal,candidate,*_=entries.pop(i)
+        if ordinal == quality_trial:
+            candidate = {**candidate, "b247b2b1_quality_trial": True}
         selected.append(candidate)
         attempted[family(candidate)]+=1
     return selected

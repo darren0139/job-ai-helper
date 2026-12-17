@@ -22,6 +22,10 @@ def _norm(text: str) -> str:
 # Specific performed actions and their objects. Match the complete wording so a
 # new action, technology or outcome outside these forms requires its own review.
 _ACHIEVEMENTS = (
+    ("migration_fmod_proximity", re.compile('integrated\\ fmod\\ audio\\ systems\\ into\\ gameplay\\ features\\ supporting\\ audio\\ proximity\\ logic\\ in\\ the\\ custom\\ engine'), 0),
+    ("migration_fmod_proximity", re.compile('integrated\\ fmod\\ into\\ gameplay\\ systems\\ supporting\\ proximity\\ based\\ audio\\ logic\\ in\\ an\\ eight\\ person\\ engine\\ project'), 1),
+    ("forces_enemy_astar_navigation", re.compile(r"designed and integrated an a grid based pathfinding system into a custom c\+\+ game engine for dynamic enemy navigation during gameplay"), 1),
+    ("forces_enemy_astar_navigation", re.compile(r"integrated a pathfinding into a custom c\+\+ engine to support efficient dynamic navigation for enemy ai"), 0),
     ("centralised_engine_asset_loading", re.compile(
         r"(?:built|implemented|developed) a c\+\+ asset manager "
         r"(?:for a custom game engine centralis(?:ing|zing) asset loading and improving pipeline consistency"

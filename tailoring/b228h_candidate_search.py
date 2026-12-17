@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility"
+VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -617,7 +617,15 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     from tailoring.project_narrative_b236 import reintroduced as narrative_reintroduced
     from tailoring.project_narrative_b239b import reintroduced as general_reintroduced
     refinement_blocks = Counter()
+    from tailoring.same_work_reinsertion_b249c import introduced as same_work_introduced
+    same_work_blocks = Counter()
+    admission["b249c_reinsertion"] = {"policy": "b249c-reviewed-reinsertion-v1", "blocked": 0, "strategies": {}}
     for candidate in sorted(raw, key=order):
+        if same_work_introduced(projects, candidate["projects"]):
+            same_work_blocks[str(candidate.get("strategy", "unknown"))] += 1
+            admission["b249c_reinsertion"]["blocked"] += 1
+            admission["b249c_reinsertion"]["strategies"] = dict(same_work_blocks)
+            continue
         is_refinement = candidate.get("b239b_method") == "compact_generic_migration_overlap"
         if is_refinement:
             refinement_blocks["constructed"] += 1

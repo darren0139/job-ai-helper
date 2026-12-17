@@ -259,6 +259,27 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
         if reintroduced({'recommended_projects':[c]}): return
         seen.add(sig);out.append((c,method,list(added),proof))
         log('constructed',method=method,quality_before=_quality(row),quality_after=_quality(c),source_items=[i['text'] for i in added])
+    # B2.48: revisit an existing authenticated B236 consolidation. Keep its
+    # exact source pair, lead, metadata and independent backend contribution.
+    for prior in row.get(NARRATIVE_PROOF, []):
+        src=prior.get('replaced', []); lead=prior.get('lead'); retained=prior.get('retained')
+        if (prior.get('version') != NARRATIVE_VERSION or prior.get('method') != 'consolidate_lead_details'
+                or len(src)!=2 or not all(isinstance(t,str) for t in [lead,retained,*src])
+                or lead not in ts or retained not in ts or ts.count(retained)!=1
+                or not {lead,*src} <= set(authorized) or any(t in ts for t in src)
+                or retained != query_detail_wording(lead,*src)
+                or meta[retained].get('lead_first_policy_version')):
+            continue
+        text=compact_integration_wording(lead,*src)
+        if not text or text==retained or text in ts: continue
+        if car is None:
+            from resume_builder.car_retention import evaluate_car_retention as car
+        audit=car([lead,*src],lead+' '+text)
+        if not audit.get('preserves_minimum'): continue
+        c=_remap(row,[text if t==retained else t for t in ts],{**meta,text:meta[retained]})
+        c[NARRATIVE_PROOF]=[{**p,'retained':text,'project_car':deepcopy(audit)} if p==prior else p for p in c[NARRATIVE_PROOF]]
+        for t in (lead,*src): _record_source(c,authorized[t])
+        finish(c,'compact_existing_integration_detail',replaced=[retained,*src],retained=text,witness=lead,allow_fusion_gain=True,car_audit=audit)
     # Reorder existing source introductions, including already derived details.
     leads=[t for t in ts if t in authorized and role(t)=='introduction']
     if len(leads)==1 and leads[0]!=ts[0]:

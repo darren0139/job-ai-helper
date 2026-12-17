@@ -613,6 +613,7 @@ def _verification_fingerprint(
     )
     payload = {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
+        "semantic_uniqueness_policy": "b249d1-document-project-uniqueness-v2",
         "baseline_resolution_version": (
             PHASE8_BASELINE_RESOLUTION_VERSION
         ),
@@ -716,6 +717,11 @@ def refresh_phase8_readiness(
         from tailoring.b228_base_preservation import APPROVAL_CHECK, recorded_approval_matches
 
         approval_reasons[APPROVAL_CHECK] = recorded_approval_matches(result, generation_state)
+    if result.get("document_analysis"):
+        from tailoring.final_uniqueness_b249d import audit_path
+        audit = audit_path(Path(str(fit_result.get("docx_path") or "")), result["document_analysis"]["final_document_sha256"])
+        refreshed["b249d_uniqueness"] = audit
+        approval_reasons["no_confirmed_duplicate_achievements"] = audit["status"] == "checked"
     approval_ready = all(
         bool(value) for value in approval_reasons.values()
     )
@@ -1000,6 +1006,14 @@ def build_phase8_verification(
         "no_claim_review_risks": claim_risks == 0,
         "score_not_lower": score_delta >= 0,
     }
+    uniqueness = None
+    if document_mode:
+        from tailoring.final_uniqueness_b249d import audit_path
+        uniqueness = audit_path(final_path, final_digest)
+        approval_readiness_reasons["no_confirmed_duplicate_achievements"] = uniqueness["status"] == "checked"
+        if uniqueness["status"] != "checked" and verdict in {"improved", "maintained"}:
+            verdict = "review_required"
+            verdict_message = "Project uniqueness audit failed or requires review before approval."
     approval_ready = all(
         bool(value) for value in approval_readiness_reasons.values()
     )
@@ -1008,6 +1022,7 @@ def build_phase8_verification(
     return {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
         "document_analysis": document_authority,
+        "b249d_uniqueness": uniqueness,
         "b237a_document_parity": document_parity,
         "selected_base_analysis": selected_base,
         "selected_base_job_match_ab": selected_base_job_match_ab,

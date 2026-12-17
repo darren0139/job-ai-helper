@@ -37,7 +37,10 @@ def protect_base_witnesses(projects, baseline):
             meta["protect_during_fitting"] = True
             meta["protected_requirement_ids"] = sorted(set(meta.get("protected_requirement_ids") or []) | {rid})
             row["protected_bullet_indexes"] = sorted(set(row.get("protected_bullet_indexes") or []) | {i})
-            protected.append({"requirement_id": rid, "bullet": text, "project": row.get("display_title") or row.get("title")})
+            attribution = "current_support_and_frozen_base" if rid in (meta.get("supported_requirement_ids") or []) else "frozen_base_only"
+            origins = meta.setdefault("b249b_protection_attribution", {})
+            origins[rid] = attribution
+            protected.append({"requirement_id": rid, "bullet": text, "project": row.get("display_title") or row.get("title"), "attribution": attribution})
     return result, protected
 
 
@@ -85,5 +88,8 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v14-b239-content',
         'b228h-complete-pool-search-v15-b238-b241-performance',
         'b228h-complete-pool-search-v16-b243-unified-content',
-        'b228h-complete-pool-search-v17-b2431-marginal-utility')}
+        'b228h-complete-pool-search-v17-b2431-marginal-utility',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c')}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current
