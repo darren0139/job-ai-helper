@@ -47,6 +47,18 @@ def refresh_bullet(text, metadata, scope, prior_matches=()):
     last = meta.get("technical_metadata_refresh") or {}
     if last.get("version")==VERSION and last.get("scope_ids")==sorted(scope) and last.get("literal_text")==text and "unscoped_value" in last:
         residual = float(last["unscoped_value"])
+    elif (last.get("version") == VERSION and last.get("scope_ids") == sorted(scope)
+          and "unscoped_value" in last and isinstance(last.get("links"), dict)
+          and old_scoped == set(last["links"])
+          and all(isinstance(link, dict) and link.get("label") in VALUES
+                  for link in last["links"].values())
+          and abs(previous - float(last["unscoped_value"]) - sum(
+              LANES.get(scope[rid].get("importance"), 0.)
+              * float(scope[rid].get("group_weight_fraction", 1.) or 1.)
+              * VALUES[link["label"]] for rid, link in last["links"].items())) <= 0.0001):
+        # A coherent prior refresh receipt already separates scoped points.
+        # Reuse its residual even when the candidate changes literal wording.
+        residual = float(last["unscoped_value"])
     elif old_ids <= scope.keys():
         residual = 0.
     elif all(rid in prior and "coverage_points" in prior[rid] for rid in old_scoped):

@@ -139,6 +139,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         )
 
     def trial(family, p=projects, s=skills, h=header, hits=(), *, edit_count=0, **details):
+        if NATIVE_POLICY_ACTIVE and p is not projects:
+            p = refresh_projects(p, normal)
         cost = _geometry_cost(p, s, h) - initial_cost
         return {
             "strategy": family, "projects": p, "skills": s, "header_layout": h,

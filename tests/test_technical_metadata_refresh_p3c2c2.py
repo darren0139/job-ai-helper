@@ -49,3 +49,14 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(refresh_projects(p,ANALYSIS),p)
     def test_ineligible_scope(self):
         self.assertEqual(scope_rows({"canonical_requirements":[dict(TEST,score_eligible=False)]}),{})
+
+    def test_rewritten_literal_reuses_coherent_residual(self):
+        m=old(TEST_TEXT)
+        m.update(supported_requirement_ids=["duration","other"], evidence_value=48.)
+        prior=[{"requirement_id":"duration","coverage_points":36.}]
+        first=refresh_bullet(TEST_TEXT,m,scope_rows(ANALYSIS),prior)
+        changed=refresh_bullet("Documented project notes.",first,scope_rows(ANALYSIS))
+        self.assertEqual(changed["evidence_value"],12.)
+        self.assertEqual(changed["supported_requirement_ids"],["other"])
+        self.assertEqual(changed["technical_metadata_refresh"]["literal_text"],"Documented project notes.")
+        self.assertEqual(refresh_bullet("Documented project notes.",changed,scope_rows(ANALYSIS))["evidence_value"],12.)

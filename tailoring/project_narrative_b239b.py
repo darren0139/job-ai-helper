@@ -187,6 +187,8 @@ def quality(projects):
     for row in projects.get('recommended_projects', []):
         for i, value in enumerate(_text_quality(tuple(row.get('draft_bullets', [])))):
             metrics[i] += value
+        from tailoring.heading_context_b250bc3 import repeated_count
+        metrics[3] -= repeated_count(row)
     return tuple(metrics)
 
 
@@ -605,6 +607,40 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
                allow_fusion_gain=True,car_audit=audit)
         if len(out)==before_count:
             log('b2431_proof_or_candidate_gate',method='compact_generic_migration_overlap',source=old)
+    # B2.50bc2: use the existing authenticated source and native candidate path.
+    from tailoring.claim_wording_b250bc2 import candidates as claim_candidates
+    for old,witness,text,method in claim_candidates(ts):
+        sources = [old] if witness is None else [witness,old]
+        if not set(sources)<=set(authorized) or text in ts:
+            continue
+        if any(_prior_owned(row,t) or _protected_rewrite(meta[t]) for t in sources):
+            continue
+        if car is None:
+            from resume_builder.car_retention import evaluate_car_retention as car
+        audit=car(sources,text if witness is None else witness+' '+text)
+        if not audit.get('preserves_minimum'):
+            log('car_rejected',method=method,source=old,reasons=audit.get('reasons',[]));continue
+        c=_remap(row,[text if t==old else t for t in ts],{**meta,text:meta[old]})
+        for source in sources: _record_source(c,authorized[source])
+        finish(c,method,replaced=[old],retained=text,witness=witness,allow_fusion_gain=True,car_audit=audit)
+    # B2.50bc3: exact source bullet corroborates the retained publication context.
+    from tailoring.heading_context_b250bc3 import trim as trim_heading_context
+    for old in ts:
+        if old not in authorized or _prior_owned(row,old) or _protected_rewrite(meta[old]):
+            continue
+        text=trim_heading_context(row,old)
+        if not text or text in ts: continue
+        if car is None:
+            from resume_builder.car_retention import evaluate_car_retention as car
+        context=' | '.join(row['resume_header_context'])
+        audit=car([old],text+' '+context)
+        if not audit.get('preserves_minimum'):
+            log('car_rejected',method='compact_heading_publication_context',source=old,reasons=audit.get('reasons',[]));continue
+        c=_remap(row,[text if t==old else t for t in ts],{**meta,text:meta[old]})
+        _record_source(c,authorized[old])
+        finish(c,'compact_heading_publication_context',replaced=[old],retained=text,car_audit=audit)
+        if out and out[-1][0] is c:
+            c[PROOF][-1]['retained_header_context']=list(row['resume_header_context'])
     # Keep one best candidate for each independently constructed text slate;
     # complete source enumeration is cheap; native rendering remains bounded.
     return out

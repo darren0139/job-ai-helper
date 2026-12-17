@@ -98,6 +98,40 @@ def pick_wave(pending, size, probes, stable_analysis, *, current_projects=None):
             eligible.append((tuple(-v for v in proposed), cost, ordinal))
         if eligible:
             quality_trial = min(eligible)[2]
+    # B2.50: reserve a trial for a proven reduction of observed cross-bullet
+    # overlap, after exact Base recovery. Native adoption gates stay unchanged.
+    if current_projects is not None:
+        from tailoring.claim_observations_b250a import analyze_project
+        from tailoring.project_title_resolution_v1 import full_title
+        def overlap_counts(projects):
+            return {full_title(r): sum(f['kind'] in {'team_integration_overlap', 'frontend_service_overlap', 'publication_context_repeat'}
+                       for f in analyze_project(full_title(r), [], r.get('draft_bullets', [])))
+                    for r in projects.get('recommended_projects', [])}
+        before = overlap_counts(current_projects)
+        improvements = []
+        for entry in entries:
+            ordinal, candidate, tier, _, _, _, _, _, _, _ = entry
+            if not (candidate.get('b234_consolidation') or candidate.get('b239b_method')):
+                continue
+            if not isinstance(candidate.get('projects'), dict):
+                continue
+            cost = candidate.get('layout_line_estimate_delta')
+            if not isinstance(cost, (int, float)) or not cost <= 0:
+                continue
+            if any(p.get('b247b2b1_quality_trial') and p.get('signature') == candidate.get('signature') for p in probes):
+                continue
+            after = overlap_counts(candidate['projects'])
+            if set(before) != set(after) or any(after[k] > before[k] for k in before):
+                continue
+            gain = sum(before.values()) - sum(after.values())
+            if gain <= 0 or overlap_regression(current_projects, candidate['projects']):
+                continue
+            proposed = narrative_quality(candidate['projects'])[:5]
+            if any(a < b for a,b in zip(proposed, baseline)):
+                continue
+            improvements.append((-gain, tuple(-v for v in proposed), cost, ordinal))
+        if improvements:
+            quality_trial = min(improvements)[3]
     while entries and len(selected)<size:
         i=min(range(len(entries)),key=lambda i:(
             entries[i][2] if entries[i][0] != quality_trial else min(2, entries[i][2]),
