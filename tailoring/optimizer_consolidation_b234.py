@@ -33,6 +33,15 @@ def candidate_wording(a, b):
     safe fusion builder. No project-specific strings, guessed facts or numbers.
     """
     activity = partial_overlap(a, b)
+    if activity == 'enemy_navigation':
+        from tailoring.phase9f_bullet_redundancy import _ENGINE_PATHFINDING, _norm
+
+        lead, detail = (a, b) if _ENGINE_PATHFINDING.fullmatch(_norm(a)) else (b, a)
+        # Literal clauses keep both claims without asserting that one caused the other.
+        merged = lead.rstrip('.') + '; ' + _lower_initial(detail)
+        if (lead.endswith('.') and detail.endswith('.') and len(merged.split()) <= 65
+                and ';' not in lead + detail):
+            return merged, activity
     if activity == 'containerized_deployment':
         from tailoring.candidate_quality_b241b_b239g import deployment_wording
         merged = deployment_wording(a, b)

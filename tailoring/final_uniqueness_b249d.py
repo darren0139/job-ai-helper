@@ -1,15 +1,18 @@
 """B249d: read actual generated DOCX project paragraphs, never mutate content."""
 import hashlib
 from io import BytesIO
+from pathlib import Path
+from zipfile import BadZipFile
+from docx.opc.exceptions import PackageNotFoundError
 from itertools import combinations
 from collections import Counter
 from docx import Document
-from tailoring.same_work_admission_b249a import A, B, REVIEWED, FMOD
-from tailoring.phase9f_bullet_redundancy import same_achievement
-VERSION = "b249d3-document-project-uniqueness-v3"
+from tailoring.phase9f_bullet_redundancy import VERSION as RELATIONSHIP_VERSION, achievement_relationship
+
+VERSION = "project-document-uniqueness-v4+" + RELATIONSHIP_VERSION
 
 def audit_bytes(data):
-    result = {"version": VERSION, "document_sha256": hashlib.sha256(data).hexdigest(), "confirmed": [], "style_warnings": [], "project_count": 0, "bullet_count": 0}
+    result = {"version": VERSION, "document_sha256": hashlib.sha256(data).hexdigest(), "confirmed": [], "partial_overlaps": [], "style_warnings": [], "project_count": 0, "bullet_count": 0}
     from tailoring.claim_observations_b250a import analyze_project, VERSION as claim_version
     contexts = {}
     active = False
@@ -79,13 +82,14 @@ def audit_bytes(data):
     result["project_count"] = len(projects)
     result["bullet_count"] = sum(len(b) for _, b in projects)
     for title, bullets in projects:
-        key = title.split(" — ")[0].strip().casefold()
-        reviewed = [(A, B)] if key == "forces of elements" else [REVIEWED.get(key)]
-        if key == "the great migration":
-            reviewed.append(FMOD)
         for x, y in combinations(bullets, 2):
-            if x == y or (any(pair and {x, y} == set(pair) for pair in reviewed) and same_achievement(x, y)):
-                result["confirmed"].append({"project": title, "bullets": [x,y], "kind": "exact" if x == y else "reviewed_equivalent"})
+            relationship = achievement_relationship(x, y)
+            if relationship in {"equivalent", "left_subsumes", "right_subsumes"}:
+                result["confirmed"].append({"project": title, "bullets": [x, y],
+                                            "kind": "exact" if x == y else "reviewed_equivalent",
+                                            "relationship": relationship})
+            elif relationship == "partial_overlap":
+                result["partial_overlaps"].append({"project": title, "bullets": [x, y]})
         for verb, count in Counter(b.split()[0].casefold() for b in bullets).items():
             if count > 1:
                 result["style_warnings"].append({"project": title, "opening_word": verb, "count": count})
@@ -97,3 +101,14 @@ def audit_path(path, expected_sha):
     if hashlib.sha256(data).hexdigest() != expected_sha:
         raise ValueError("Final DOCX changed before uniqueness audit")
     return audit_bytes(data)
+
+
+def audit_fit(fit):
+    """Read exact fitted bytes, with an explicit unavailable result on read failure."""
+    try:
+        data = Path(fit["docx_path"]).read_bytes()
+        if fit.get("docx_sha256") and hashlib.sha256(data).hexdigest() != fit["docx_sha256"]:
+            raise ValueError("Fitted DOCX identity changed")
+        return audit_bytes(data)
+    except (OSError, KeyError, TypeError, ValueError, BadZipFile, PackageNotFoundError) as exc:
+        return {"version": VERSION, "status": "unavailable", "confirmed": [], "reason": str(exc)}

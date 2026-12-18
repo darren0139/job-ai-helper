@@ -14,6 +14,8 @@ from resume_builder.docx_projects_skills_replacer import (
     prepare_fitting_input_snapshot,
 )
 from resume_builder.evidence_aware_fitting import PHASE6C_FITTING_VERSION
+from tailoring.phase9f_prefit_dedupe_v39 import VERSION as DEDUPE_VERSION
+from tailoring.phase9f_lead_intro_v310 import VERSION as LEAD_VERSION
 from resume_builder.fitting_provenance import (
     PHASE6C_SEARCH_ALGORITHM_VERSION,
     fitting_input_fingerprint,
@@ -107,8 +109,11 @@ class FittingInputSnapshotTests(unittest.TestCase):
     ):
         with TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.docx"
-            Document().save(source)
-            self._fixture_source_bytes = source.read_bytes()
+            if hasattr(self, "_fixture_source_bytes"):
+                source.write_bytes(self._fixture_source_bytes)
+            else:
+                Document().save(source)
+                self._fixture_source_bytes = source.read_bytes()
             return prepare_fitting_input_snapshot(
                 saved_resume_docx_path=source,
                 tailored_projects=deepcopy(projects or _projects()),
@@ -222,7 +227,7 @@ class FittingInputSnapshotTests(unittest.TestCase):
     def test_snapshot_carries_policy_search_and_explicit_minimum_skills(self) -> None:
         snapshot = self._prepare().fitting_input_snapshot
         invocation = snapshot["fitter_invocation"]
-        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1")
+        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + DEDUPE_VERSION + "+" + LEAD_VERSION)
         self.assertEqual(
             snapshot["fitting_search_algorithm_version"],
             PHASE6C_SEARCH_ALGORITHM_VERSION,

@@ -116,19 +116,16 @@ class SoftwareTestingPolicyTests(unittest.TestCase):
                 'title': 'Tool', 'draft_bullets': wordings, 'selected_blueprint_bullets': wordings,
                 'selected_bullet_sources': [['base'], ['library']], 'bullet_evidence_priorities': priorities,
             }]}
-            return dedupe_prepared_projects(projects)['_v39_auto_dedupe']['removals'][0]
+            result = dedupe_prepared_projects(projects)
+            project, = result['recommended_projects']
+            self.assertEqual(project['draft_bullets'], wordings)
+            self.assertEqual(result['_v39_auto_dedupe']['removals'], [])
+            return tuple(row['evidence_value'] for row in project['bullet_evidence_priorities'])
 
-        # Disabling the B2.19a override exposes the old QA fallback in isolation.
+        # Both contributions remain visible while their testing evidence is ranked separately.
         with patch('tailoring.software_testing_evidence_v312b219a.evaluate_software_testing', return_value=None):
-            legacy = prefit()
-        self.assertEqual((legacy['removed_saved_evidence_points'], legacy['retained_saved_evidence_points']), (9, 9))
-        self.assertEqual(legacy['retained'], library)
-        self.assertEqual(legacy['selection_reason'], 'Retained specific achievement details, then used source and order as tie breakers')
-
-        active = prefit()
-        self.assertEqual((active['removed_saved_evidence_points'], active['retained_saved_evidence_points']), (0, 9))
-        self.assertEqual(active['retained'], library)
-        self.assertIn('Greater recorded JD evidence', active['selection_reason'])
+            self.assertEqual(prefit(), (9, 9))
+        self.assertEqual(prefit(), (0, 9))
 
         weights, error = _rank_weights(ranking)
         self.assertEqual(error, '')

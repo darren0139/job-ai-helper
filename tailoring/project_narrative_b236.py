@@ -8,7 +8,14 @@ PROOF = 'b236_narrative_trials'
 _LEAD = re.compile(r'^Built full-stack (?P<domain>[^.;]+?) workflows in a \d+-person team using (?P<stack>React and Supabase/PostgreSQL), connecting frontend (?P<features>[^.;]+?) with a secure database-backed service\.$')
 _SETUP = re.compile(r'^Set up the React and Supabase project environment and connected the frontend to the PostgreSQL-backed service\.$')
 _FEATURES = re.compile(r'^Built (?P<domain>[^.;]+?) workflows including (?P<features>[^.;]+?), giving users working frontend access to (?P<outcome>[^.;]+?)\.$')
-_ANDROID_LEAD = re.compile(r'^Led frontend implementation for a GPS-based Android application using Kotlin and Jetpack Compose\.$')
+_ANDROID_LEAD = re.compile(
+    r'^Led (?:frontend|mobile) implementation for (?:an? |the )?(?:[^.;]+? )?'
+    r'Android application using [^.;]+\.$', re.I,
+)
+
+
+def is_android_project_lead(text):
+    return bool(_ANDROID_LEAD.fullmatch(text))
 _ANDROID_DETAIL = re.compile(r"^Integrated team members['’] code into a working Android application, supporting collaboration across a \d+-person project, and implemented [^.;:]+\.$")
 
 

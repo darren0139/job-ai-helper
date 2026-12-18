@@ -3,25 +3,31 @@
 Applies to fresh fits, never edits historical files.  This is a wording-selection
 policy (not a native score verdict); the ordinary fitter and Phase 8 subsequently
 score the actual saved DOCX. Specific achievements can match within a single
-source. Broader activity matches still require cross-source provenance.
+source. Broader activity matches remain candidates for authenticated consolidation.
 """
 from __future__ import annotations
 
 from copy import deepcopy
 from hashlib import sha256
 from io import BytesIO
+from itertools import combinations
 from pathlib import Path
 from typing import Any
 
 from tailoring.phase9f_bullet_redundancy import (
+    VERSION as RELATIONSHIP_VERSION,
     achievement_detail,
+    achievement_relationship,
+    preserves_achievement,
     compare_project_bullets,
     repeated_achievements,
+    same_achievement,
     partial_overlap,
 )
 
-VERSION = 'phase9f-v39-pre-fit-dedupe-v3'
-_LEGACY_VERSION = 'phase9f-v39-pre-fit-dedupe-v1'
+VERSION = 'phase9f-v39-pre-fit-dedupe-v4+' + RELATIONSHIP_VERSION
+SUPPORTED_RECEIPT_VERSIONS = {VERSION, 'phase9f-v39-pre-fit-dedupe-v1',
+                              'phase9f-v39-pre-fit-dedupe-v2', 'phase9f-v39-pre-fit-dedupe-v3'}
 
 
 def _key(value: Any) -> str:
@@ -39,7 +45,7 @@ def _source_name(tags: Any) -> list[str]:
     return sorted(out)
 
 
-def _metadata(project: dict[str, Any], bullets: list[str]) -> list[dict[str, Any]]:
+def _metadata(project: dict[str, Any], bullets: list[str], *, native_trial: bool = False) -> list[dict[str, Any]]:
     choices = {}
     for item in project.get('bullet_decision_receipts') or []:
         if isinstance(item, dict) and item.get('bullet'):
@@ -60,13 +66,21 @@ def _metadata(project: dict[str, Any], bullets: list[str]) -> list[dict[str, Any
             if not (-1e9 < points < 1e9): points = 0.0
         except (TypeError, ValueError, OverflowError):
             points = 0.0
+        protected_ids = set(item.get('protected_requirement_ids') or [])
+        protected = bool(item.get('protect_during_fitting'))
+        if native_trial and protected_ids:
+            frozen_only = {rid for rid, origin in (item.get('b249b_protection_attribution') or {}).items()
+                           if origin == 'frozen_base_only'}
+            protected_ids -= frozen_only
+            protected = protected and bool(protected_ids or item.get('lead_first_policy_version')
+                                           or item.get('unique_required_core_count'))
         scores[key] = {
             'saved_evidence_points': round(max(0.0, points), 6),
             'unique_required_core_count': max(0, int(item.get('unique_required_core_count') or 0)),
             'supported_requirement_count': len(item.get('supported_requirement_ids') or []),
             'requirement_ids': set(item.get('supported_requirement_ids') or [])
-            | set(item.get('protected_requirement_ids') or []),
-            'protected': bool(item.get('protect_during_fitting')),
+            | protected_ids,
+            'protected': protected,
         }
     rows = []
     for index, text in enumerate(bullets):
@@ -89,14 +103,9 @@ def _rank(row: dict[str, Any]) -> tuple:
 
 
 def _same_work(a: dict, b: dict) -> tuple[bool, str]:
-    result = compare_project_bullets(a['text'], b['text'])
-    status = result['status']
-    if status in {'same_wording', 'equivalent_achievement'}:
-        return True, status
-    sa, sb = set(a['sources']), set(b['sources'])
-    cross_source = (('Base Resume' in sa and 'Evidence Library' in sb)
-                    or ('Evidence Library' in sa and 'Base Resume' in sb))
-    return status == 'likely_same_work' and cross_source, status
+    if not same_achievement(a['text'], b['text']):
+        return False, 'unconfirmed'
+    return True, compare_project_bullets(a['text'], b['text'])['status']
 
 
 def _preserves_evidence(kept: dict, removed: dict) -> bool:
@@ -108,7 +117,7 @@ def _preserves_evidence(kept: dict, removed: dict) -> bool:
             and achievement_detail(kept['text']) >= achievement_detail(removed['text']))
 
 
-def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True) -> dict[str, Any]:
+def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, native_trial: bool = False) -> dict[str, Any]:
     """Copy and remove confidently overlapping *prepared* draft bullets.
 
     This runs in prepare_fitting_input_snapshot, before the fitter freezes its
@@ -124,7 +133,7 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True) -
                'policy': 'automatic_project_same_work_before_fit',
                'note': ('Saved JD evidence points rank wording candidates. They are not native '
                         'Job Match points; Phase 8 must score the actual fitted document.'),
-               'removals': [], 'project_scores': []}
+               'removals': [], 'unresolved': [], 'project_scores': []}
     if not enabled:
         receipt['status'] = 'projects_locked'
     elif not isinstance(projects, list):
@@ -139,7 +148,7 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True) -
             if not isinstance(bullets, list) or not all(isinstance(b, str) and b.strip() for b in bullets):
                 receipt['project_scores'].append({'project': title, 'status': 'invalid_draft_bullets'})
                 continue
-            rows = _metadata(project, bullets)
+            rows = _metadata(project, bullets, native_trial=native_trial)
             keep = set(range(len(rows)))
             for a in range(len(rows)):
                 for b in range(a + 1, len(rows)):
@@ -149,9 +158,12 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True) -
                     if not conflict:
                         continue
                     retained, removed = (a, b) if _rank(rows[a]) >= _rank(rows[b]) else (b, a)
-                    if not _preserves_evidence(rows[retained], rows[removed]):
+                    def safe(kept, gone):
+                        return (_preserves_evidence(kept, gone)
+                                and preserves_achievement(kept['text'], gone['text']))
+                    if not safe(rows[retained], rows[removed]):
                         retained, removed = removed, retained
-                        if not _preserves_evidence(rows[retained], rows[removed]):
+                        if not safe(rows[retained], rows[removed]):
                             continue
                     keep.remove(removed)
                     kept, gone = rows[retained], rows[removed]
@@ -164,34 +176,157 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True) -
                         'removed_saved_evidence_points': gone['saved_evidence_points'],
                         'retained_saved_evidence_points': kept['saved_evidence_points'],
                         'match_reason': reason, 'selection_reason': explanation,
+                        'relationship': achievement_relationship(kept['text'], gone['text']),
                         'recorded_at_stage': 'pre_fitting',
                     })
             survivors = [rows[i] for i in range(len(rows)) if i in keep]
             if len(survivors) != len(rows):
-                project['draft_bullets'] = [row['text'] for row in survivors]
+                from resume_builder.evidence_aware_fitting import remove_project_bullet
+
                 compact = project.get('compact_bullets')
-                if isinstance(compact, list) and len(compact) == len(rows):
-                    project['compact_bullets'] = [compact[i] for i in range(len(rows)) if i in keep]
-                else:
-                    # Avoid stale compact candidates referring to removed work.
-                    project['compact_bullets'] = []
+                for index in sorted(set(range(len(rows))) - keep, reverse=True):
+                    remove_project_bullet(project, bullet_index=index)
+                project['compact_bullets'] = (
+                    [compact[i] for i in sorted(keep)] if isinstance(compact, list) and len(compact) == len(rows) else []
+                )
+            for first, second in combinations(survivors, 2):
+                conflict, reason = _same_work(first, second)
+                if conflict:
+                    receipt['unresolved'].append({
+                        'project': title, 'bullets': [first['text'], second['text']],
+                        'relationship': achievement_relationship(first['text'], second['text']),
+                        'reason': reason, 'disposition': 'retained_for_evidence_preservation',
+                    })
             receipt['project_scores'].append({
                 'project': title, 'status': 'checked', 'prepared_bullet_count': len(survivors),
                 'bullets': [{'text': row['text'],
                              'saved_evidence_points': row['saved_evidence_points'],
                              'source': row['sources']} for row in survivors]
             })
-        if receipt['removals']:
+        if receipt['unresolved']:
+            receipt['status'] = 'unresolved_duplicates'
+        elif receipt['removals']:
             receipt['status'] = 'removed_before_fit'
     out['_v39_auto_dedupe'] = receipt
     return out
+
+
+def repair_fitted_projects(fit, *, prepared_projects, locked, render, verify, allow_consolidation=True):
+    """Try at most three replacements to resolve actual duplicates and preserve selected details."""
+    from tailoring.b228_base_preservation import compare_native_evidence
+    from tailoring.final_uniqueness_b249d import audit_fit
+    from tailoring.optimizer_consolidation_b234 import propose_project_consolidations
+    from tailoring.phase9f_v361_approval_floor import assess_phase9f_approval_floor
+    from tailoring.project_narrative_b239b import component_floors
+    from tailoring.project_title_resolution_v1 import full_title
+
+    audit = audit_fit(fit)
+    decision = {"status": audit["status"], "actual": audit, "trials": []}
+    if locked or fit.get("fit_one_page") is not True or audit["status"] not in {"checked", "confirmed_duplicates"}:
+        if audit["status"] == "confirmed_duplicates" and locked:
+            decision["status"] = "unresolved_projects_locked"
+        return fit, decision
+
+    incumbent = fit.get("tailored_projects_used") or {}
+    source = {full_title(row): row for row in (prepared_projects or {}).get("recommended_projects", [])}
+    affected = {item["project"] for item in audit["confirmed"]}
+    detail_projects = set()
+    expanded = deepcopy(incumbent)
+    for i, row in enumerate(expanded.get("recommended_projects", [])):
+        name = full_title(row)
+        alternative = source.get(name)
+        if not alternative:
+            continue
+        visible = set(row["draft_bullets"])
+        original = set(alternative.get("draft_bullets", []))
+        if not visible <= original:
+            continue
+        related = {extra for extra in original - visible
+                   if any(partial_overlap(text, extra) == "enemy_navigation" for text in visible)}
+        if not related or (not allow_consolidation and name not in affected):
+            continue
+        detail_projects.add(name)
+        from resume_builder.evidence_aware_fitting import remove_project_bullet
+
+        restored = deepcopy(alternative)
+        for index in reversed(range(len(restored["draft_bullets"]))):
+            if restored["draft_bullets"][index] not in visible | related:
+                remove_project_bullet(restored, bullet_index=index)
+        restored["compact_bullets"] = []
+        expanded["recommended_projects"][i] = restored
+
+    if not (affected or detail_projects):
+        return fit, decision
+    detailed = dedupe_prepared_projects(expanded, native_trial=True)
+    alternatives = [("preserve_project_details", detailed)] if affected else []
+    if allow_consolidation:
+        consolidated = deepcopy(detailed)
+        replaced = False
+        for i, row in enumerate(consolidated.get("recommended_projects", [])):
+            if full_title(row) not in affected | detail_projects:
+                continue
+            texts = row.get("draft_bullets") or []
+            rows = _metadata(row, texts)
+            eligible = {r["text"] for r in rows if r["sources"]}
+            candidate = next(((variant, proof) for variant, proof in propose_project_consolidations(row, eligible)
+                              if proof.get("shared_activity") == "enemy_navigation"), None)
+            if candidate:
+                consolidated["recommended_projects"][i] = candidate[0]
+                replaced = True
+        if replaced:
+            alternatives.append(("consolidate_project_details", consolidated))
+    if affected:
+        alternatives.append(("retain_printed_unique_claims", dedupe_prepared_projects(incumbent, native_trial=True)))
+
+    tried = set()
+    before = None
+    for strategy, proposal in alternatives:
+        prefit = proposal["_v39_auto_dedupe"]
+        key = tuple(tuple(row["draft_bullets"]) for row in proposal.get("recommended_projects", []))
+        if (affected and not prefit["removals"]) or prefit["unresolved"] or key in tried:
+            continue
+        tried.add(key)
+        trial = {"strategy": strategy, "status": "unverified", "removals": prefit["removals"]}
+        decision["trials"].append(trial)
+        try:
+            if before is None:
+                before, _ = verify(fit)
+                if before.get("comparison_valid") is not True:
+                    raise ValueError("Incumbent canonical comparison unavailable")
+            candidate = render(proposal, fit["tailored_skills_used"], fit["project_header_layout_used"])
+            actual = audit_fit(candidate)
+            trial["audit_status"] = actual["status"]
+            trial["page_count"] = candidate.get("page_count")
+            if actual["status"] != "checked" or candidate.get("page_count") != 1:
+                raise ValueError("Repair did not verify uniqueness on one page")
+            verified, _ = verify(candidate)
+            floor = assess_phase9f_approval_floor(
+                verified, generation_id=fit["generation_id"], docx_sha256=actual["document_sha256"],
+            )
+            if not floor["ready"]:
+                raise ValueError(floor["reason"])
+            prior = before["after_stable_analysis"]
+            after = verified["after_stable_analysis"]
+            comparison = compare_native_evidence(prior, after)
+            trial["native_comparison"] = comparison
+            component_loss = component_floors(prior, prior, after)
+            if comparison["status"] not in {"equivalent", "improved"} or component_loss:
+                raise ValueError(component_loss or comparison["reason"])
+            candidate["v39_auto_dedupe"] = deepcopy(prefit)
+            candidate["v39_auto_dedupe"]["verified_native_repair"] = True
+            trial["status"] = "verified"
+            status = "verified_repair" if affected else "verified_detail_preservation"
+            return candidate, {**decision, "status": status, "actual": actual, "before": audit}
+        except (KeyError, OSError, RuntimeError, TypeError, ValueError) as exc:
+            trial["reason"] = str(exc)
+    return fit, {**decision, "status": "unresolved_duplicates" if affected else "checked"}
 
 
 def verify_saved_fit_removals(fit: dict[str, Any], *, repo_root: Path,
                                application_id: int) -> dict[str, Any]:
     """Verify readback of exact saved DOCX; never infer success from proposal."""
     receipt = fit.get('v39_auto_dedupe') if isinstance(fit, dict) else None
-    if not isinstance(receipt, dict) or receipt.get('version') not in {VERSION, _LEGACY_VERSION, 'phase9f-v39-pre-fit-dedupe-v2'}:
+    if not isinstance(receipt, dict) or receipt.get('version') not in SUPPORTED_RECEIPT_VERSIONS:
         return {'status': 'unavailable', 'reason': 'No V3.9 pre-fit receipt'}
     if fit.get('fit_one_page') is not True:
         return {'status': 'unverified', 'reason': 'Fitted one-page receipt is missing', 'receipt': receipt}
@@ -222,12 +357,19 @@ def verify_saved_fit_removals(fit: dict[str, Any], *, repo_root: Path,
         for name, bullets in actual.items()
         for pair in repeated_achievements(bullets)
     ]
-    from itertools import combinations
     overlaps = [
         {'project': name, 'wordings': [a, b], 'shared_activity': partial_overlap(a, b)}
         for name, bullets in actual.items() for a, b in combinations(bullets, 2)
         if partial_overlap(a, b)
     ]
+    from tailoring.optimizer_consolidation_b234 import PROOF, _proof_valid
+    consolidations = []
+    for project in projects:
+        name = str(project.get('display_title') or project.get('title') or '')
+        texts = actual.get(name, [])
+        for proof in project.get(PROOF, []):
+            consolidations.append({**proof, 'project': name,
+                                   'present_in_exact_docx': _proof_valid(proof, texts)})
     keys = {name: {_key(b) for b in bullets} for name, bullets in actual.items()}
     checked = []
     for item in receipt.get('removals') or []:
@@ -237,18 +379,13 @@ def verify_saved_fit_removals(fit: dict[str, Any], *, repo_root: Path,
             removed_absent = sum(_key(text) == removed_key for text in actual.get(project, [])) == 1
         else:
             removed_absent = removed_key not in keys.get(project, set())
-        retained_present = _key(item['retained']) in keys.get(project, set())
+        retained_present = (_key(item['retained']) in keys.get(project, set())
+                            or any(proof['project'] == project and proof['present_in_exact_docx']
+                                   and item['retained'] in proof.get('sources', [])
+                                   for proof in consolidations))
         checked.append({**item, 'removed_absent_from_docx': removed_absent,
                         'retained_present_in_docx': retained_present,
                         'verified': removed_absent and retained_present})
-    from tailoring.optimizer_consolidation_b234 import PROOF, _proof_valid
-    consolidations = []
-    for project in projects:
-        name = str(project.get('display_title') or project.get('title') or '')
-        texts = actual.get(name, [])
-        for proof in project.get(PROOF, []):
-            consolidations.append({**proof, 'project': name,
-                                   'present_in_exact_docx': _proof_valid(proof, texts)})
     from tailoring.canonical_achievement_b235 import covered_pairs
     canonical_overlaps = [{'project': name, 'canonical': a, 'alternative': b}
                           for name, texts in actual.items() for a,b in covered_pairs(texts)]

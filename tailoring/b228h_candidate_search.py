@@ -619,9 +619,9 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     from tailoring.project_narrative_b236 import reintroduced as narrative_reintroduced
     from tailoring.project_narrative_b239b import reintroduced as general_reintroduced
     refinement_blocks = Counter()
-    from tailoring.same_work_reinsertion_b249c import introduced as same_work_introduced
+    from tailoring.same_work_reinsertion_b249c import VERSION as same_work_policy, introduced as same_work_introduced
     same_work_blocks = Counter()
-    admission["b249c_reinsertion"] = {"policy": "b249c-reviewed-reinsertion-v1", "blocked": 0, "strategies": {}}
+    admission["b249c_reinsertion"] = {"policy": same_work_policy, "blocked": 0, "strategies": {}}
     for candidate in sorted(raw, key=order):
         if same_work_introduced(projects, candidate["projects"]):
             same_work_blocks[str(candidate.get("strategy", "unknown"))] += 1

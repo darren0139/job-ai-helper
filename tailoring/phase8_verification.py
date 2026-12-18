@@ -22,6 +22,7 @@ from tailoring.final_scoring_seed import (
     build_final_scoring_seed,
     fingerprint_final_scoring_seed,
 )
+from tailoring.final_uniqueness_b249d import VERSION as PROJECT_UNIQUENESS_VERSION
 from tailoring.phase8_claim_lineage import (
     audit_claim_lineage_v2,
 )
@@ -613,7 +614,7 @@ def _verification_fingerprint(
     )
     payload = {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
-        "semantic_uniqueness_policy": "b249d1-document-project-uniqueness-v2",
+        "semantic_uniqueness_policy": PROJECT_UNIQUENESS_VERSION,
         "baseline_resolution_version": (
             PHASE8_BASELINE_RESOLUTION_VERSION
         ),
@@ -722,6 +723,9 @@ def refresh_phase8_readiness(
         audit = audit_path(Path(str(fit_result.get("docx_path") or "")), result["document_analysis"]["final_document_sha256"])
         refreshed["b249d_uniqueness"] = audit
         approval_reasons["no_confirmed_duplicate_achievements"] = audit["status"] == "checked"
+        if audit["status"] != "checked" and refreshed.get("verdict") in {"improved", "maintained"}:
+            refreshed["verdict"] = "review_required"
+            refreshed["verdict_message"] = "Project uniqueness audit failed or requires review before approval."
     approval_ready = all(
         bool(value) for value in approval_reasons.values()
     )

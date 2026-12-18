@@ -329,6 +329,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if complete:
             receipt['native_verifications'] += 1
         v=verify(f);s=_score_receipt(v)
+        uniqueness = v.get('b249d_uniqueness') or {}
+        if f is not incumbent_fit and uniqueness.get('status') == 'confirmed_duplicates':
+            raise ValueError('candidate_repeats_project_achievement')
         if not s or (v.get('document_analysis') or {}).get('final_document_sha256')!=digest:
             raise ValueError('phase8_identity_or_claim_gate')
         if s['claim_review_required_count'] != 0:

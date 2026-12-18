@@ -1262,8 +1262,13 @@ def build_phase9f_normal_fit_input_fingerprint(
     ),
 ) -> str:
     """Build the pre-run normal-fit identity, including render and search policy."""
+    from tailoring.final_uniqueness_b249d import VERSION as uniqueness_version
+    from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
+    from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
+
     return fingerprint_value(
         {
+            "achievement_uniqueness": [uniqueness_version, dedupe_version, lead_version],
             "lifecycle_version": PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
             "generation_input_fingerprint": lifecycle.get(
                 "generation_input_fingerprint"
@@ -3563,6 +3568,13 @@ def create_application_jd_rephrase_batch_generation(
         "cache_status": "application_jd_rephrase_batch_generation_created",
     }
 
+def _current_unique_fit(fit):
+    from tailoring.final_uniqueness_b249d import audit_fit
+
+    saved = (fit.get("achievement_uniqueness") or {}).get("actual") or {}
+    return saved.get("status") == "checked" and saved == audit_fit(fit)
+
+
 def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
     """Reuse one frozen native baseline for all actual DOCX trial verifications."""
     baseline = contract = None
@@ -4046,6 +4058,7 @@ def run_phase9f_normal_fit(
         and prior_fit.get("render_policy_version")
         == v312b11_effective_render_policy
         and isinstance(generation.get("fit_result"), dict)
+        and (not native_selection_enabled or _current_unique_fit(generation["fit_result"]))
     ):
         return {
             "execution": execution,
@@ -4055,7 +4068,7 @@ def run_phase9f_normal_fit(
         }
 
     target = generation
-    if isinstance(generation.get("fit_result"), dict):
+    if generation.get("status") == "approved" or isinstance(generation.get("fit_result"), dict):
         target = restore_tailoring_generation_as_draft(
             application_id=int(application_id),
             source_generation_id=str(generation["generation_id"]),
@@ -4245,6 +4258,28 @@ def run_phase9f_normal_fit(
         verify_normal_fit = _normal_fit_verifier(
             execution=execution, artifact=artifact, target=target, projects=projects, skills=skills,
         )
+        def render_exact_slate(alternative_projects, alternative_skills, header_layout):
+            if header_layout != prepared_input.active_project_header_layout:
+                raise ValueError("b246_project_header_layout_locked")
+            payload = deepcopy(fitter_payload)
+            payload.update(tailored_projects=deepcopy(alternative_projects),
+                           tailored_skills=deepcopy(alternative_skills),
+                           lock_projects=True, lock_skills=True,
+                           page_density_mode="none", allow_margin_compaction=False,
+                           project_header_layout=header_layout)
+            prep = prepare_fitting_input_snapshot(**{
+                name: deepcopy(value) for name, value in payload.items()
+                if name in inspect.signature(prepare_fitting_input_snapshot).parameters
+            })
+            rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
+            snapshot = deepcopy(prep.fitting_input_snapshot)
+            rendered["fitting_input_snapshot"] = snapshot
+            rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
+            from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
+
+            rendered["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(rendered)
+            return rendered
+
         try:
             import time as _v312b141_time
             v312b141_fit_started = _v312b141_time.perf_counter()
@@ -4378,25 +4413,6 @@ def run_phase9f_normal_fit(
                     except Exception as audit_error:
                         fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
                     joint_jd = ""
-                    def _b228_live_render(alternative_projects, alternative_skills, header_layout):
-                        if header_layout != prepared_input.active_project_header_layout:
-                            raise ValueError("b246_project_header_layout_locked")
-                        payload = deepcopy(fitter_payload)
-                        payload.update(tailored_projects=deepcopy(alternative_projects),
-                                       tailored_skills=deepcopy(alternative_skills),
-                                       lock_projects=True, lock_skills=True,
-                                       page_density_mode="none", allow_margin_compaction=False,
-                                       project_header_layout=header_layout)
-                        prep = prepare_fitting_input_snapshot(**{
-                            name: deepcopy(value) for name, value in payload.items()
-                            if name in inspect.signature(prepare_fitting_input_snapshot).parameters
-                        })
-                        rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
-                        snapshot = deepcopy(prep.fitting_input_snapshot)
-                        rendered["fitting_input_snapshot"] = snapshot
-                        rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
-                        rendered["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(rendered)
-                        return rendered
                     def _b228_live_verify(candidate):
                         from tailoring.phase8_auto_verification import phase8_verification_is_current
 
@@ -4483,7 +4499,7 @@ def run_phase9f_normal_fit(
                     else:
                         chosen_joint, joint_receipt = run_live_joint(
                             source_projects=projects, incumbent_fit=fit_result,
-                            render=_b228_live_render, verify=_b228_live_verify, bonus=_b228_live_bonus,
+                            render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
                             settings=joint_settings, effort=joint_effort, progress=joint_progress,
                         )
                     if joint_receipt.get("adopted"):
@@ -4497,11 +4513,31 @@ def run_phase9f_normal_fit(
                     fit_result["b228_live_joint"] = joint_receipt
             fit_result["fitting_input_fingerprint"] = fitting_input_fingerprint
             if native_selection_enabled:
+                from tailoring.phase9f_prefit_dedupe_v39 import repair_fitted_projects
+
+                previous = fit_result
+                fit_result, uniqueness = repair_fitted_projects(
+                    fit_result, prepared_projects=prepared_input.working_projects,
+                    locked=(fitter_payload["lock_projects"] or accepted_manual_wording
+                            or canonical_fit.get("adaptive_projects_mode") == "manual"),
+                    render=render_exact_slate, verify=verify_normal_fit,
+                    allow_consolidation=canonical_fit.get("allow_bullet_fusion", True),
+                )
+                if fit_result is not previous:
+                    for key in ("b228_live_joint", "optimizer_warm_start"):
+                        if key in previous:
+                            uniqueness.setdefault("prior_fit", {})[key] = deepcopy(previous[key])
                 fit_result, selection = _select_normal_fit_output(
                     fit=fit_result, verify=verify_normal_fit, target=target, projects=projects, skills=skills,
                     artifact=artifact, source_path=source_path, prepared=prepared, settings=canonical_fit,
                     lock_projects=fitter_payload["lock_projects"], lock_skills=fitter_payload["lock_skills"],
                 )
+                if fit_result.get("retained_selected_base"):
+                    from tailoring.final_uniqueness_b249d import audit_fit
+
+                    actual = audit_fit(fit_result)
+                    uniqueness = {"status": actual["status"], "actual": actual, "prior_fit": uniqueness}
+                fit_result["achievement_uniqueness"] = uniqueness
                 fit_result["b228_base_preservation"] = selection
                 fit_result["b238_exact_verification_memo"] = dict(getattr(verify_normal_fit, "b238_stats", {}))
                 fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])

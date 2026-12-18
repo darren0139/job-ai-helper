@@ -50,8 +50,8 @@ from tailoring.combined_project_bullet_sources_v2_7 import (
     bullet_sources,
 )
 from tailoring.deterministic_bullet_allocation import (
-    BULLET_ALLOCATION_VERSION,
     apply_bullet_allocation_to_selected_pairs,
+    BULLET_ALLOCATION_VERSION,
     build_deterministic_bullet_allocation,
     enforce_writer_plan_allocation,
 )
@@ -2132,7 +2132,7 @@ IMPORTANT:
                     )
                 ),
                 "bullet_allocation_version": (
-                    BULLET_ALLOCATION_VERSION
+                    bullet_allocation.get("allocation_version", BULLET_ALLOCATION_VERSION)
                 ),
                 "bullet_allocation_mode": (
                     bullet_allocation.get("allocation_mode")
@@ -2203,7 +2203,7 @@ IMPORTANT:
         )
         project[
             "bullet_allocation_version"
-        ] = BULLET_ALLOCATION_VERSION
+        ] = bullet_allocation.get("allocation_version", BULLET_ALLOCATION_VERSION)
         project[
             "allocated_bullet_count"
         ] = allocation_plan.get(

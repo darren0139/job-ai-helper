@@ -1099,8 +1099,9 @@ def build_deterministic_bullet_allocation(
         raise ValueError("Cannot allocate bullets from different qualification scopes")
     allocation_version = "phase6b2-bullet-allocation-qualification-v2" if any(scopes) else BULLET_ALLOCATION_VERSION
     mode = normalise_bullet_allocation_mode(allocation_mode)
-    if mode == BULLET_ALLOCATION_MODE_ALL_CANONICAL:
-        allocation_version += "+b249a-exact-pathfinding-v1+b249a2-reviewed-equivalence-v1+b249d2-fmod-v1"
+    from tailoring.same_work_admission_b249a import VERSION as achievement_policy, group_records
+
+    allocation_version += "+" + achievement_policy
     maximum = max(
         1,
         int(max_bullets_per_project),
@@ -1118,10 +1119,10 @@ def build_deterministic_bullet_allocation(
         ) in enumerate(selected_pairs)
     ]
 
+    for state in states:
+        group_records(state)
+
     if mode == BULLET_ALLOCATION_MODE_ALL_CANONICAL:
-        from tailoring.same_work_admission_b249a import group_records
-        for state in states:
-            group_records(state)
         # Explicit all-canonical mode ignores the pre-fit bullet limit for
         # existing canonical evidence. No filler is created.
         for state in states:

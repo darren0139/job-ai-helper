@@ -8825,6 +8825,11 @@ elif page == "Application Sessions":
                     st.caption(f"Detected PDF page count: {page_count}")
                 selection = fit_result.get("b228_base_preservation") or {}
                 outcome = selection.get("outcome")
+                uniqueness = fit_result.get("achievement_uniqueness") or {}
+                for issue in (uniqueness.get("actual") or {}).get("confirmed", []):
+                    st.warning("Repeated achievement remains in " + issue["project"] + ". Approval is blocked while both wordings remain.")
+                    for wording in issue["bullets"]:
+                        st.write(wording)
                 if outcome == "retained_original_base":
                     st.info("Retained the original Selected Base. It fits one page and no verified challenger improved it.")
                 elif outcome == "equivalent_draft_for_review":

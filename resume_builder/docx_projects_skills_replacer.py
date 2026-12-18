@@ -3478,6 +3478,13 @@ def _restore_whole_resume_change(
         tailored_projects,
         change,
     )
+    from tailoring.same_work_reinsertion_b249c import introduced
+
+    if restored and introduced(tailored_projects, restored_projects):
+        return tailored_projects, tailored_skills, False, {
+            "section": "projects", "change_type": "restore_unavailable",
+            "reason": "Restoration would repeat a project achievement.",
+        }
     restore_info["section"] = "projects"
     return restored_projects, tailored_skills, restored, restore_info
 
@@ -3769,14 +3776,23 @@ def prepare_fitting_input_snapshot(
     )
     working_skills = deepcopy(tailored_skills) if tailored_skills else None
     from resume_builder.paired_witness_fitting_p3c2d1b import preparation_guard, preparation_report, cap_project_pair_aware, scoped_requirements
+    from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
+    from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
+
     pair_preparation_audit = []
     if working_projects:
         from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
         before_pair_stage = deepcopy(working_projects)
-        working_projects = dedupe_prepared_projects(
+        proposed = dedupe_prepared_projects(
             working_projects, enabled=not lock_policy["lock_projects"]
         )
-        working_projects = preparation_guard(before_pair_stage, working_projects, "dedupe", pair_preparation_audit)
+        working_projects = preparation_guard(before_pair_stage, proposed, "dedupe", pair_preparation_audit)
+        if working_projects is before_pair_stage:
+            receipt = proposed["_v39_auto_dedupe"]
+            working_projects["_v39_auto_dedupe"] = {
+                **receipt, "status": "blocked_evidence_preservation",
+                "proposed_removals": receipt["removals"], "removals": [],
+            }
     # V3.10: preserve one grounded project overview and order it first.
     if working_projects:
         from tailoring.phase9f_lead_intro_v310 import apply_lead_first_prepared
@@ -3861,7 +3877,7 @@ def prepare_fitting_input_snapshot(
             "requested_project_header_layout": requested_project_header_layout,
             "project_metadata_style": active_project_metadata_style,
         },
-        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1",
+        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version,
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -4527,6 +4543,8 @@ def generate_tailored_resume_copy_fit_one_page(
         v312b16_lazy_path: bool = False,
     ) -> list[dict[str, Any]]:
         """Build the existing evidence-safe one-step candidates without rendering."""
+        from tailoring.same_work_reinsertion_b249c import introduced
+
         candidates: list[dict[str, Any]] = []
 
         if (
@@ -4537,7 +4555,7 @@ def generate_tailored_resume_copy_fit_one_page(
             compact_projects, changed, change = apply_compact_bullets_once(
                 projects_state
             )
-            if changed:
+            if changed and not introduced(projects_state, compact_projects):
                 change = deepcopy(change)
                 change["section"] = "projects"
                 candidates.append(
@@ -4564,6 +4582,8 @@ def generate_tailored_resume_copy_fit_one_page(
                 fusion_candidates,
                 start=2,
             ):
+                if introduced(projects_state, fused_projects):
+                    continue
                 change = deepcopy(raw_change)
                 change["section"] = "projects"
                 candidates.append(
