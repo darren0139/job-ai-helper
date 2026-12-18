@@ -174,7 +174,11 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
         scope = (application_id, generation_id, base_hash, final_hash)
         try:
             baseline = {key: baseline_report.get(key) for key in ('raw_jd_text', 'stable_analysis')}
-            comparison = _comparison_for_scope(scope, base, final, generation.get('projects'), baseline,
+            from tailoring.b250c5a_jd_link_recovery import recover_projects
+            projects, recovery_note = recover_projects(generation, execution, baseline, raw_jd, policy, jd_hash)
+            if recovery_note:
+                st.caption(recovery_note)
+            comparison = _comparison_for_scope(scope, base, final, projects, baseline,
                                                raw_jd, policy, jd_hash, base_error, final_error)
         except ValueError as exc:
             _render_native_score(st, current)
