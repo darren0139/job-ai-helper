@@ -131,10 +131,11 @@ def freeze_private(spec_paths, destination):
             bundle = json.loads(read_artifact("bundle").decode("utf-8-sig"))
             content = {key: read_artifact(key) for key in ("base_docx", "final_docx")}
             receipt = json.loads(read_artifact("phase8").decode("utf-8-sig")) if case.get("phase8") else None
-            identity = benchmark.validate(case, bundle, content["base_docx"], content["final_docx"], receipt)
+            identity = benchmark.validate(case, bundle, content["base_docx"], content["final_docx"], receipt, allow_additional=True)
             minimized = _minimized_bundle(bundle)
             reduced_receipt = _minimized_receipt(receipt) if receipt is not None else None
-            require(benchmark.validate(case, minimized, content["base_docx"], content["final_docx"], reduced_receipt)
+            require(benchmark.validate(case, minimized, content["base_docx"], content["final_docx"], reduced_receipt,
+                                       allow_additional=True)
                     == identity, "Minimization changed an authenticated case identity")
             content["bundle"] = benchmark.canonical(minimized)
             if reduced_receipt is not None:
@@ -162,13 +163,13 @@ def freeze_private(spec_paths, destination):
     emit(destination / "manifest.json", benchmark.seal({
         "version": benchmark.VERSION, "cases": cases, "complete": set(case_ids) == set(benchmark.REQUIRED),
     }))
-    benchmark.packet_cases(destination)
+    benchmark.packet_cases(destination, allow_additional=True)
     return case_ids
 
 
 def replay_private(packet):
     """Run production allocation, preparation, optimizer screening and exact DOCX verification."""
-    _, cases = benchmark.packet_cases(private_path(packet))
+    _, cases = benchmark.packet_cases(private_path(packet), allow_additional=True)
     results = []
     with TemporaryDirectory(prefix="fixed-replay-") as folder, benchmark.native_guard():
         from tailoring.project_section_tailor import build_project_candidate_pool, _select_candidates_from_ranking

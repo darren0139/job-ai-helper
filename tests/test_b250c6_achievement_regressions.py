@@ -17,7 +17,9 @@ from tailoring.deterministic_bullet_allocation import (
     BULLET_ALLOCATION_MODE_PREFER_AVAILABLE,
 )
 from tailoring.final_uniqueness_b249d import audit_fit
-from tailoring.optimizer_consolidation_b234 import consolidation_credit, propose_project_consolidations
+from tailoring.optimizer_consolidation_b234 import (
+    consolidation_credit, propose_project_consolidations, reintroduced_sources,
+)
 from tailoring.phase9f_bullet_redundancy import achievement_relationship
 from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects, repair_fitted_projects
 from tailoring.same_work_reinsertion_b249c import conflicts
@@ -171,6 +173,48 @@ class PipelineTests(unittest.TestCase):
         for move in first:
             self.assertFalse(conflicts(move["projects"]), f"Optimizer proposed a duplicate in {move['strategy']}")
 
+    def test_cross_source_integration_preserves_distinct_objects_and_provenance(self):
+        case = CASES["cross_source_integration"]
+        master, library, distinct = (case[key] for key in ("master", "library", "distinct"))
+        self.assertEqual(achievement_relationship(master, library), "equivalent")
+        self.assertEqual(achievement_relationship(master, distinct), "distinct")
+        self.assertEqual(achievement_relationship(master, library.replace("portal", "background worker")), "distinct")
+        profile = {"projects": [{"title": case["project"], "bullets": [master, distinct]}]}
+        items = [{"category": "project", "id": "archive-library", "title": case["project"], "description": library}]
+        candidate, = build_project_candidate_pool(resume_profile=profile, evidence_items=items)
+        plan, = replay_allocation([(candidate, {"project_id": "archive", "title": case["project"],
+                                                "final_score": 25, "requirement_matches": []})],
+                                  BULLET_ALLOCATION_MODE_ALL_CANONICAL, 3)["projects"]
+        self.assertTrue(distinct in plan["allocated_blueprint_bullets"])
+        self.assertEqual(len({master, library} & set(plan["allocated_blueprint_bullets"])), 1)
+        group, = plan["same_work_groups_b249a"]
+        self.assertEqual({tuple(group["representative_sources"]), tuple(group["alternative_sources"])},
+                         {("base",), ("library",)})
+
+        texts = [master, library, distinct]
+        slate = {"recommended_projects": [{"title": case["project"], "draft_bullets": texts,
+                 "selected_blueprint_bullets": texts, "selected_bullet_sources": [["master"], ["library"], ["blueprint"]]}]}
+        locked = replay_prefit(slate, locked=True)
+        self.assertEqual(locked["recommended_projects"], slate["recommended_projects"])
+        self.assertEqual(locked["_v39_auto_dedupe"]["status"], "projects_locked")
+        self.assertEqual(len(locked["_v39_auto_dedupe"]["unresolved"]), 1)
+        prepared = replay_prefit(slate)
+        row, = prepared["recommended_projects"]
+        receipt, = row["achievement_source_alternatives"]
+        self.assertEqual({receipt["removed"], receipt["retained"]}, {master, library})
+        self.assertEqual({tuple(receipt["removed_sources"]), tuple(receipt["retained_sources"])},
+                         {("Master Resume",), ("Evidence Library",)})
+        self.assertIn(distinct, row["draft_bullets"])
+
+        with TemporaryDirectory() as raw:
+            path = Path(raw) / "candidate.docx"
+            write_doc(path, texts)
+            fit = {"docx_path": path, "fit_one_page": True}
+            _, decision = repair_fitted_projects(fit, prepared_projects=slate, locked=True,
+                                                render=self.fail, verify=self.fail)
+            self.assertEqual(decision["correction"], "requires_separate_project_edit_or_unlocked_fit")
+            self.assertEqual(len(decision["actual"]["confirmed"]), 1)
+
     def test_preparation_rechecks_historical_slate_and_preserves_locks(self):
         with TemporaryDirectory() as raw:
             source = Path(raw) / "base.docx"
@@ -237,6 +281,73 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(len(result["actual"]["confirmed"]), 1, "Final audit missed the surviving duplicate")
             self.assertEqual(sha256(path.read_bytes()).hexdigest(), original_sha, "Historical DOCX was overwritten")
 
+    def test_testing_fusion_replaces_visible_authenticated_paraphrase(self):
+        unit, source = CASES["cross_source_integration"]["ci"]
+        printed = source.replace("Created", "Developed", 1)
+        self.assertEqual(achievement_relationship(printed, source), "equivalent")
+        # The checkpoint already treated shared CI with different test targets as partial overlap.
+        self.assertEqual(achievement_relationship(source, source.replace("file parsing", "routing")), "partial_overlap")
+        editor_feature = "Added keyboard shortcuts in the editor for opening imports."
+        self.assertEqual(achievement_relationship(source, editor_feature), "distinct")
+        row = {"title": "Archive", "draft_bullets": [unit, printed],
+               "bullet_evidence_priorities": [{"bullet_index": i, "bullet_text": text}
+                                               for i, text in enumerate((unit, printed))]}
+        (fused, proof), = propose_project_consolidations(row, {unit, source})
+        self.assertEqual(proof["sources"], [unit, source])
+        self.assertEqual(proof["replaced_wordings"], [unit, printed])
+        actual, = fused["draft_bullets"]
+        self.assertIn("unit testing", actual)
+        self.assertIn("regression tooling", actual)
+        self.assertEqual(actual.count("GitHub Actions"), 1)
+        payload = {"recommended_projects": [fused]}
+        self.assertEqual(consolidation_credit(payload), 1)
+        self.assertFalse(reintroduced_sources(payload))
+        fused["draft_bullets"].append(printed)
+        self.assertTrue(reintroduced_sources(payload), "An equivalent retired source re-entered the slate")
+
+    def test_consolidation_checks_all_surviving_bullets_and_readback(self):
+        unit, regression_with_ci = CASES["cross_source_integration"]["ci"]
+        regression = "Created import regression tooling to validate deduplication and file parsing."
+        unique = "Implemented database access policies and verified permissions for catalog editors."
+        texts = [unit, regression_with_ci, regression, unique]
+        row = {
+            "title": "Archive", "draft_bullets": texts,
+            "selected_blueprint_bullets": texts,
+            "selected_bullet_sources": [["base"], ["base"], ["library"], ["library"]],
+            "bullet_evidence_priorities": [
+                {"bullet_index": i, "bullet_text": text} for i, text in enumerate(texts)
+            ],
+        }
+        (candidate, proof), = propose_project_consolidations(row, set(texts))
+        fused = proof["retained"]
+        self.assertEqual(candidate["draft_bullets"], [fused, unique])
+        self.assertEqual(proof["sources"], [unit, regression_with_ci])
+        alternative, = candidate["achievement_source_alternatives"]
+        self.assertEqual(alternative["removed"], regression)
+        self.assertEqual(alternative["removed_sources"], ["Evidence Library"])
+        self.assertEqual(achievement_relationship(fused, regression), "left_subsumes")
+        self.assertEqual(achievement_relationship(regression, fused), "right_subsumes")
+        changed_target = regression.replace("file parsing", "permissions")
+        self.assertEqual(achievement_relationship(fused, changed_target), "distinct")
+        self.assertEqual(achievement_relationship(fused, unique), "distinct")
+
+        with TemporaryDirectory() as raw:
+            path = Path(raw) / "candidate.docx"
+            write_doc(path, [fused, unique, regression])
+            result = audit_fit({"docx_path": path})
+            match, = result["confirmed"]
+            self.assertEqual(match["bullets"], [fused, regression])
+            self.assertEqual(match["relationship"], "left_subsumes")
+            self.assertTrue(reintroduced_sources({"recommended_projects": [{
+                **candidate, "draft_bullets": [fused, unique, regression],
+            }]}))
+            write_doc(path, [fused, unique, changed_target])
+            self.assertEqual(audit_fit({"docx_path": path})["status"], "checked")
+
+        row["bullet_evidence_priorities"][2]["protected_requirement_ids"] = ["separately_protected"]
+        row["bullet_evidence_priorities"][2]["protect_during_fitting"] = True
+        self.assertEqual(propose_project_consolidations(row, set(texts)), [])
+
     def test_fitting_keeps_the_distinct_android_product_lead(self):
         app = CASES["cross_profile"]
         project = {"title": app["mobile_project"], "draft_bullets": [*app["mobile_bullets"], app["mobile_lead"]]}
@@ -254,8 +365,10 @@ class PipelineTests(unittest.TestCase):
 
     def test_existing_partial_consolidation_retains_lineage(self):
         app = CASES["cross_profile"]
-        for field in ("audit_bullets", "mobile_bullets"):
-            texts = app[field]
+        cases = {"audit_bullets": app["audit_bullets"], "mobile_bullets": app["mobile_bullets"],
+                 "ci": CASES["cross_source_integration"]["ci"]}
+        for field, texts in cases.items():
+            self.assertEqual(achievement_relationship(*texts), "partial_overlap")
             row = {"title": "Fixture", "draft_bullets": texts, "bullet_evidence_priorities": [
                 {"bullet_index": i, "bullet_text": text} for i, text in enumerate(texts)
             ]}

@@ -2224,6 +2224,8 @@ IMPORTANT:
         project["bullet_decision_receipts"] = deepcopy(
             allocation_plan.get("bullet_decision_receipts", [])
         )
+        if allocation_plan.get("same_work_groups_b249a"):
+            project["same_work_groups_b249a"] = deepcopy(allocation_plan["same_work_groups_b249a"])
         recommended_projects.append(project)
 
     selected_keys = {

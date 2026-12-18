@@ -8833,6 +8833,9 @@ elif page == "Application Sessions":
                     st.warning("Repeated achievement remains in " + issue["project"] + ". Approval is blocked while both wordings remain.")
                     for wording in issue["bullets"]:
                         st.write(wording)
+                if uniqueness.get("correction") == "requires_separate_project_edit_or_unlocked_fit":
+                    st.info("The current project selection is protected. To correct it, create a separate draft, "
+                            "enable automatic project editing or revise the repeated wording, and run Build and Fit.")
                 if outcome == "retained_original_base":
                     st.info("Retained the original Selected Base. It fits one page and no verified challenger improved it.")
                 elif outcome == "equivalent_draft_for_review":

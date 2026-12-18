@@ -6,11 +6,37 @@ native campaign, not these relationships, owns evidence and approval.
 """
 from functools import lru_cache
 import re
-from tailoring.phase9f_bullet_redundancy import _norm
+from tailoring.phase9f_bullet_redundancy import _norm, _regression_artifact
 
-VERSION = 'b235-canonical-achievement-v1'
+VERSION = 'b235-canonical-achievement-v2'
 _TEAM = re.compile(r"Integrated team members['’] code into a working (?P<target>build|Android application)(?P<outcome>, supporting collaboration across a \d+-person project), and implemented (?P<action>[^.;:]+)\.", re.I)
 _CI = re.compile(r"(?P<first>(?:Built|Added|Implemented|Developed) [^.;:]+? and GitHub Actions CI across (?P<os>Windows/Ubuntu|Ubuntu/Windows|Ubuntu and Windows|Windows and Ubuntu) to validate [^.;:]+); (?P<action>(?:added|built|implemented|developed) [^.;:]+?), with CI running (?P<checks>[^.;:]+)\.", re.I)
+
+
+_PERFORMED_CLAUSE = re.compile(
+    r"(?:added|automated|built|configured|created|designed|developed|enabled|"
+    r"implemented|integrated|set up) .+"
+)
+
+
+def _performed_clause_key(text):
+    normalized = _norm(text)
+    if not _PERFORMED_CLAUSE.fullmatch(normalized):
+        return None
+    work = _regression_artifact(normalized)
+    return ("regression_artifact", work) if work else ("literal_action", normalized)
+
+
+def _includes_standalone_clause(canonical, alternative):
+    # A complete independent action can stand on its own. Matching a
+    # substring, a technology, or a clause with a new outcome is insufficient.
+    if ";" not in canonical or ";" in alternative:
+        return False
+    key = _performed_clause_key(alternative)
+    return key is not None and any(
+        key == _performed_clause_key(clause) for clause in canonical.split(";")
+    )
+
 
 @lru_cache(maxsize=8192)
 def canonical_covers(canonical, alternative):
@@ -18,6 +44,8 @@ def canonical_covers(canonical, alternative):
     a = _norm(alternative)
     if a == _norm(canonical):
         return False
+    if _includes_standalone_clause(canonical, alternative):
+        return True
     m = _TEAM.fullmatch(canonical)
     if m:
         prefix = "Integrated team members' code into a working "

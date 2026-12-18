@@ -8,13 +8,35 @@ from copy import deepcopy
 from itertools import combinations
 import re
 
-from tailoring.phase9f_bullet_redundancy import partial_overlap
+from tailoring.phase9f_bullet_redundancy import achievement_relationship, partial_overlap, preserves_achievement
 
 VERSION = 'b234-native-consolidation-v1'
 PROOF = 'b234_consolidation_trials'
 # Specific repeated clause patterns, not project names or application IDs.
 _TEAM = re.compile(r"^Integrated team members['’] code into a working (?P<target>build|Android application)(?P<tail> and implemented [^.;:]+|, supporting collaboration across a \d+-person project)?\.$", re.I)
 _CI = re.compile(r"^(?P<action>(?:Built|Added|Implemented|Developed) [^.;:]+?) and GitHub Actions CI across (?P<os>Windows/Ubuntu|Ubuntu/Windows|Ubuntu and Windows|Windows and Ubuntu)(?P<tail> to validate [^.;:]+|, running [^.;:]+)\.$", re.I)
+
+
+_CI_OPERATION = re.compile(
+    r"^(?P<action>(?:Automated|Built|Added|Implemented|Developed|Created) [^.;:]+?) "
+    r"(?:(?:and|with) (?:cross-platform CI with GitHub Actions|GitHub Actions CI) (?:on|across) "
+    r"(?P<platforms>Windows/Ubuntu|Ubuntu/Windows|Ubuntu and Windows|Windows and Ubuntu))"
+    r"(?P<tail> to validate [^.;:]+|, running [^.;:]+)\.$", re.I,
+)
+
+
+def _consolidate_ci_operations(a, b):
+    """Combine separate performed tests and the two purposes of the same workflow."""
+    first, second = _CI_OPERATION.fullmatch(a), _CI_OPERATION.fullmatch(b)
+    if not (first and second):
+        return None
+    validator, runner = (first, second) if first['tail'].startswith(' to validate ') else (second, first)
+    if not (validator['tail'].startswith(' to validate ') and runner['tail'].startswith(', running ')):
+        return None
+    # Keep test execution and its toolchain together for native evidence
+    # recognition, then preserve the separate regression action and purpose.
+    wording = runner[0][:-1] + '; ' + _lower_initial(validator['action']) + validator['tail'] + '.'
+    return wording if _shorter(a, b, wording) else None
 
 
 def _lower_initial(text):
@@ -69,6 +91,9 @@ def candidate_wording(a, b):
                 merged = validate[0][:-1] + '; ' + _lower_initial(running['action']) + ', with CI' + running['tail'][1:] + '.'
                 if _shorter(a, b, merged):
                     return merged, activity
+        merged = _consolidate_ci_operations(a, b)
+        if merged:
+            return merged, activity
     return None
 
 
@@ -133,6 +158,11 @@ def _proof_valid(record, texts):
             or any(t in texts for t in src if t != out)):
         return False
     if record.get('method') == 'shared_clause_fusion':
+        replaced = record.get('replaced_wordings', src)
+        if (not isinstance(replaced, list) or len(replaced) != 2
+                or any(not isinstance(text, str) or achievement_relationship(text, source) != 'equivalent'
+                       for text, source in zip(replaced, src))):
+            return False
         proposal = candidate_wording(*src)
         if not proposal:
             return False
@@ -163,10 +193,23 @@ def consolidation_credit(projects):
 def reintroduced_sources(projects):
     for row in projects.get('recommended_projects', []):
         texts = row.get('draft_bullets', [])
-        for r in row.get(PROOF, []):
-            if r.get('retained') in texts and any(t in texts for t in r.get('sources', []) if t != r.get('retained')):
+        for record in row.get(PROOF, []):
+            retained = record.get('retained')
+            if retained not in texts:
+                continue
+            if any(preserves_achievement(retained, text)
+                   or any(achievement_relationship(text, source) == 'equivalent'
+                          for source in record.get('sources', []) if source != retained)
+                   for text in texts if text != retained):
                 return True
     return False
+
+
+def _authenticated_source(text, authorized_texts):
+    if text in authorized_texts:
+        return text
+    return next((source for source in sorted(authorized_texts)
+                 if achievement_relationship(text, source) == 'equivalent'), None)
 
 
 def propose_project_consolidations(row, authorized_texts, *, fuse=None, car=None):
@@ -180,18 +223,20 @@ def propose_project_consolidations(row, authorized_texts, *, fuse=None, car=None
     if metas is None:
         return []
     texts = row['draft_bullets']
+    authenticated = [_authenticated_source(text, authorized_texts) for text in texts]
     results = []
     for i, j in combinations(range(len(texts)), 2):
         a, b = texts[i], texts[j]
-        if a not in authorized_texts or b not in authorized_texts or not partial_overlap(a,b):
+        first, second = authenticated[i], authenticated[j]
+        if not first or not second or not partial_overlap(first, second):
             continue
         if any(metas[k].get('lead_first_policy_version') or metas[k].get('fusion_source_count', 1) not in (None, 1) for k in (i,j)):
             continue
         variants = []
         for keep, drop in ((i,j),(j,i)):
-            if _safe_original_choice(texts[keep], texts[drop], metas[keep], metas[drop]):
+            if a == first and b == second and _safe_original_choice(texts[keep], texts[drop], metas[keep], metas[drop]):
                 variants.append(('literal_original_selection', texts[keep], keep, drop))
-        proposal = candidate_wording(a,b)
+        proposal = candidate_wording(first, second)
         if proposal:
             variants.append(('shared_clause_fusion', proposal[0], i, j))
         for method, retained, keep, drop in variants:
@@ -201,7 +246,7 @@ def propose_project_consolidations(row, authorized_texts, *, fuse=None, car=None
                     from resume_builder.car_retention import evaluate_car_retention as car
                 if fuse is None:
                     from resume_builder.evidence_aware_fitting import fuse_project_bullets as fuse
-                audit = car([a,b], retained)
+                audit = car([first, second], retained)
                 if not audit.get('preserves_minimum'):
                     continue
                 # Existing metadata merger requires adjacency. Move the second
@@ -237,11 +282,20 @@ def propose_project_consolidations(row, authorized_texts, *, fuse=None, car=None
             out['compact_bullets'] = []
             out['allocated_bullet_count'] = len(expected)
             out['protected_bullet_indexes'] = [k for k,m in enumerate(out['bullet_evidence_priorities']) if m.get('protect_during_fitting') or m.get('protected_requirement_ids') or m.get('unique_required_core_count')]
-            proof = {'version': VERSION, 'method': method, 'sources': [a,b], 'retained': retained,
-                     'shared_activity': partial_overlap(a,b), 'car_retention': audit,
+            proof = {'version': VERSION, 'method': method, 'sources': [first, second], 'retained': retained,
+                     'shared_activity': partial_overlap(first, second), 'car_retention': audit,
                      'requires_native_verification': True}
+            if (a, b) != (first, second):
+                proof['replaced_wordings'] = [a, b]
             out[PROOF] = [*out.get(PROOF, []), proof]
-            if reintroduced_sources({'recommended_projects':[out]}):
-                continue
+            payload = {'recommended_projects': [out]}
+            if reintroduced_sources(payload):
+                from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
+
+                checked = dedupe_prepared_projects(payload)
+                out = checked['recommended_projects'][0]
+                if not _proof_valid(proof, out['draft_bullets']) or reintroduced_sources(checked):
+                    continue
+                out['allocated_bullet_count'] = len(out['draft_bullets'])
             results.append((out,proof))
     return results

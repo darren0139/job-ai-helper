@@ -10,7 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 import re
 
-VERSION = "project-achievement-relationships-v2"
+VERSION = "project-achievement-relationships-v5"
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -35,6 +35,34 @@ _OBSTACLE_NAVIGATION = re.compile(
     r'(?:enabling|letting|allowing) (?:enemies|agents)(?: to)? (?:calculate|find|compute) (?:valid )?'
     r'(?:routes|paths) and reach (?:gameplay )?(?:targets|goals) without (?:predefined|scripted) (?:paths|routes)'
 )
+
+
+# Normalize integration verbs only when the setup, component and endpoint
+# agree. Other actions and modifiers stay in the wording being compared.
+_SETUP_INTEGRATION = re.compile(
+    r"(?P<setup>(?:set up|configured|established|initialized) .+?) and "
+    r"(?:connected|integrated|linked|wired) (?P<component>.+?) (?:to|with) (?P<endpoint>.+)"
+)
+
+
+def _setup_integration(text):
+    match = _SETUP_INTEGRATION.fullmatch(text)
+    if match and not _has(r"\b(?:and|or|without|instead|via|using|through)\b", match["component"]):
+        return match['setup'], match['component'], match['endpoint']
+    return None
+
+
+_DELIVERY_VERB = re.compile(r"(?:built|created|developed|implemented) (?P<work>.+)")
+_REGRESSION_ARTIFACT = re.compile(
+    r"\b(?:regression|audit)(?: and (?:regression|audit))? (?:tooling|harness|runner|checks|suite)\b"
+)
+
+
+def _regression_artifact(text):
+    match = _DELIVERY_VERB.fullmatch(text)
+    if match and _REGRESSION_ARTIFACT.search(match['work']):
+        return match['work']
+    return None
 
 
 def _pathfinding_details(match):
@@ -104,7 +132,9 @@ def _confirmed_relationship(left: str, right: str) -> str:
     a, b = _norm(left), _norm(right)
     if not a or not b:
         return ''
-    if a == b:
+    if a == b or ((integration := _setup_integration(a)) and integration == _setup_integration(b)):
+        return 'equivalent'
+    if (artifact := _regression_artifact(a)) and artifact == _regression_artifact(b):
         return 'equivalent'
     left_clauses, right_clauses = _navigation_clauses(left), _navigation_clauses(right)
     if left_clauses and not right_clauses and any(preserves_achievement(clause, b) for clause in left_clauses):

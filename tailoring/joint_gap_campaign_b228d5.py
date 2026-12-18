@@ -69,6 +69,24 @@ def _skill_lines(skills):
 def _project_signature(projects):
     return [(_id(r),tuple(r['draft_bullets'])) for r in projects.get('recommended_projects',[])]
 
+def _prefers_tied_project_evidence(reference, candidate, best):
+    """Prefer strict preservation of prior claims after native and quality ties."""
+    if (tuple(candidate["rank"]) != tuple(best["rank"])
+            or candidate.get("requirement_deltas_from_baseline") != best.get("requirement_deltas_from_baseline")
+            or json.dumps(candidate.get("retained_skills")) != json.dumps(best.get("retained_skills"))):
+        return False
+    if "retained_projects" not in candidate or "retained_projects" not in best:
+        return False
+    from tailoring.phase9f_bullet_redundancy import preserves_achievement
+
+    def lost(projects):
+        current = dict(projects)
+        return {(project, text) for project, texts in reference for text in texts
+                if not any(preserves_achievement(other, text) for other in current.get(project, ()))}
+
+    return lost(candidate["retained_projects"]) < lost(best["retained_projects"])
+
+
 def _signature(candidate):
     return sha256(json.dumps([_project_signature(candidate['projects']),_skill_lines(candidate['skills']),candidate['header_layout']],ensure_ascii=False).encode()).hexdigest()
 
@@ -349,13 +367,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         actual=Counter(p.text.strip() for p in Document(str(doc)).paragraphs)
         if any(actual[t]!=1 for t in lines):raise ValueError('skills_readback_failed')
         return v,s,b,digest
-    def bonus_safe(left,right):
-        if left.get('jd_sha256')!=right.get('jd_sha256') or left.get('before_docx_sha256')!=right.get('before_docx_sha256') or set(left['lanes'])!=set(right['lanes']):return False
-        for k,l in left['lanes'].items():
-            r=right['lanes'][k]
-            if l['status']!=r['status']:return False
-            if l['status']=='applicable' and (l['available_units']!=r['available_units'] or r['after_units']+1e-8<l['after_units']):return False
-        return True
+    from tailoring.phase9f_native_bonus_v312b220 import preserves_native_bonus as bonus_safe
+
     def rank(s, fit):
         rows = s['requirements'].values()
         hard = sum(RANK.get(r['label'], -1) * 10 + r['strength'] for r in rows if r['importance'] in HARD)
@@ -704,7 +717,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                          unused_bottom_body_pt=_geometry(f), bonus_lanes=b['lanes'])
                 p.update(requirement_deltas_from_baseline=_requirement_deltas(bases,s),requirement_deltas_from_round_incumbent=_requirement_deltas(cs,s),project_bullet_count=_bullet_count(f),skill_count=sum(len(items) for _,items in _skill_lines(f.get('tailored_skills_used') or {})),skill_category_count=len(_skill_lines(f.get('tailored_skills_used') or {})),space_consumed_vs_round_incumbent_pt=round(_geometry(current)-_geometry(f),2),content_expansion_without_score_gain=(s['score']==cs['score'] and _bullet_count(f)>_bullet_count(current)))
                 best = receipt['best_feasible']
-                if eligible and (best is None or candidate_rank > tuple(best['rank'])):
+                if eligible and (best is None or candidate_rank > tuple(best['rank'])
+                                 or (automatic_consolidation and candidate_rank == tuple(best['rank'])
+                                     and _prefers_tied_project_evidence(
+                                         _project_signature(incumbent_fit['tailored_projects_used']), p, best))):
                     receipt['best_feasible'] = {**p, 'docx_path': str(Path(f['docx_path']).resolve()),
                                                 'pdf_path': str(Path(f['pdf_path']).resolve())}
                     receipt['status']='review_available'

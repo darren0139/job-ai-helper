@@ -114,9 +114,17 @@ def scores(stable):
     require(all(type(v) in (int,float) and math.isfinite(v) and 0<=v<=100 for v in out.values()),'Missing or invalid native metrics')
     return out
 
-def validate(case,bundle,base,final,receipt=None):
-    key=case['case_id'];require(key in REQUIRED,'Unknown benchmark case: '+key)
-    profile,app,pinned=REQUIRED[key]
+def validate(case,bundle,base,final,receipt=None, *, allow_additional=False):
+    key=case['case_id']
+    require(isinstance(key,str) and bool(re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,63}',key)),
+            'Invalid benchmark case key')
+    if key in REQUIRED:
+        profile,app,pinned=REQUIRED[key]
+    else:
+        require(allow_additional,'Unknown benchmark case: '+key)
+        profile,app,pinned=case['profile'],case['application_id'],None
+        require(isinstance(profile,str) and profile and type(app) is int and app > 0,
+                'Missing private case profile or application')
     require(case['profile']==profile and case['application_id']==app,'Profile/application mismatch: '+key)
     gid=case['generation_id']; require(isinstance(gid,str) and re.fullmatch(r'[a-f0-9]{32}',gid) and (pinned is None or gid==pinned),'Wrong exact generation ID: '+key)
     fit=bundle['one_page_fitting_result']; report=bundle['analysis_report']; meta=bundle['debug_meta']
@@ -180,10 +188,10 @@ def freeze(spec_path,target,repo,partial=False):
     finally:
         if stage.exists():shutil.rmtree(stage)
 
-def packet_cases(packet):
+def packet_cases(packet, *, allow_additional=False):
     root=Path(packet).resolve(); manifest=load(root/'manifest.json'); unseal(manifest)
     require(manifest.get('version')==VERSION,'Wrong packet version')
-    cases=manifest['cases'];ids=[c['case_id'] for c in cases]; require(len(ids)==len(set(ids)) and set(ids)<=set(REQUIRED) and manifest['complete']==(set(ids)==set(REQUIRED)),'Invalid packet inventory')
+    cases=manifest['cases'];ids=[c['case_id'] for c in cases]; require(len(ids)==len(set(ids)) and (allow_additional or set(ids)<=set(REQUIRED)) and manifest['complete']==(set(ids)==set(REQUIRED)),'Invalid packet inventory')
     loaded=[]
     for c in cases:
         content={}
@@ -191,7 +199,8 @@ def packet_cases(packet):
             p=(root/entry['path']).resolve();require(p.is_relative_to(root),'Packet path escapes root')
             data=p.read_bytes();require(len(data)==entry['size'] and sha(data)==entry['sha256'],'Packet file tampered: '+entry['path']);content[key]=data
         b=json.loads(content['bundle'].decode('utf-8-sig'))
-        actual=validate(c,b,content['base_docx'],content['final_docx'],json.loads(content['phase8'].decode('utf-8-sig')) if 'phase8' in content else None)
+        actual=validate(c,b,content['base_docx'],content['final_docx'],json.loads(content['phase8'].decode('utf-8-sig')) if 'phase8' in content else None,
+                        allow_additional=allow_additional)
         require(actual==c['identity'],'Case identity changed');loaded.append((c,b,content))
     return manifest,loaded
 

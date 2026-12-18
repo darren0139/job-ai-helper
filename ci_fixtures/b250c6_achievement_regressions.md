@@ -13,7 +13,7 @@ The native group uses LibreOffice and verifies one-page output, actual DOCX word
 
 ## Private exact tier
 
-Store private inputs and exact replay results under the repository's ignored `.private-replay/` directory or in a designated private location outside the checkout. The following command accepts existing B2.47a case inventories. Use an inventory for each profile, and override its paths locally before capture.
+Store private inputs and exact replay results under the repository's ignored `.private-replay/` directory or in a designated private location outside the checkout. The following command accepts existing B2.47a case inventories. Use an inventory for each profile, and override its paths locally before capture. New private cases can use their own stable case keys. Each must bind the exact Selected Base and final DOCX to a saved native preservation or Phase 8 receipt. The original B2.47a cohort remains the requirement for its full benchmark gate.
 
 ```sh
 python -m tools.achievement_regression_replay pack --spec /private/cohort.json --packet .private-replay/cohort

@@ -3750,6 +3750,11 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
             note(candidate,["approval_receipt_missing_or_not_current"])
             print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], "approval_receipt_missing_or_not_current", flush=True)
             continue
+        from tailoring.final_uniqueness_b249d import audit_fit
+
+        if audit_fit(candidate.get("fit_result") or {})["status"] != "checked":
+            note(candidate, ["current_achievement_uniqueness_requires_review"])
+            continue
         decision = receipt["b228_base_preservation"]
         if decision.get("base_docx_sha256") == artifact["sha256"]:
             q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256'),
@@ -3855,6 +3860,13 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
             continue
         if not recorded_approval_matches(receipt, candidate):
             print("[B2.33] Historical draft rejected", str(candidate.get("generation_id"))[:8], "exact_receipt_binding_failed", flush=True)
+            continue
+        from tailoring.final_uniqueness_b249d import audit_fit
+
+        fit = candidate.get("fit_result") or {}
+        if audit_fit(fit)["status"] != "checked":
+            print("[B2.33] Historical draft held", str(candidate.get("generation_id"))[:8],
+                  "current_achievement_uniqueness_requires_review", flush=True)
             continue
         decision = receipt.get("b228_base_preservation") or {}
         prior.append((candidate, receipt, decision))
@@ -4311,6 +4323,30 @@ def run_phase9f_normal_fit(
             fit_result["fitting_input_snapshot"] = deepcopy(
                 fitting_input_snapshot
             )
+            # An exact-slate render locks the writer, not the user's editing scope.
+            # Resolve confirmed duplicates before the optimizer measures free space.
+            uniqueness = None
+            uniqueness_checked_fit = None
+            projects_locked_for_repair = (
+                fitter_payload["lock_projects"] or bool(target_settings.get("jd_rephrase_preview"))
+                or canonical_fit.get("adaptive_projects_mode") == "manual"
+            )
+            if native_selection_enabled:
+                from tailoring.final_uniqueness_b249d import audit_fit
+                from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
+                from tailoring.phase9f_prefit_dedupe_v39 import repair_fitted_projects
+
+                def repair_uniqueness(incumbent):
+                    def native_bonus(verification, candidate, jd):
+                        return phase8_native_bonus(verification, raw_jd=jd, final_path=Path(candidate["docx_path"]),
+                                                  selected_base_sha256=artifact["sha256"])
+
+                    return repair_fitted_projects(
+                        incumbent, prepared_projects=prepared_input.working_projects,
+                        locked=projects_locked_for_repair, render=render_exact_slate, verify=verify_normal_fit,
+                        allow_consolidation=canonical_fit.get("allow_bullet_fusion", True), bonus=native_bonus,
+                    )
+
             # B1.4: real source-grounded Portfolio reallocation with a full
             # independent native Phase 8 gate. Never replace the incumbent if
             # exact DOCX, one-page or Required/Core verification is unavailable.
@@ -4398,6 +4434,14 @@ def run_phase9f_normal_fit(
                     fit_result["portfolio_quality_b141_final_audit"] = deepcopy(fit_result["portfolio_quality_b14_final_audit"])
             # B2.28d6: explicit live refinement before the normal fit is saved.
             # The exact winning snapshot travels with the winning document.
+            if native_selection_enabled and audit_fit(fit_result)["status"] == "confirmed_duplicates":
+                incumbent = fit_result
+                fit_result, uniqueness = repair_uniqueness(incumbent)
+                if fit_result is not incumbent:
+                    fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
+                    fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
+                uniqueness_checked_fit = fit_result
+
             if canonical_fit.get("joint_optimization_effort"):
                 from tailoring.b228_live_joint import run_live_joint
                 from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
@@ -4513,16 +4557,14 @@ def run_phase9f_normal_fit(
                     fit_result["b228_live_joint"] = joint_receipt
             fit_result["fitting_input_fingerprint"] = fitting_input_fingerprint
             if native_selection_enabled:
-                from tailoring.phase9f_prefit_dedupe_v39 import repair_fitted_projects
-
                 previous = fit_result
-                fit_result, uniqueness = repair_fitted_projects(
-                    fit_result, prepared_projects=prepared_input.working_projects,
-                    locked=(fitter_payload["lock_projects"] or accepted_manual_wording
-                            or canonical_fit.get("adaptive_projects_mode") == "manual"),
-                    render=render_exact_slate, verify=verify_normal_fit,
-                    allow_consolidation=canonical_fit.get("allow_bullet_fusion", True),
-                )
+                if fit_result is not uniqueness_checked_fit and (
+                        uniqueness_checked_fit is None
+                        or fit_result.get("docx_path") != uniqueness_checked_fit.get("docx_path")):
+                    early_uniqueness = uniqueness
+                    fit_result, uniqueness = repair_uniqueness(fit_result)
+                    if early_uniqueness:
+                        uniqueness["before_joint"] = early_uniqueness
                 if fit_result is not previous:
                     for key in ("b228_live_joint", "optimizer_warm_start"):
                         if key in previous:

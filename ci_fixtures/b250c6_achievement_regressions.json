@@ -29,6 +29,16 @@
       "pipeline": "Automated production builds, container scans, and frontend test runs with GitHub Actions.",
       "tests": "Created automated backend and frontend tests covering authentication, authentication pages, ticket routing, and password recovery."
     },
+    "cross_source_integration": {
+      "project": "Community Archive",
+      "master": "Configured the Vue and PocketBase workspace and linked the portal to the SQLite-backed catalog.",
+      "library": "Configured the Vue and PocketBase workspace and integrated the portal with the SQLite-backed catalog.",
+      "distinct": "Configured the Vue and PocketBase workspace and integrated the portal with the full-text search index.",
+      "ci": [
+        "Automated unit testing and cross-platform CI with GitHub Actions on Ubuntu and Windows, running lint and packaging checks.",
+        "Created import regression tooling with GitHub Actions CI across Windows and Ubuntu to validate deduplication and file parsing."
+      ]
+    },
     "cross_profile": {
       "audit_project": "Review Toolkit",
       "audit_bullets": [

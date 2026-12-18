@@ -189,7 +189,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         for pos, row in enumerate(rows):
             authorized = {item["text"] for item in admission["bullets"]
                           if item.get("current_project") == full_title(row)
-                          and item.get("admission") == "already_visible" and item.get("sources")}
+                          and item.get("admission") in {"already_visible", "eligible"} and item.get("sources")}
             for alternative, proof in propose_project_consolidations(row, authorized):
                 p = {**projects, "recommended_projects": [*rows[:pos], alternative, *rows[pos+1:]]}
                 consolidation_moves.append(trial("auto_consolidate_project_bullets", p=p,

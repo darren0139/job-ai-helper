@@ -322,7 +322,9 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
                 c[PROOF]=[p for p in c.get(PROOF,[]) if p!=style_proof]
             _record_source(c,item);_record_source(c,authorized[original])
             for merged,proof in propose_project_consolidations(c,{original,t},fuse=fuse,car=car):
-                if set(proof.get('sources',[]))!={original,t} or len(merged['draft_bullets'])!=len(ts): continue
+                # B2.34 can also remove visible clauses covered by the resulting
+                # fusion. The native campaign still verifies the shorter slate.
+                if set(proof.get('sources',[]))!={original,t} or len(merged['draft_bullets'])>len(ts): continue
                 if not _proof_valid(proof,merged['draft_bullets']): continue
                 if style_proof is None:
                     finish(merged,'consolidate_unprinted_source',[item],proof,allow_fusion_gain=True)

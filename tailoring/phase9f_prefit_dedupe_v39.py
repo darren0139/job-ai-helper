@@ -27,7 +27,10 @@ from tailoring.phase9f_bullet_redundancy import (
 
 VERSION = 'phase9f-v39-pre-fit-dedupe-v4+' + RELATIONSHIP_VERSION
 SUPPORTED_RECEIPT_VERSIONS = {VERSION, 'phase9f-v39-pre-fit-dedupe-v1',
-                              'phase9f-v39-pre-fit-dedupe-v2', 'phase9f-v39-pre-fit-dedupe-v3'}
+                              'phase9f-v39-pre-fit-dedupe-v2', 'phase9f-v39-pre-fit-dedupe-v3',
+                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v2',
+                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v3',
+                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v4'}
 
 
 def _key(value: Any) -> str:
@@ -42,19 +45,35 @@ def _source_name(tags: Any) -> list[str]:
             out.add('Base Resume')
         if label in ('library', 'evidence library', 'evidence_library'):
             out.add('Evidence Library')
+        if label in ('master', 'master resume', 'master résumé', 'master snapshot'):
+            out.add('Master Resume')
+        if label in ('blueprint', 'global blueprint', 'resume blueprint'):
+            out.add('Blueprint')
+        if label in ('generated', 'rewrite', 'synthesis', 'rewritten'):
+            out.add('Generated Wording')
     return sorted(out)
 
 
 def _metadata(project: dict[str, Any], bullets: list[str], *, native_trial: bool = False) -> list[dict[str, Any]]:
     choices = {}
+    identities = {}
     for item in project.get('bullet_decision_receipts') or []:
         if isinstance(item, dict) and item.get('bullet'):
-            choices.setdefault(_key(item['bullet']), set()).update(_source_name(item.get('sources')))
+            key = _key(item['bullet'])
+            choices.setdefault(key, set()).update(_source_name(item.get('sources')))
+            if item.get('bullet_id'):
+                identities.setdefault(key, set()).add(str(item['bullet_id']))
     originals = project.get('selected_blueprint_bullets') or []
     labels = project.get('selected_bullet_sources') or []
     if isinstance(originals, list) and isinstance(labels, list) and len(originals) == len(labels):
         for text, sources in zip(originals, labels):
             choices.setdefault(_key(text), set()).update(_source_name(sources))
+    for item in project.get('evidence_records') or []:
+        if isinstance(item, dict) and item.get('text'):
+            source = item.get('source')
+            choices.setdefault(_key(item['text']), set()).update(
+                _source_name(source if isinstance(source, (list, tuple, set)) else [source])
+            )
     scores = {}
     for item in project.get('bullet_evidence_priorities') or []:
         if not isinstance(item, dict) or not item.get('bullet_text'):
@@ -86,6 +105,7 @@ def _metadata(project: dict[str, Any], bullets: list[str], *, native_trial: bool
     for index, text in enumerate(bullets):
         key = _key(text)
         rows.append({'index': index, 'text': text, 'sources': sorted(choices.get(key, ())),
+                     'source_bullet_ids': sorted(identities.get(key, ())),
                      **scores.get(key, {'saved_evidence_points': None,
                                          'unique_required_core_count': 0,
                                          'supported_requirement_count': 0,
@@ -134,9 +154,7 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                'note': ('Saved JD evidence points rank wording candidates. They are not native '
                         'Job Match points; Phase 8 must score the actual fitted document.'),
                'removals': [], 'unresolved': [], 'project_scores': []}
-    if not enabled:
-        receipt['status'] = 'projects_locked'
-    elif not isinstance(projects, list):
+    if not isinstance(projects, list):
         receipt['status'] = 'no_project_list'
     else:
         receipt['status'] = 'checked_no_duplicates'
@@ -155,7 +173,7 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                     if a not in keep or b not in keep:
                         continue
                     conflict, reason = _same_work(rows[a], rows[b])
-                    if not conflict:
+                    if not conflict or not enabled:
                         continue
                     retained, removed = (a, b) if _rank(rows[a]) >= _rank(rows[b]) else (b, a)
                     def safe(kept, gone):
@@ -170,15 +188,21 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                     explanation = ('Greater recorded JD evidence / protection rank' if
                                    _rank(kept)[:4] != _rank(gone)[:4]
                                    else 'Retained specific achievement details, then used source and order as tie breakers')
-                    receipt['removals'].append({
+                    removal = {
                         'project': title, 'removed': gone['text'], 'retained': kept['text'],
                         'removed_sources': gone['sources'], 'retained_sources': kept['sources'],
+                        'removed_source_bullet_ids': gone['source_bullet_ids'],
+                        'retained_source_bullet_ids': kept['source_bullet_ids'],
                         'removed_saved_evidence_points': gone['saved_evidence_points'],
                         'retained_saved_evidence_points': kept['saved_evidence_points'],
                         'match_reason': reason, 'selection_reason': explanation,
                         'relationship': achievement_relationship(kept['text'], gone['text']),
                         'recorded_at_stage': 'pre_fitting',
-                    })
+                    }
+                    receipt['removals'].append(removal)
+                    # Keep each exact original attached to its own source label
+                    # and ID. The retained wording gains no new source claim.
+                    project.setdefault('achievement_source_alternatives', []).append(deepcopy(removal))
             survivors = [rows[i] for i in range(len(rows)) if i in keep]
             if len(survivors) != len(rows):
                 from resume_builder.evidence_aware_fitting import remove_project_bullet
@@ -195,7 +219,8 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                     receipt['unresolved'].append({
                         'project': title, 'bullets': [first['text'], second['text']],
                         'relationship': achievement_relationship(first['text'], second['text']),
-                        'reason': reason, 'disposition': 'retained_for_evidence_preservation',
+                        'reason': reason, 'disposition': ('retained_for_evidence_preservation'
+                                                          if enabled else 'explicit_or_exact_render_lock'),
                     })
             receipt['project_scores'].append({
                 'project': title, 'status': 'checked', 'prepared_bullet_count': len(survivors),
@@ -203,7 +228,9 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                              'saved_evidence_points': row['saved_evidence_points'],
                              'source': row['sources']} for row in survivors]
             })
-        if receipt['unresolved']:
+        if not enabled:
+            receipt['status'] = 'projects_locked'
+        elif receipt['unresolved']:
             receipt['status'] = 'unresolved_duplicates'
         elif receipt['removals']:
             receipt['status'] = 'removed_before_fit'
@@ -211,7 +238,8 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
     return out
 
 
-def repair_fitted_projects(fit, *, prepared_projects, locked, render, verify, allow_consolidation=True):
+def repair_fitted_projects(fit, *, prepared_projects, locked, render, verify,
+                           allow_consolidation=True, bonus=None):
     """Try at most three replacements to resolve actual duplicates and preserve selected details."""
     from tailoring.b228_base_preservation import compare_native_evidence
     from tailoring.final_uniqueness_b249d import audit_fit
@@ -225,22 +253,28 @@ def repair_fitted_projects(fit, *, prepared_projects, locked, render, verify, al
     if locked or fit.get("fit_one_page") is not True or audit["status"] not in {"checked", "confirmed_duplicates"}:
         if audit["status"] == "confirmed_duplicates" and locked:
             decision["status"] = "unresolved_projects_locked"
+            decision["correction"] = "requires_separate_project_edit_or_unlocked_fit"
         return fit, decision
 
     incumbent = fit.get("tailored_projects_used") or {}
-    source = {full_title(row): row for row in (prepared_projects or {}).get("recommended_projects", [])}
+    source = {}
+    for key in ("recommended_projects", "adaptive_fit_original_projects"):
+        for row in (prepared_projects or {}).get(key, []):
+            source.setdefault(full_title(row), []).append(row)
     affected = {item["project"] for item in audit["confirmed"]}
     detail_projects = set()
     expanded = deepcopy(incumbent)
     for i, row in enumerate(expanded.get("recommended_projects", [])):
         name = full_title(row)
-        alternative = source.get(name)
-        if not alternative:
-            continue
         visible = set(row["draft_bullets"])
-        original = set(alternative.get("draft_bullets", []))
-        if not visible <= original:
+        originals = [
+            option for option in source.get(name, [])
+            if visible <= set(option.get("draft_bullets", []))
+        ]
+        if not originals:
             continue
+        alternative = max(originals, key=lambda option: len(option["draft_bullets"]))
+        original = set(alternative["draft_bullets"])
         related = {extra for extra in original - visible
                    if any(partial_overlap(text, extra) == "enemy_navigation" for text in visible)}
         if not related or (not allow_consolidation and name not in affected):
@@ -290,21 +324,34 @@ def repair_fitted_projects(fit, *, prepared_projects, locked, render, verify, al
         decision["trials"].append(trial)
         try:
             if before is None:
-                before, _ = verify(fit)
-                if before.get("comparison_valid") is not True:
+                verification, before_jd = verify(fit)
+                if verification.get("comparison_valid") is not True:
                     raise ValueError("Incumbent canonical comparison unavailable")
+                before = verification
             candidate = render(proposal, fit["tailored_skills_used"], fit["project_header_layout_used"])
             actual = audit_fit(candidate)
             trial["audit_status"] = actual["status"]
             trial["page_count"] = candidate.get("page_count")
             if actual["status"] != "checked" or candidate.get("page_count") != 1:
                 raise ValueError("Repair did not verify uniqueness on one page")
-            verified, _ = verify(candidate)
+            verified, after_jd = verify(candidate)
             floor = assess_phase9f_approval_floor(
                 verified, generation_id=fit["generation_id"], docx_sha256=actual["document_sha256"],
             )
             if not floor["ready"]:
                 raise ValueError(floor["reason"])
+            if (verified.get("application_id") != before.get("application_id")
+                    or candidate.get("generation_id") != fit["generation_id"]
+                    or before_jd != after_jd):
+                raise ValueError("Repair did not preserve application, generation and JD identity")
+            if bonus is not None:
+                from tailoring.phase9f_native_bonus_v312b220 import preserves_native_bonus
+
+                before_bonus = bonus(before, fit, before_jd)
+                after_bonus = bonus(verified, candidate, after_jd)
+                if not preserves_native_bonus(before_bonus, after_bonus):
+                    raise ValueError("Repair native bonus floor was not verified")
+                trial["native_bonus_lanes"] = after_bonus["lanes"]
             prior = before["after_stable_analysis"]
             after = verified["after_stable_analysis"]
             comparison = compare_native_evidence(prior, after)
