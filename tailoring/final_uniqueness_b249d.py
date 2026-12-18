@@ -112,3 +112,29 @@ def audit_fit(fit):
         return audit_bytes(data)
     except (OSError, KeyError, TypeError, ValueError, BadZipFile, PackageNotFoundError) as exc:
         return {"version": VERSION, "status": "unavailable", "confirmed": [], "reason": str(exc)}
+
+def fitted_document(generation):
+    fit = generation.get("fit_result") or {}
+    if fit.get("docx_path"):
+        return fit
+    path = generation.get("docx_path") or generation.get("stored_docx_path")
+    return {**fit, "docx_path": path} if path else fit
+
+
+def receipt_policy_is_current(verification, generation):
+    """A fitted document receipt must bind the current uniqueness policy and exact bytes."""
+    fit = fitted_document(generation)
+    authority = verification.get("document_analysis") or {}
+    if not (authority or fit.get("docx_path")):
+        return True
+    audit = verification.get("b249d_uniqueness") or {}
+    digest = audit.get("document_sha256")
+    if (audit.get("version") != VERSION
+            or audit.get("status") not in {"checked", "confirmed_duplicates", "unsupported_layout_or_no_projects"}
+            or not isinstance(digest, str) or len(digest) != 64
+            or (authority and digest != authority.get("final_document_sha256"))):
+        return False
+    try:
+        return hashlib.sha256(Path(fit["docx_path"]).read_bytes()).hexdigest() == digest
+    except (OSError, KeyError, TypeError):
+        return False

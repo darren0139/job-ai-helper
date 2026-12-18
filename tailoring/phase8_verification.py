@@ -602,6 +602,8 @@ def _verification_fingerprint(
     baseline_report: dict[str, Any],
     generation_state: dict[str, Any],
     raw_jd_text: str,
+    *,
+    audited_docx_sha256: str | None = None,
 ) -> str:
     effective = get_effective_generation_sections(generation_state)
     baseline_requirements = (
@@ -635,7 +637,9 @@ def _verification_fingerprint(
     if (baseline_report.get('meta') or {}).get('document_analysis'):
         path = Path(str((generation_state.get('fit_result') or {}).get('docx_path') or ''))
         payload['document_analysis'] = baseline_report['meta']['document_analysis']
-        payload['final_document_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+        payload['final_document_sha256'] = audited_docx_sha256 or hashlib.sha256(path.read_bytes()).hexdigest()
+    elif audited_docx_sha256:
+        payload['final_document_sha256'] = audited_docx_sha256
     encoded = json.dumps(
         payload,
         sort_keys=True,
@@ -718,9 +722,13 @@ def refresh_phase8_readiness(
         from tailoring.b228_base_preservation import APPROVAL_CHECK, recorded_approval_matches
 
         approval_reasons[APPROVAL_CHECK] = recorded_approval_matches(result, generation_state)
-    if result.get("document_analysis"):
-        from tailoring.final_uniqueness_b249d import audit_path
-        audit = audit_path(Path(str(fit_result.get("docx_path") or "")), result["document_analysis"]["final_document_sha256"])
+    from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+    document_fit = fitted_document(generation_state)
+    if result.get("document_analysis") or document_fit.get("docx_path"):
+        authority = result.get("document_analysis") or {}
+        audit = audit_fit({**document_fit, "docx_sha256": authority.get("final_document_sha256")
+                           or fit_result.get("docx_sha256")})
         refreshed["b249d_uniqueness"] = audit
         approval_reasons["no_confirmed_duplicate_achievements"] = audit["status"] == "checked"
         if audit["status"] != "checked" and refreshed.get("verdict") in {"improved", "maintained"}:
@@ -748,12 +756,16 @@ def refresh_phase8_readiness(
 
 
 def document_artifact_is_current(result, generation_state):
-    authority = result.get('document_analysis')
-    if not authority:
-        return True  # Historical profile-based receipts retain their contract.
+    from tailoring.final_uniqueness_b249d import fitted_document
+
+    authority = result.get('document_analysis') or {}
+    audit = result.get('b249d_uniqueness') or {}
+    digest = authority.get('final_document_sha256') or audit.get('document_sha256')
+    if not digest and not authority:
+        return True  # Receipt policy freshness is checked separately.
     try:
-        path = Path(str((generation_state.get('fit_result') or {}).get('docx_path') or ''))
-        return hashlib.sha256(path.read_bytes()).hexdigest() == authority['final_document_sha256']
+        path = Path(str(fitted_document(generation_state).get('docx_path') or ''))
+        return hashlib.sha256(path.read_bytes()).hexdigest() == digest
     except (OSError, KeyError, TypeError):
         return False
 
@@ -1011,9 +1023,12 @@ def build_phase8_verification(
         "score_not_lower": score_delta >= 0,
     }
     uniqueness = None
-    if document_mode:
-        from tailoring.final_uniqueness_b249d import audit_path
-        uniqueness = audit_path(final_path, final_digest)
+    from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+    document_fit = fitted_document(generation_state)
+    if document_mode or document_fit.get("docx_path"):
+        uniqueness = audit_fit({**document_fit, "docx_sha256": final_digest if document_mode
+                                else fit_result.get("docx_sha256")})
         approval_readiness_reasons["no_confirmed_duplicate_achievements"] = uniqueness["status"] == "checked"
         if uniqueness["status"] != "checked" and verdict in {"improved", "maintained"}:
             verdict = "review_required"
@@ -1035,6 +1050,7 @@ def build_phase8_verification(
             baseline_report,
             generation_state,
             canonical_jd_text,
+            audited_docx_sha256=final_digest if document_mode else (uniqueness or {}).get("document_sha256"),
         ),
         "verified_generation_snapshot_fingerprint": (
             generation_snapshot_fingerprint

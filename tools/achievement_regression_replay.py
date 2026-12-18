@@ -197,11 +197,14 @@ def replay_private(packet):
             fit = bundle["one_page_fitting_result"]
             projects = replay_prefit(saved, locked=bool((fit.get("section_locks") or {}).get("lock_projects")))
             audit = audit_bytes(content["final_docx"])
+            require(audit["status"] == "checked" or result["fresh_approval_ready"] is False,
+                    "Production Phase 8 allowed a historical DOCX that failed uniqueness")
             results.append({
                 "case": case["case_id"], "allocation_projects": len(allocation["projects"]),
                 "prefit": projects["_v39_auto_dedupe"]["status"], "saved_docx_audit": audit["status"],
                 "saved_docx_duplicates": len(audit["confirmed"]), "saved_pages": result["saved_page_count"],
                 "claim_review_count": result["claim_review_required_count"],
+                "phase8_approval_ready": result["fresh_approval_ready"],
                 "scores": result["final"]["metrics"],
             })
     return results
