@@ -3468,6 +3468,9 @@ elif page == "Application Sessions":
         }
         if current_application_id is not None:
             st.subheader("Step 3 — Tailoring base decision")
+            # b251_source_synchronization_ui: passive preview + guarded explicit revision
+            from tailoring.source_synchronization_ui_b251 import render_source_synchronization
+            render_source_synchronization(st, application_id=int(current_application_id))
             source_comparison_report = deepcopy(persisted_application_report)
             try:
                 from tailoring.initial_analysis_explainer import load_frozen_document_report
