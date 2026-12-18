@@ -153,7 +153,37 @@ def write_phase9f_document_verification_fit(
     """Use real fixture documents in place of the external layout engine."""
     projects = fit_inputs["tailored_projects"]
     document = Document(source_docx)
-    document.add_paragraph(projects["recommended_projects"][0]["draft_bullets"][-1])
+    # The frozen ranking fixture is flat text. Locate its exact project
+    # blocks, then replace only those blocks with the fitted project slate.
+    rows = projects["recommended_projects"]
+    if not rows:
+        raise AssertionError("Expected synthetic projects")
+    paragraphs = document.paragraphs
+    spans = []
+    for row in rows:
+        title = row.get("title") or row.get("display_title")
+        original = list(row.get("bullets") or [])
+        expected = [title, *original]
+        matches = [
+            i for i in range(len(paragraphs) - len(expected) + 1)
+            if [p.text for p in paragraphs[i:i + len(expected)]] == expected
+        ]
+        if not title or not original or len(matches) != 1:
+            raise AssertionError("Cannot locate exact synthetic project block")
+        spans.append((matches[0], matches[0] + len(expected)))
+    start, end = spans[0][0], spans[-1][1]
+    if any(a[1] != b[0] for a, b in zip(spans, spans[1:])):
+        raise AssertionError("Synthetic project blocks are not contiguous")
+    anchor = paragraphs[start]
+    anchor.insert_paragraph_before("Projects")
+    for row in rows:
+        anchor.insert_paragraph_before(row.get("display_title") or row["title"])
+        for bullet in row["draft_bullets"]:
+            anchor.insert_paragraph_before(bullet, style="List Bullet")
+    anchor.insert_paragraph_before("Skills")
+    for paragraph in paragraphs[start:end]:
+        element = paragraph._element
+        element.getparent().remove(element)
     document.save(output_docx)
     output_pdf.write_bytes(one_page_pdf_bytes(
         "\n".join(paragraph.text for paragraph in document.paragraphs)
