@@ -35,10 +35,9 @@ def _key(value: Any) -> str:
 
 def full_pool_skill_identity(label: str) -> str:
     """Extend the saved ranking's aliases for the opt-in fitting policy."""
-    from tailoring.stable_tailoring_ranking import _normalise_skill_key
+    from tailoring.technology_display import display_key, skill_identity
 
-    key = _normalise_skill_key(label)
-    return "github actions" if key == "github actions ci" else key
+    return skill_identity("Kubernetes" if display_key(label) == "kubernetes deployment" else label)
 
 
 def _ranking(skills: dict[str, Any], *, allow_duplicates: bool = False) -> list[dict[str, Any]]:
@@ -265,4 +264,6 @@ def apply_adaptive_skill_selection(
                     else not (r.get("required_match") or r.get("preferred_match")))
             ],
         })
-    return out
+    from tailoring.technology_display import skills_payload
+
+    return skills_payload(out)

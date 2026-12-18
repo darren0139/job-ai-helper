@@ -227,7 +227,9 @@ class FittingInputSnapshotTests(unittest.TestCase):
     def test_snapshot_carries_policy_search_and_explicit_minimum_skills(self) -> None:
         snapshot = self._prepare().fitting_input_snapshot
         invocation = snapshot["fitter_invocation"]
-        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + DEDUPE_VERSION + "+" + LEAD_VERSION)
+        from tailoring.technology_display import VERSION as DISPLAY_VERSION
+
+        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + DEDUPE_VERSION + "+" + LEAD_VERSION + "+" + DISPLAY_VERSION)
         self.assertEqual(
             snapshot["fitting_search_algorithm_version"],
             PHASE6C_SEARCH_ALGORITHM_VERSION,

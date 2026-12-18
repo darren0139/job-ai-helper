@@ -3774,7 +3774,11 @@ def prepare_fitting_input_snapshot(
         if tailored_projects
         else None
     )
+    from tailoring.technology_display import VERSION as technology_display_version, skills_payload
+
     working_skills = deepcopy(tailored_skills) if tailored_skills else None
+    if not lock_skills:
+        working_skills = skills_payload(working_skills)
     from resume_builder.paired_witness_fitting_p3c2d1b import preparation_guard, preparation_report, cap_project_pair_aware, scoped_requirements
     from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
     from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
@@ -3877,7 +3881,7 @@ def prepare_fitting_input_snapshot(
             "requested_project_header_layout": requested_project_header_layout,
             "project_metadata_style": active_project_metadata_style,
         },
-        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version,
+        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version + "+" + technology_display_version,
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -4020,7 +4024,10 @@ def generate_tailored_resume_copy_fit_one_page(
 
     source_signature = preparation.source_signature
     fitting_input_snapshot = preparation.fitting_input_snapshot
+    from tailoring.technology_display import VERSION as technology_display_version
+
     render_layout_options = {
+        "technology_display_policy": technology_display_version,
         "max_projects": effective_max_projects,
         "max_bullets_per_project": effective_max_bullets,
         "spacing_mode": spacing_mode,
@@ -4155,6 +4162,11 @@ def generate_tailored_resume_copy_fit_one_page(
     ) -> dict[str, Any]:
         projects_state = specification.get("projects")
         skills_state = specification.get("skills")
+        if not lock_policy["lock_skills"]:
+            from tailoring.technology_display import skills_payload
+
+            skills_state = skills_payload(skills_state)
+            specification = {**specification, "skills": skills_state}
         margin_profile = _normalise_margin_profile(
             specification.get("margin_profile") or active_margin_profile
         )
@@ -5663,6 +5675,10 @@ def generate_tailored_resume_copy_fit_one_page(
             "rendered space saved against deterministic evidence loss."
         )
 
+    if not lock_policy["lock_skills"]:
+        from tailoring.technology_display import skills_payload
+
+        best_skills = skills_payload(best_skills)
     remaining_quality_loss = sum(
         _skill_reduction_quality_loss(change)
         if str(change.get("section", "projects")) == "skills"

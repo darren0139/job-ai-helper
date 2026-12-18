@@ -56,7 +56,9 @@ def _skill_variant(skills, item=None, removed=None, compact=False):
             a, b = names["Programming"], names["Web & App"]
             lines[a] = {"category": "Languages & Frontend", "items": [*lines[a]["items"], *lines[b]["items"]]}
             del lines[b]
-    out["skill_lines"] = lines
+    from tailoring.technology_display import skill_lines
+
+    out["skill_lines"] = skill_lines(lines)
     if item:
         # Keep existing ranked records for prior visible claims, while attaching
         # the fresh source ranking for a newly displayed skill.

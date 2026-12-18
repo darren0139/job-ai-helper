@@ -731,6 +731,13 @@ def refresh_phase8_readiness(
                            or fit_result.get("docx_sha256")})
         refreshed["b249d_uniqueness"] = audit
         approval_reasons["no_confirmed_duplicate_achievements"] = audit["status"] == "checked"
+        from tailoring.technology_display import audit_docx_display, enforce_display_uniqueness
+
+        if enforce_display_uniqueness(fit_result):
+            display = audit_docx_display(document_fit["docx_path"], fit_result,
+                                         expected_sha256=audit["document_sha256"]) if audit.get("document_sha256") else None
+            refreshed["technology_display_audit"] = display
+            approval_reasons["no_duplicate_canonical_skills"] = bool(display is not None and not display["duplicates"])
         if audit["status"] != "checked" and refreshed.get("verdict") in {"improved", "maintained"}:
             refreshed["verdict"] = "review_required"
             refreshed["verdict_message"] = "Project uniqueness audit failed or requires review before approval."
@@ -1023,12 +1030,20 @@ def build_phase8_verification(
         "score_not_lower": score_delta >= 0,
     }
     uniqueness = None
+    technology_display = None
     from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
 
     document_fit = fitted_document(generation_state)
     if document_mode or document_fit.get("docx_path"):
         uniqueness = audit_fit({**document_fit, "docx_sha256": final_digest if document_mode
                                 else fit_result.get("docx_sha256")})
+        if uniqueness.get("document_sha256"):
+            from tailoring.technology_display import audit_docx_display, enforce_display_uniqueness
+
+            technology_display = audit_docx_display(document_fit["docx_path"], fit_result,
+                                                     expected_sha256=uniqueness["document_sha256"])
+            if enforce_display_uniqueness(fit_result):
+                approval_readiness_reasons["no_duplicate_canonical_skills"] = not technology_display["duplicates"]
         approval_readiness_reasons["no_confirmed_duplicate_achievements"] = uniqueness["status"] == "checked"
         if uniqueness["status"] != "checked" and verdict in {"improved", "maintained"}:
             verdict = "review_required"
@@ -1042,6 +1057,7 @@ def build_phase8_verification(
         "phase8_version": PHASE8_VERIFICATION_VERSION,
         "document_analysis": document_authority,
         "b249d_uniqueness": uniqueness,
+        "technology_display_audit": technology_display,
         "b237a_document_parity": document_parity,
         "selected_base_analysis": selected_base,
         "selected_base_job_match_ab": selected_base_job_match_ab,

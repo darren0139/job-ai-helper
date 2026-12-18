@@ -379,5 +379,78 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(consolidation_credit({"recommended_projects": [candidate]}), 1)
 
 
+
+class TechnologyDisplayTests(unittest.TestCase):
+    def test_project_header_normalises_only_scoped_supported_aliases(self):
+        from resume_builder.project_header_format import format_project_metadata
+
+        raw = {"title": "Terrain Lab", "resume_header_tools": [
+            "C++", "Custom Engine", "React", "Postgres", "PostgreSQL", "GitHub Actions (CI)",
+            "Custom Physics Engine",
+        ], "canonical_tools": ["Custom Game Engine", "Python"],
+            "resume_header_context": ["Team of 3"]}
+        original = deepcopy(raw)
+        self.assertEqual(format_project_metadata(raw),
+                         "C++, Custom Game Engine, React, PostgreSQL, GitHub Actions, Custom Physics Engine | Team of 3")
+        self.assertEqual(raw, original)
+        self.assertEqual(format_project_metadata({"title": "Parser", "resume_header_tools": ["Custom Engine"]}),
+                         "Custom Engine")
+        ambiguous = {**raw, "canonical_tools": ["Custom Engine", "Custom Game Engine"]}
+        self.assertIn("Custom Engine,", format_project_metadata(ambiguous))
+        split = {**raw, "resume_header_tools": ["Custom Game Engine", "C++"],
+                 "resume_header_context": ["Custom Engine", "Internal prototype", "Team of 3"]}
+        self.assertEqual(format_project_metadata(split),
+                         "Custom Game Engine, C++ | Internal prototype | Team of 3")
+        self.assertIn("| Custom Engine |", format_project_metadata(
+            {**split, "canonical_tools": ["Custom Engine", "Custom Game Engine"]}))
+
+    def test_skill_display_is_idempotent_and_preserves_capabilities_and_rank_data(self):
+        from tailoring.technology_display import skills_payload
+
+        source = {"skill_lines": [
+            {"category": "Game & Engine", "items": ["C#", "Unity Engine", "FMOD"]},
+            {"category": "Tools", "items": ["GitHub Actions (CI)", "CI/CD", "K8s", "Docker", "Spring Boot"]},
+            {"category": "Backend & Database", "items": ["Postgres", "PostgreSQL", "SQLite", "Supabase"]},
+            {"category": "Programming", "items": ["C", "C++", "Python", "Java", "Kubernetes deployment"]},
+            {"category": "Web & App", "items": ["Full-stack development", "GitHub Actions"]},
+        ], "deterministic_skill_ranking": [{"skill": "Kubernetes deployment", "source": "evidence_library.skill"}]}
+        result = skills_payload(source)
+        self.assertEqual(skills_payload(result), result)
+        groups = {row["category"]: set(row["items"]) for row in result["skill_lines"]}
+        self.assertEqual(groups["Programming"], {"C#", "C", "C++", "Python", "Java"})
+        self.assertEqual(groups["Backend & Database"], {"PostgreSQL", "SQLite", "Supabase", "Spring Boot"})
+        self.assertEqual(groups["Game & Engine"], {"Unity Engine", "FMOD"})
+        self.assertEqual(groups["DevOps & Tools"], {"K8s", "Docker"})
+        self.assertEqual(groups["Tools"], {"GitHub Actions", "CI/CD"})
+        self.assertEqual(groups["Web & App"], {"Full-stack development"})
+        self.assertIs(result["deterministic_skill_ranking"], source["deterministic_skill_ranking"])
+        self.assertEqual({row["category"]: set(row["items"]) for row in
+                          skills_payload({**source, "skill_lines": list(reversed(source["skill_lines"]))})["skill_lines"]},
+                         groups)
+
+    def test_readback_compares_selected_skills_even_when_project_metadata_exists(self):
+        from tailoring.technology_display import audit_docx_display
+
+        project = {"title": "Archive", "resume_header_tools": ["PostgreSQL"]}
+        fit = {"tailored_projects_used": {"recommended_projects": [project]},
+               "tailored_skills_used": {"skill_lines": [{"category": "Backend & Database", "items": ["PostgreSQL"]}]}}
+        with TemporaryDirectory() as raw:
+            path = Path(raw) / "fit.docx"
+            doc = Document()
+            for line in ("Projects", "Archive", "PostgreSQL", "Skills",
+                         "Backend & Database: PostgreSQL, Postgres", "Tools: Unknown Tool"):
+                doc.add_paragraph(line)
+            doc.save(path)
+            digest = sha256(path.read_bytes()).hexdigest()
+            audit = audit_docx_display(path, fit, expected_sha256=digest)
+            self.assertEqual(audit["duplicates"], ["Postgres"])
+            self.assertEqual(audit["skills_outside_selected_payload"], ["Unknown Tool"])
+            self.assertTrue(audit["project_metadata"][0]["found_in_document"])
+            doc.add_paragraph("Edited")
+            doc.save(path)
+            with self.assertRaisesRegex(ValueError, "changed"):
+                audit_docx_display(path, fit, expected_sha256=digest)
+
+
 if __name__ == "__main__":
     unittest.main()

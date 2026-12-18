@@ -1266,9 +1266,12 @@ def build_phase9f_normal_fit_input_fingerprint(
     from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
     from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
+    from tailoring.technology_display import VERSION as technology_display_version
+
     return fingerprint_value(
         {
             "achievement_uniqueness": [uniqueness_version, dedupe_version, lead_version],
+            "technology_display_policy": technology_display_version,
             "lifecycle_version": PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
             "generation_input_fingerprint": lifecycle.get(
                 "generation_input_fingerprint"
@@ -4273,6 +4276,10 @@ def run_phase9f_normal_fit(
         def render_exact_slate(alternative_projects, alternative_skills, header_layout):
             if header_layout != prepared_input.active_project_header_layout:
                 raise ValueError("b246_project_header_layout_locked")
+            if not fitter_payload["lock_skills"]:
+                from tailoring.technology_display import skills_payload
+
+                alternative_skills = skills_payload(alternative_skills)
             payload = deepcopy(fitter_payload)
             payload.update(tailored_projects=deepcopy(alternative_projects),
                            tailored_skills=deepcopy(alternative_skills),

@@ -10155,11 +10155,13 @@ elif page == "Profile & Evidence":
         skills_text = st.text_input(
             "Supported skills, comma-separated",
             placeholder="Example: Python, Streamlit, RAG, prompt engineering",
+            help="Capabilities and skills you can support with this evidence. They can inform the Skills section.",
         )
 
         tools_text = st.text_input(
             "Tools/technologies, comma-separated",
             placeholder="Example: OpenAI API, SQLite, ChromaDB",
+            help="Technologies you used. The optional header field selects the names displayed in the project header.",
         )
 
         impact = st.text_area(
@@ -10509,12 +10511,14 @@ elif page == "Profile & Evidence":
                             "Supported skills, comma-separated",
                             value=", ".join(item.get("skills", [])),
                             key=f"edit_skills_{item['id']}",
+                            help="Capabilities and skills supported by this evidence, including skills useful in the Skills section.",
                         )
 
                         edited_tools = st.text_input(
                             "Tools/technologies, comma-separated",
                             value=", ".join(item.get("tools", [])),
                             key=f"edit_tools_{item['id']}",
+                            help="Technologies you used. The header field controls the compact project display.",
                         )
 
                         edited_impact = st.text_area(

@@ -2803,6 +2803,11 @@ def _collect_supported_skill_candidates(
 def _skill_category(skill: str, hints: list[str]) -> str:
     key = _normalise_skill_key(skill)
     hint_text = " ".join(_normalise_key(value) for value in hints)
+    from tailoring.technology_display import intrinsic_category
+
+    intrinsic = intrinsic_category(skill)
+    if intrinsic:
+        return intrinsic
 
     if key in _GAME_ENGINE_HINTS or any(term in key for term in ("game ", "gameplay", "unity", "unreal", "fmod")):
         return "Game & Engine"
