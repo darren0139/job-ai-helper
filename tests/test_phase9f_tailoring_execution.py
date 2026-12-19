@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 import copy
 import hashlib
 import json
@@ -161,7 +162,7 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
     def _source_bundle(self) -> dict:
         source_docx = self.root / "source.docx"
         if not source_docx.exists():
-            source_docx.write_bytes(b"phase9f-f-source-docx")
+            Document().save(source_docx)
         artifact_bytes = source_docx.read_bytes()
         return {
             "artifacts": [
@@ -1633,8 +1634,8 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         application_id = state["application_id"]
         self._add_evidence(1)
         source_docx = self.root / "source.docx"
-        original_bytes = b"phase9f-f-source-docx"
-        source_docx.write_bytes(original_bytes)
+        Document().save(source_docx)
+        original_bytes = source_docx.read_bytes()
         project_calls: list[dict] = []
         skill_calls: list[dict] = []
         fit_calls: list[dict] = []

@@ -28,6 +28,68 @@ class LiveJoint(unittest.TestCase):
                               campaign=campaign or self.campaign,**kwargs)
     def test_adopt_exact_artifact_and_snapshot(self):
         fit,r=self.run_joint();self.assertEqual(fit,self.challenger);self.assertTrue(r['adopted']);self.assertEqual(self.base['fitting_input_fingerprint'],'base')
+    def test_adopted_candidate_gets_a_second_pass_with_requested_density(self):
+        from unittest.mock import patch
+
+        enriched = {**self.fit("restored"), "page_density_mode": "maximize"}
+        restored_modes = []
+
+        def restore_render(projects, skills, header, mode):
+            restored_modes.append(mode)
+            return enriched
+
+        def restoration_campaign(**kwargs):
+            self.assertEqual(kwargs["incumbent_fit"]["docx_path"], self.challenger["docx_path"])
+            self.assertTrue(kwargs["settings"]["final_density_restoration"])
+            self.assertIsNone(kwargs["settings"]["joint_checkpoint"])
+            restored = kwargs["render"]({}, {}, "stacked")
+            return {"status": "review_available", "incumbent_rank": [40], "best_feasible": {
+                "status": "verified_feasible", "rank": [40, 1],
+                "normal_fit_comparison": {"status": "equivalent"},
+                "score_neutral_quality_improvement": True,
+                "selected_base_comparison": {"status": "improved"},
+                "final_approval_floor": {"ready": True},
+                **{k: restored[k] for k in ("docx_path", "pdf_path")},
+                "docx_sha256": sha256(Path(restored["docx_path"]).read_bytes()).hexdigest(),
+                "pdf_sha256": sha256(Path(restored["pdf_path"]).read_bytes()).hexdigest(),
+            }}
+
+        with patch("tailoring.joint_gap_campaign_b228d5.review", side_effect=restoration_campaign):
+            fit, receipt = self.run_joint(settings={**self.settings, "page_density_mode": "maximize",
+                                                    "joint_source_pool": {"base_sha256": "source"}},
+                                          restore_render=restore_render)
+        self.assertEqual(fit, enriched)
+        self.assertEqual(restored_modes, ["maximize"])
+        self.assertEqual(receipt["adopted_docx_sha256"], sha256(Path(fit["docx_path"]).read_bytes()).hexdigest())
+        self.assertEqual(receipt["final_restoration"]["effective_render_mode"], "maximize")
+
+    def test_intentionally_disabled_density_keeps_exact_joint_document(self):
+        def unexpected(*args):
+            self.fail("Disabled density must not render again")
+
+        fit, receipt = self.run_joint(settings={**self.settings, "page_density_mode": "none"},
+                                      restore_render=unexpected)
+        self.assertEqual(fit, self.challenger)
+        self.assertEqual(receipt["final_restoration"]["reason"], "density_disabled")
+        self.assertEqual(receipt["final_restoration"]["render_requests"], 0)
+
+    def test_verified_historical_incumbent_can_receive_a_missing_density_pass(self):
+        from unittest.mock import patch
+
+        self.base["page_density_mode"] = "none"
+        enriched = {**self.fit("historic-restored"), "page_density_mode": "maximize"}
+        digest = sha256(Path(enriched["docx_path"]).read_bytes()).hexdigest()
+        restored = {"adopted": True, "reason": "verified", "adopted_docx_sha256": digest,
+                    "adopted_pdf_sha256": sha256(Path(enriched["pdf_path"]).read_bytes()).hexdigest()}
+        with patch("tailoring.b228_live_joint.restore_live_joint_winner",
+                   return_value=(enriched, restored)) as replay:
+            fit, receipt = self.run_joint(
+                lambda **kwargs: {"status": "hold_incumbent"},
+                settings={**self.settings, "page_density_mode": "maximize"}, restore_render=self.render)
+        self.assertEqual(replay.call_args.kwargs["incumbent_fit"], self.base)
+        self.assertEqual(fit, enriched)
+        self.assertEqual(receipt["adopted_docx_sha256"], digest)
+
     def test_fast_and_locked_never_render(self):
         for kw in ({'effort':'fast'},{'settings':{'allow_skills_compaction':True,'lock_skills':True}}):
             f,r=self.run_joint(**kw);self.assertEqual(f,self.base);self.assertFalse(r['adopted'])

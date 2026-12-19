@@ -188,12 +188,15 @@ def build_tailoring_input_fingerprint(
     phase9e_binding: dict[str, Any] | None = None,
 ) -> str:
     """Fingerprint every input that can alter Projects or Skills generation."""
+    from tailoring.same_work_admission_b249a import VERSION as achievement_policy
+
     stable_analysis = report.get("stable_analysis", {}) or {}
     approved = approved_generation or {}
     effective = get_effective_generation_sections(approved)
     payload = {
         "fingerprint_version": TAILORING_FINGERPRINT_VERSION,
         "generator_contract_version": "phase7-projects-skills-cache-v3",
+        **({"project_achievement_policy": achievement_policy} if not lock_projects else {}),
         "generation_kind": generation_kind,
         "model_id": model_id,
         "analysis_cache_fingerprint": (

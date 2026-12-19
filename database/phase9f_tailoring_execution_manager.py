@@ -1216,7 +1216,8 @@ def _canonical_fit_settings(settings: dict[str, Any] | None) -> dict[str, Any]:
     if screening not in ("shortlist", "complete"):
         raise Phase9FFExecutionError("Unsupported joint evidence screening mode.",
                                       code="joint_screening_mode_invalid", stage="fitting")
-    complete = screening == "complete" or joint_effort in ("extended", "custom")
+    complete = (screening == "complete" or joint_effort in ("extended", "custom")
+                or result.get("adaptive_skills_mode") == "full_pool_optimized")
     custom_limit = source.get("joint_custom_render_limit")
     try:
         initial, maximum, elapsed = joint_budget(joint_effort, complete=complete, custom_limit=custom_limit)
@@ -1261,8 +1262,16 @@ def build_phase9f_normal_fit_input_fingerprint(
     ),
 ) -> str:
     """Build the pre-run normal-fit identity, including render and search policy."""
+    from tailoring.final_uniqueness_b249d import VERSION as uniqueness_version
+    from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
+    from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
+
+    from tailoring.technology_display import VERSION as technology_display_version
+
     return fingerprint_value(
         {
+            "achievement_uniqueness": [uniqueness_version, dedupe_version, lead_version],
+            "technology_display_policy": technology_display_version,
             "lifecycle_version": PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
             "generation_input_fingerprint": lifecycle.get(
                 "generation_input_fingerprint"
@@ -2305,6 +2314,10 @@ def _prepare_normal_generation(
     fingerprint_settings["phase9f_f_project_bullet_source_policy"] = (
         "phase9f-combined-project-bullet-sources-v2.7"
     )
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    if NATIVE_POLICY_ACTIVE:
+        from tailoring.technical_evidence_linking_p3c2c1 import VERSION as technical_linking_version
+        fingerprint_settings["phase9f_f_technical_evidence_linking_policy"] = technical_linking_version
     fingerprint_settings["phase9f_f_evidence_pool"] = {
         key: deepcopy(evidence_pool[key])
         for key in (
@@ -3558,9 +3571,18 @@ def create_application_jd_rephrase_batch_generation(
         "cache_status": "application_jd_rephrase_batch_generation_created",
     }
 
+def _current_unique_fit(fit):
+    from tailoring.final_uniqueness_b249d import audit_fit
+
+    saved = (fit.get("achievement_uniqueness") or {}).get("actual") or {}
+    return saved.get("status") == "checked" and saved == audit_fit(fit)
+
+
 def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
     """Reuse one frozen native baseline for all actual DOCX trial verifications."""
     baseline = contract = None
+    from tailoring.performance_b238_b241 import ExactVerificationMemo
+    memo = ExactVerificationMemo()
 
     def verify(fit):
         nonlocal baseline, contract
@@ -3574,11 +3596,12 @@ def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
                     source_artifact=artifact,
                 )
             baseline = resolved
-        return _verify_fit_against_frozen_source(
-            baseline=baseline, contract=contract, artifact=artifact,
-            generation={**target, "projects": projects, "skills": skills, "fit_result": fit},
-        )
+        generation = {**target, "projects": projects, "skills": skills, "fit_result": fit}
+        return memo.verify(baseline, contract, artifact, generation,
+            lambda: _verify_fit_against_frozen_source(
+                baseline=baseline, contract=contract, artifact=artifact, generation=generation))
 
+    verify.b238_stats = memo.stats
     return verify
 
 
@@ -3658,6 +3681,305 @@ def _select_normal_fit_output(*, fit, verify, target, projects, skills, artifact
                      replaced_fit_audit={key: deepcopy(fit[key]) for key in
                          ("b228_live_joint", "portfolio_quality_b14_final_audit") if key in fit})
     return retained, selection
+
+
+def _joint_layout_settings(settings):
+    effort_controls = {"joint_optimization_effort", "joint_initial_render_limit",
+                       "joint_max_render_limit", "joint_elapsed_limit_seconds",
+                       "joint_custom_render_limit", "joint_screening_mode"}
+    return {key: value for key, value in settings.items() if key not in effort_controls}
+
+
+def _optimizer_compatible_lifecycle(generation, *, requested_mode):
+    state = _normal_lifecycle_state(generation)
+    fit = state.get("fit") or {}
+    settings = _joint_layout_settings(fit.get("settings") or {})
+    if requested_mode == "full_pool_optimized" and settings.get("adaptive_skills_mode") == "preserve_supported":
+        settings["adaptive_skills_mode"] = requested_mode
+    return {**state, "fit": {**fit, "settings": settings}}
+
+
+def _compatible_warm_start(*, execution, target, projects, skills, settings, artifact, verify, diagnostics=None):
+    """Authenticate prior same-application evidence before building a new fit."""
+    from shutil import copyfile
+
+    from database.tailoring_verification_manager import get_latest_tailoring_verification
+    from resume_builder.docx_projects_skills_replacer import (
+        TAILORED_RESUME_DIR, convert_docx_to_pdf_if_possible, count_pdf_pages,
+    )
+    from resume_builder.pdf_layout_geometry import measure_resume_layout
+    from tailoring.b228_base_preservation import assess_normal_candidate, compare_native_evidence, recorded_approval_matches
+    from tailoring.optimizer_quality_b233 import compatible_draft_reasons, compatible_search_policy_revision
+
+    from tailoring.project_narrative_b239b import authenticated_quality, component_floors
+    quality_mode = settings.get('adaptive_skills_mode') == 'full_pool_optimized' and settings.get('allow_bullet_fusion') is True
+    def note(candidate, reasons):
+        if diagnostics is not None:
+            diagnostics.append({'generation_id':str(candidate.get('generation_id')), 'reasons':list(reasons)})
+    app_id = int(target["application_id"])
+    current = {**target, "projects": projects, "skills": skills}
+    current["generation_settings"] = {**(target.get("generation_settings") or {}),
+        "phase9f_f_normal_lifecycle": {**_normal_lifecycle_state(target),
+                                      "fit": {"status": "completed", "settings": settings}}}
+    prior = []
+    for candidate in list_tailoring_generations(app_id):
+        # Old drafts remain inspectable; no silent warm reuse across format policies.
+        format_audit = (candidate.get("fit_result") or {}).get("b246_format_fidelity") or {}
+        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+        if format_audit.get("version") != source_format_version or format_audit.get("status") != "passed":
+            note(candidate,["b246_format_revalidation_required"])
+            continue
+        reasons = compatible_draft_reasons(
+            candidate, current,
+            context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
+            lifecycle=lambda row: _optimizer_compatible_lifecycle(
+                row, requested_mode=settings.get("adaptive_skills_mode")
+            ),
+        )
+        # A known search-version change alone can be retried as a new
+        # document candidate. All context, source ranking, exact old receipt,
+        # DOCX hash, native rerender, and current verification checks remain.
+        if quality_mode and reasons == ['fit_setting:joint_optimization_policy']:
+            previous_settings = (_optimizer_compatible_lifecycle(candidate, requested_mode=settings.get('adaptive_skills_mode')).get('fit') or {}).get('settings') or {}
+            if compatible_search_policy_revision(previous_settings.get('joint_optimization_policy'),settings.get('joint_optimization_policy')):
+                note(candidate,['b239b2_search_revision_reverification_required'])
+                reasons=[]
+        if reasons:
+            note(candidate,reasons)
+            print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
+            continue
+        receipt = get_latest_tailoring_verification(app_id, candidate["generation_id"], read_only=True)
+        if not receipt or receipt.get("approval_ready") is not True or not recorded_approval_matches(receipt, candidate):
+            note(candidate,["approval_receipt_missing_or_not_current"])
+            print("[B2.33] Warm start rejected", str(candidate.get("generation_id"))[:8], "approval_receipt_missing_or_not_current", flush=True)
+            continue
+        from tailoring.final_uniqueness_b249d import audit_fit
+
+        if audit_fit(candidate.get("fit_result") or {})["status"] != "checked":
+            note(candidate, ["current_achievement_uniqueness_requires_review"])
+            continue
+        decision = receipt["b228_base_preservation"]
+        if decision.get("base_docx_sha256") == artifact["sha256"]:
+            q = authenticated_quality(candidate.get('fit_result') or {}, decision.get('candidate_docx_sha256'),
+                                      marginal_analysis=receipt.get("after_stable_analysis") or {}) if quality_mode else None
+            prior.append((decision["after_score"], q if q is not None else (-999,)*5, candidate["generation_id"], candidate, receipt))
+        else:
+            note(candidate,['base_docx_sha256'])
+
+    for _, _, source_id, candidate, receipt in sorted(prior, key=lambda item: item[:3], reverse=True):
+        previous = deepcopy(candidate["fit_result"])
+        copied = []
+        try:
+            TAILORED_RESUME_DIR.mkdir(parents=True, exist_ok=True)
+            destination = TAILORED_RESUME_DIR / f"app_{app_id}_warm_{uuid.uuid4().hex}.docx"
+            copied.append(destination)
+            copyfile(previous["docx_path"], destination)
+            if hashlib.sha256(destination.read_bytes()).hexdigest() != receipt["document_analysis"]["final_document_sha256"]:
+                raise ValueError("Warm-start source changed after receipt authentication")
+            if (not previous.get("fitting_input_fingerprint") or
+                    (previous.get("fitting_input_snapshot") or {}).get("fitting_input_fingerprint") != previous["fitting_input_fingerprint"]):
+                raise ValueError("Warm-start fitting snapshot is unavailable")
+            pdf = convert_docx_to_pdf_if_possible(destination)
+            if pdf is None:
+                raise ValueError("Warm-start document could not be rendered")
+            copied.append(pdf)
+            if count_pdf_pages(pdf) != 1:
+                raise ValueError("Warm-start document no longer fits one page")
+            previous.update(docx_path=str(destination), pdf_path=str(pdf))
+            categories = [line["category"] for line in previous["tailored_skills_used"]["skill_lines"]]
+            previous["layout_geometry"] = measure_resume_layout(pdf, destination, skill_categories=categories)
+            previous["generation_id"] = target["generation_id"]
+            for key in ("b228_live_joint", "b228_base_preservation", "b230_native_render_cache"):
+                previous.pop(key, None)
+            verification, raw_jd = verify(previous)
+            decision = assess_normal_candidate(
+                verification, {**current, "fit_result": previous}, raw_jd=raw_jd,
+                base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"],
+            )
+            prior_comparison = compare_native_evidence(
+                receipt.get("after_stable_analysis") or {}, verification.get("after_stable_analysis") or {},
+            )
+            components_ok = not quality_mode or not component_floors(receipt.get('after_stable_analysis') or {}, receipt.get('after_stable_analysis') or {}, verification.get('after_stable_analysis') or {})
+            if decision.get("eligible") is True and prior_comparison.get("status") in {"equivalent", "improved"} and components_ok:
+                note(candidate,['accepted_reverified'])
+                previous["optimizer_warm_start"] = {
+                    "source_generation_id": source_id, "verified_score": decision["after_score"],
+                }
+                return previous
+            note(candidate,["native_reverification_failed", str(prior_comparison.get("status")), "component_floor_passed:"+str(components_ok)])
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            note(candidate,["artifact_rejected",type(exc).__name__,str(exc)])
+            print("[B2.33] Warm start artifact rejected", str(source_id)[:8], type(exc).__name__, str(exc), flush=True)
+        for path in copied:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                pass  # An abandoned new output is not authority; never remove prior artifacts.
+    return None
+
+
+def _historical_native_page_matches(fit, *, digest, artifact):
+    """Verify page geometry using exact recorded output or a disposable render."""
+    from io import BytesIO
+    from resume_builder.docx_projects_skills_replacer import convert_docx_to_pdf_if_possible
+    from docx import Document
+    from resume_builder.source_template_fidelity_b246 import audit_rendered_headers, inspect_source
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
+
+    path = Path(fit["docx_path"])
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != digest:
+        return False
+    recorded = fit.get("b228_live_joint") or {}
+    saved_pdf = fit.get("pdf_path")
+    if saved_pdf and recorded.get("adopted_docx_sha256") == digest and recorded.get("adopted_pdf_sha256"):
+        pdf_bytes = Path(saved_pdf).read_bytes() if Path(saved_pdf).is_file() else b""
+        if hashlib.sha256(pdf_bytes).hexdigest() == recorded["adopted_pdf_sha256"]:
+            try:
+                return len(PdfReader(BytesIO(pdf_bytes)).pages) == 1
+            except PdfReadError:
+                return False
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="historical_fit_") as temporary:
+        document = Path(temporary) / f"history_{uuid.uuid4().hex}.docx"
+        document.write_bytes(content)
+        pdf = convert_docx_to_pdf_if_possible(document)
+        if pdf is None:
+            return False
+        try:
+            audit = audit_rendered_headers(
+                document, pdf, fit.get("project_header_layout_used"),
+                source=inspect_source(Document(BytesIO(artifact["artifact_bytes"]))),
+            )
+            return audit["status"] == "passed"
+        finally:
+            pdf.unlink(missing_ok=True)
+
+
+def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progress):
+    """Use the best eligible exact document without restoring search state."""
+    from database.tailoring_verification_manager import get_latest_tailoring_verification
+    from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+    from tailoring.b228_base_preservation import assess_normal_candidate, compare_native_evidence
+    from tailoring.final_uniqueness_b249d import audit_fit
+    from tailoring.historical_draft_protection_b237b import historical_draft_reasons, historical_preference
+    from tailoring.phase8_verification import build_phase8_generation_snapshot_fingerprint
+    from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus, preserves_native_bonus
+    from tailoring.phase9f_policy_transition_v312b215c import authenticate_final
+    from tailoring.project_narrative_b239b import authenticated_quality
+    from tailoring.stable_document_parity_b237a import METRICS, parity
+
+    section = execution.get("section_scope") or {}
+    if not (section.get("projects_addressable") and section.get("skills_addressable")):
+        return None
+    selected_settings = ((_normal_lifecycle_state(saved).get("fit") or {}).get("settings") or {})
+    selected_mode = selected_settings.get("adaptive_skills_mode")
+    quality_mode = selected_mode == "full_pool_optimized" and selected_settings.get("allow_bullet_fusion") is True
+    prior = []
+    for candidate in list_tailoring_generations(int(saved["application_id"])):
+        reasons = historical_draft_reasons(
+            candidate, saved,
+            context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
+            lifecycle=lambda row: _optimizer_compatible_lifecycle(row, requested_mode=selected_mode),
+        )
+        if reasons:
+            print("[B2.37b] Historical draft rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
+            continue
+        fit = candidate.get("fit_result") or {}
+        format_audit = fit.get("b246_format_fidelity") or {}
+        if format_audit.get("version") != source_format_version or format_audit.get("status") != "passed":
+            print("[B2.46] Historical draft requires format revalidation", str(candidate.get("generation_id"))[:8], flush=True)
+            continue
+        receipt = get_latest_tailoring_verification(
+            int(saved["application_id"]), str(candidate["generation_id"]), read_only=True,
+        )
+        if isinstance(receipt, dict):
+            prior.append((candidate, receipt))
+    if not prior:
+        return None
+    verifier = _normal_fit_verifier(execution=execution, artifact=artifact, target=saved,
+                                   projects=saved.get("projects") or {}, skills=saved.get("skills") or {})
+    verification, raw_jd = verifier(saved["fit_result"])
+    current = assess_normal_candidate(verification, saved, raw_jd=raw_jd,
+        base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
+    current_analysis = verification.get("after_stable_analysis") or {}
+    current_q = authenticated_quality(saved["fit_result"], current.get("candidate_docx_sha256"),
+                                      marginal_analysis=current_analysis) if quality_mode else None
+
+    def bonus(receipt, fit):
+        return phase8_native_bonus(receipt, raw_jd=raw_jd, final_path=Path(fit["docx_path"]),
+                                   selected_base_sha256=artifact["sha256"])
+
+    current_bonus = bonus(verification, saved["fit_result"])
+    retained = []
+    for candidate, receipt in prior:
+        source_id = str(candidate["generation_id"])
+        fit = candidate["fit_result"]
+        try:
+            # The prior receipt authorizes only these fitted bytes and this
+            # generation. Current selection and approval are evaluated afresh.
+            digest = hashlib.sha256(Path(fit["docx_path"]).read_bytes()).hexdigest()
+            authenticate_final(
+                generation=candidate, prior=receipt,
+                snapshot_fingerprint=build_phase8_generation_snapshot_fingerprint(candidate),
+                final_sha=digest,
+            )
+            base = receipt.get("starting_document_contract") or receipt.get("selected_base_bonus_binding") or {}
+            if base.get("selected_base_docx_sha256") != artifact["sha256"] or audit_fit(fit)["status"] != "checked":
+                continue
+            old_analysis = receipt.get("after_stable_analysis") or {}
+            if old_analysis.get("scoring_version") == current_analysis.get("scoring_version"):
+                comparison = compare_native_evidence(current_analysis, old_analysis)
+                if current.get("eligible") and comparison.get("status") not in {"equivalent", "improved"}:
+                    print("[B2.37b] Historical draft held", source_id[:8], comparison.get("reason"), flush=True)
+                    continue
+            old_verifier = _normal_fit_verifier(execution=execution, artifact=artifact, target=candidate,
+                projects=candidate.get("projects") or {}, skills=candidate.get("skills") or {})
+            fresh, fresh_jd = old_verifier(candidate["fit_result"])
+            fresh_decision = assess_normal_candidate(fresh, candidate, raw_jd=fresh_jd,
+                base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
+            fresh_analysis = fresh.get("after_stable_analysis") or {}
+            if (fresh_decision.get("candidate_docx_sha256") != digest
+                    or (old_analysis.get("scoring_version") == fresh_analysis.get("scoring_version")
+                        and parity(old_analysis, fresh_analysis)["status"] != "matched")):
+                print("[B2.37b] Historical draft held", source_id[:8], "receipt_reverification_mismatch", flush=True)
+                continue
+            display = fresh.get("technology_display_audit") or {}
+            if (display.get("document_sha256") != digest or display.get("duplicates")
+                    or display.get("category_observations")
+                    or not preserves_native_bonus(current_bonus, bonus(fresh, fit))):
+                print("[B2.37b] Historical draft held", source_id[:8], "technology_or_bonus_floor", flush=True)
+                continue
+            q = authenticated_quality(fit, digest, marginal_analysis=current_analysis) if quality_mode else None
+            reason = historical_preference(fresh_decision, current, fresh_analysis, current_analysis,
+                compare_native_evidence(current_analysis, fresh_analysis), q, current_q, quality_mode=quality_mode)
+            if reason.startswith("retain_"):
+                retained.append((candidate, digest, tuple(fresh_analysis[k] for k in METRICS),
+                                 q if q is not None else (-999,)*5, reason))
+            else:
+                print("[B2.37b] Historical draft held", source_id[:8], reason, flush=True)
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            print("[B2.37b] Historical draft held", source_id[:8], type(exc).__name__, str(exc), flush=True)
+    for candidate, digest, _, _, reason in sorted(
+            retained, key=lambda item: (item[2], item[3], str(item[0]["generation_id"])), reverse=True):
+        try:
+            if not _historical_native_page_matches(candidate["fit_result"], digest=digest, artifact=artifact):
+                continue
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            print("[B2.37b] Historical page proof unavailable", type(exc).__name__, str(exc), flush=True)
+            continue
+        message = ("B2.37b: retained freshly reverified compatible draft " + str(candidate["generation_id"])[:8]
+                   + " (" + reason + "; new draft " + str(saved["generation_id"])[:8] + " saved for review).")
+        print(message, flush=True)
+        if joint_progress is not None:
+            try:
+                joint_progress(message)
+            except Exception:
+                pass
+        return candidate
+    return None
 
 
 def run_phase9f_normal_fit(
@@ -3768,7 +4090,12 @@ def run_phase9f_normal_fit(
     if native_selection_enabled:
         from tailoring.b228_base_preservation import VERSION as base_preservation_version
 
-        v312b11_effective_render_policy += "+" + base_preservation_version
+        from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
+
+        v312b11_effective_render_policy += "+" + base_preservation_version + "+" + dedupe_version + "+optimizer-recovery-v1+b233-evidence-first-v1+b234-native-consolidation-v1+b235-canonical-achievement-v1+b236-project-narrative-v1+b236a-narrative-car-v1+b239b-general-project-narrative-v1+b239b1-quality-preservation-v1+b239b2-compact-narrative-v1"
+    if native_selection_enabled:
+        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+        v312b11_effective_render_policy += "+" + source_format_version + "+p3c2d1b-native-reduction-protection-v1"
     fit_input_fingerprint = build_phase9f_normal_fit_input_fingerprint(
         lifecycle=lifecycle,
         projects=projects,
@@ -3785,12 +4112,20 @@ def run_phase9f_normal_fit(
             not isinstance((generation.get("fit_result") or {}).get("v310_lead_intro"), dict)
             and not (generation.get("fit_result") or {}).get("retained_selected_base")):
         prior_fit = {}  # Preserve old file; the existing branch creates a new fitted draft.
+    prior_campaign = (((generation.get("fit_result") or {}).get("b228_live_joint") or {}).get("campaign") or {})
+    resume_requested = (
+        native_selection_enabled and canonical_fit.get("joint_screening_mode") == "complete"
+        and prior_campaign.get("stop_reason") in {"render_budget_exhausted", "elapsed_time_budget_exhausted"}
+        and (prior_campaign.get("unexplored_shortlist_count") or 0) > 0
+    )
     if (
-        prior_fit.get("status") == "completed"
+        not resume_requested
+        and prior_fit.get("status") == "completed"
         and prior_fit.get("input_fingerprint") == fit_input_fingerprint
         and prior_fit.get("render_policy_version")
         == v312b11_effective_render_policy
         and isinstance(generation.get("fit_result"), dict)
+        and (not native_selection_enabled or _current_unique_fit(generation["fit_result"]))
     ):
         return {
             "execution": execution,
@@ -3800,7 +4135,7 @@ def run_phase9f_normal_fit(
         }
 
     target = generation
-    if isinstance(generation.get("fit_result"), dict):
+    if generation.get("status") == "approved" or isinstance(generation.get("fit_result"), dict):
         target = restore_tailoring_generation_as_draft(
             application_id=int(application_id),
             source_generation_id=str(generation["generation_id"]),
@@ -3854,7 +4189,11 @@ def run_phase9f_normal_fit(
         confirmation=prepared["confirmation"],
         expected_identity=execution.get("source_artifact") or {},
     )
+    from resume_builder.native_render_cache_b230 import begin_render_cache, end_render_cache
     source_path, temporary = _materialise_exact_source_docx(artifact)
+    native_render_cache, native_render_cache_token = begin_render_cache(
+        application_id, enabled=native_selection_enabled,
+    )
     try:
         generation_values = lifecycle.get("settings") or {}
         fit_max_bullets = resolve_effective_fitting_bullet_ceiling(
@@ -3870,9 +4209,29 @@ def run_phase9f_normal_fit(
                     if isinstance(project, dict)
                 ],
             )
+        fitter_projects = deepcopy(projects)
+        base_witness_protection = []
+        if (native_selection_enabled and canonical_fit.get("adaptive_skills_mode") == "full_pool_optimized"
+                and (execution.get("section_scope") or {}).get("projects_addressable")
+                and canonical_fit.get("adaptive_projects_mode") != "manual"
+                and not target_settings.get("jd_rephrase_preview")):
+            from tailoring.optimizer_quality_b233 import protect_base_witnesses
+            resolved = _prepare_frozen_phase8_context(execution)["baseline_report"]
+            if not (resolved.get("meta") or {}).get("document_analysis"):
+                from tailoring.phase9f_v364_document_reverify import build_frozen_selected_base_document_report
+                resolved, _ = build_frozen_selected_base_document_report(
+                    baseline_report=resolved, jd_text=str(resolved.get("raw_jd_text") or ""), source_artifact=artifact,
+                )
+            from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+            if NATIVE_POLICY_ACTIVE:
+                from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
+                fitter_projects = refresh_projects(fitter_projects, resolved.get("stable_analysis") or {})
+            fitter_projects, base_witness_protection = protect_base_witnesses(
+                fitter_projects, resolved.get("stable_analysis") or {},
+            )
         prepared_input = prepare_fitting_input_snapshot(
             saved_resume_docx_path=source_path,
-            tailored_projects=deepcopy(projects),
+            tailored_projects=deepcopy(fitter_projects),
             tailored_skills=deepcopy(skills),
             max_projects=int(generation_values.get("max_projects") or 1),
             max_bullets_per_project=fit_max_bullets,
@@ -3936,7 +4295,7 @@ def run_phase9f_normal_fit(
         )
         fitter_payload = {
             "saved_resume_docx_path": source_path,
-            "tailored_projects": deepcopy(projects),
+            "tailored_projects": deepcopy(fitter_projects),
             "tailored_skills": deepcopy(skills),
             "application_id": int(application_id),
             "max_projects": int(generation_values.get("max_projects") or 1),
@@ -3966,25 +4325,94 @@ def run_phase9f_normal_fit(
         verify_normal_fit = _normal_fit_verifier(
             execution=execution, artifact=artifact, target=target, projects=projects, skills=skills,
         )
+        def render_exact_slate(alternative_projects, alternative_skills, header_layout, density_mode="none"):
+            if header_layout != prepared_input.active_project_header_layout:
+                raise ValueError("b246_project_header_layout_locked")
+            if not fitter_payload["lock_skills"]:
+                from tailoring.technology_display import skills_payload
+
+                alternative_skills = skills_payload(alternative_skills)
+            payload = deepcopy(fitter_payload)
+            payload.update(tailored_projects=deepcopy(alternative_projects),
+                           tailored_skills=deepcopy(alternative_skills),
+                           lock_projects=True, lock_skills=True,
+                           page_density_mode=density_mode, allow_margin_compaction=False,
+                           project_header_layout=header_layout)
+            prep = prepare_fitting_input_snapshot(**{
+                name: deepcopy(value) for name, value in payload.items()
+                if name in inspect.signature(prepare_fitting_input_snapshot).parameters
+            })
+            rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
+            snapshot = deepcopy(prep.fitting_input_snapshot)
+            rendered["fitting_input_snapshot"] = snapshot
+            rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
+            from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
+
+            rendered["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(rendered)
+            return rendered
+
         try:
             import time as _v312b141_time
             v312b141_fit_started = _v312b141_time.perf_counter()
-            fit_result = fit_writer(**_fitter_kwargs_with_prepared_input(
-                fit_writer,
-                fitter_payload,
-                prepared_input,
-            ))
-            fit_result = deepcopy(fit_result)
+            warm_fit = None
+            warm_diagnostics = []
+            if (
+                native_selection_enabled and canonical_fit.get("joint_screening_mode") == "complete"
+                and not fitter_payload["lock_projects"] and not fitter_payload["lock_skills"]
+                and not target_settings.get("jd_rephrase_preview")
+                and canonical_fit.get("adaptive_skills_mode") in {"preserve_supported", "full_pool_optimized"}
+            ):
+                try:
+                    warm_fit = _compatible_warm_start(
+                        execution=execution, target=target, projects=projects, skills=skills,
+                        settings=canonical_fit, artifact=artifact, verify=verify_normal_fit, diagnostics=warm_diagnostics,
+                    )
+                except (OSError, ValueError, sqlite3.Error) as exc:
+                    warm_diagnostics.append({"reasons":["warm_start_unavailable",type(exc).__name__,str(exc)]})
+                    warm_fit = None
+            if warm_fit is None:
+                fit_result = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(
+                    fit_writer, fitter_payload, prepared_input,
+                )))
+            else:
+                fit_result = warm_fit
+                fitting_input_snapshot = deepcopy(warm_fit["fitting_input_snapshot"])
+                fitting_input_fingerprint = str(warm_fit["fitting_input_fingerprint"])
             v312b141_incumbent_fit_elapsed = round(_v312b141_time.perf_counter()-v312b141_fit_started,3)
             fit_result["fitting_input_snapshot"] = deepcopy(
                 fitting_input_snapshot
             )
+            # An exact-slate render locks the writer, not the user's editing scope.
+            # Resolve confirmed duplicates before the optimizer measures free space.
+            uniqueness = None
+            uniqueness_checked_fit = None
+            projects_locked_for_repair = (
+                fitter_payload["lock_projects"] or bool(target_settings.get("jd_rephrase_preview"))
+                or canonical_fit.get("adaptive_projects_mode") == "manual"
+            )
+            if native_selection_enabled:
+                from tailoring.final_uniqueness_b249d import audit_fit
+                from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
+                from tailoring.phase9f_prefit_dedupe_v39 import repair_fitted_projects
+
+                def repair_uniqueness(incumbent):
+                    def native_bonus(verification, candidate, jd):
+                        return phase8_native_bonus(verification, raw_jd=jd, final_path=Path(candidate["docx_path"]),
+                                                  selected_base_sha256=artifact["sha256"])
+
+                    return repair_fitted_projects(
+                        incumbent, prepared_projects=prepared_input.working_projects,
+                        locked=projects_locked_for_repair, render=render_exact_slate, verify=verify_normal_fit,
+                        allow_consolidation=canonical_fit.get("allow_bullet_fusion", True), bonus=native_bonus,
+                    )
+
             # B1.4: real source-grounded Portfolio reallocation with a full
             # independent native Phase 8 gate. Never replace the incumbent if
             # exact DOCX, one-page or Required/Core verification is unavailable.
             accepted_manual_wording = bool(target_settings.get("jd_rephrase_preview"))
             v312b14_native_guarded_swap_active = bool(
                 not accepted_manual_wording
+                and warm_fit is None
                 and v312b11_normal_portfolio_fit_active
                 and fit_writer is generate_tailored_resume_copy_fit_one_page
                 and isinstance(projects, dict)
@@ -4065,6 +4493,14 @@ def run_phase9f_normal_fit(
                     fit_result["portfolio_quality_b141_final_audit"] = deepcopy(fit_result["portfolio_quality_b14_final_audit"])
             # B2.28d6: explicit live refinement before the normal fit is saved.
             # The exact winning snapshot travels with the winning document.
+            if native_selection_enabled and audit_fit(fit_result)["status"] == "confirmed_duplicates":
+                incumbent = fit_result
+                fit_result, uniqueness = repair_uniqueness(incumbent)
+                if fit_result is not incumbent:
+                    fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
+                    fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
+                uniqueness_checked_fit = fit_result
+
             if canonical_fit.get("joint_optimization_effort"):
                 from tailoring.b228_live_joint import run_live_joint
                 from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
@@ -4080,23 +4516,6 @@ def run_phase9f_normal_fit(
                     except Exception as audit_error:
                         fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
                     joint_jd = ""
-                    def _b228_live_render(alternative_projects, alternative_skills, header_layout):
-                        payload = deepcopy(fitter_payload)
-                        payload.update(tailored_projects=deepcopy(alternative_projects),
-                                       tailored_skills=deepcopy(alternative_skills),
-                                       lock_projects=True, lock_skills=True,
-                                       page_density_mode="none", allow_margin_compaction=False,
-                                       project_header_layout=header_layout)
-                        prep = prepare_fitting_input_snapshot(**{
-                            name: deepcopy(value) for name, value in payload.items()
-                            if name in inspect.signature(prepare_fitting_input_snapshot).parameters
-                        })
-                        rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
-                        snapshot = deepcopy(prep.fitting_input_snapshot)
-                        rendered["fitting_input_snapshot"] = snapshot
-                        rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
-                        rendered["portfolio_quality_b1_final_audit"] = audit_fitted_portfolio_docx(rendered)
-                        return rendered
                     def _b228_live_verify(candidate):
                         from tailoring.phase8_auto_verification import phase8_verification_is_current
 
@@ -4117,10 +4536,13 @@ def run_phase9f_normal_fit(
                     # Use requested layout controls and effective fitting ceiling, not
                     # the candidate's temporary locks as the user's section policy.
                     joint_settings = {**fitter_payload, **canonical_fit}
+                    # No layout-and-content exchange may implicitly override Auto.
+                    joint_settings["project_header_layout"] = prepared_input.active_project_header_layout
                     if accepted_manual_wording:
                         joint_settings["lock_projects"] = True
                     source_pool_error = None
-                    if (joint_settings.get("joint_screening_mode") == "complete"
+                    complete_search = joint_settings.get("joint_screening_mode") == "complete"
+                    if ((complete_search or joint_settings["page_density_mode"] != "none")
                             and not joint_settings.get("lock_projects") and not joint_settings.get("lock_skills")
                             and canonical_fit.get("adaptive_projects_mode") != "manual"
                             and canonical_fit.get("adaptive_skills_mode") != "manual"
@@ -4140,7 +4562,39 @@ def run_phase9f_normal_fit(
                             )
                         except (OSError, ValueError, TypeError, KeyError, Phase9FFExecutionError) as exc:
                             source_pool_error = str(exc)
-                    if source_pool_error is not None:
+                    if native_render_cache is not None and joint_settings.get("joint_source_pool"):
+                        try:
+                            from resume_builder.docx_projects_skills_replacer import _find_libreoffice_executable
+                            from resume_builder.native_render_cache_b230 import package_identity
+                            from tailoring.b228h_candidate_search import VERSION as candidate_search_version, signature
+                            from tailoring.job_match_ab_analysis import current_ab_identity
+                            from tailoring.optimizer_search_checkpoint import SearchCheckpoint, checkpoint_identity
+                            from tailoring.phase9f_prefit_dedupe_v39 import VERSION as current_dedupe_version
+
+                            render_key = native_render_cache.key(source_path, _find_libreoffice_executable())
+                            incumbent_package = package_identity(fit_result["docx_path"])
+                            if render_key and incumbent_package:
+                                input_id = build_phase9f_normal_fit_input_fingerprint(
+                                    lifecycle=lifecycle, projects=projects, skills=skills,
+                                    canonical_fit_settings=_joint_layout_settings(canonical_fit),
+                                    source_artifact=execution["source_artifact"],
+                                    section_scope_fingerprint=str(execution.get("section_scope_fingerprint") or ""),
+                                )
+                                raw_jd = str((prepared.get("baseline_report") or {}).get("raw_jd_text") or "")
+                                identity = checkpoint_identity(
+                                    application_id=application_id, input_fingerprint=input_id, renderer=render_key,
+                                    authority=[current_ab_identity(raw_jd), execution.get("exact_jd_identity_fingerprint"),
+                                               v312b11_effective_render_policy, candidate_search_version,
+                                               current_dedupe_version, incumbent_package,
+                                               signature(fit_result["tailored_projects_used"], fit_result["tailored_skills_used"],
+                                                         fit_result.get("project_header_layout_used"))],
+                                    source_pool=joint_settings["joint_source_pool"],
+                                )
+                                joint_settings["joint_checkpoint"] = SearchCheckpoint(native_render_cache.path, identity)
+                        except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
+                            print("[Optimizer] Checkpoint unavailable:", str(exc), flush=True)
+                            joint_settings.pop("joint_checkpoint", None)
+                    if complete_search and source_pool_error is not None:
                         chosen_joint, joint_receipt = fit_result, {
                             "effort": joint_effort, "status": "hold_incumbent", "adopted": False,
                             "reason": "joint_source_pool_unavailable", "detail": source_pool_error,
@@ -4149,8 +4603,9 @@ def run_phase9f_normal_fit(
                     else:
                         chosen_joint, joint_receipt = run_live_joint(
                             source_projects=projects, incumbent_fit=fit_result,
-                            render=_b228_live_render, verify=_b228_live_verify, bonus=_b228_live_bonus,
+                            render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
                             settings=joint_settings, effort=joint_effort, progress=joint_progress,
+                            restore_render=render_exact_slate,
                         )
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
@@ -4158,17 +4613,39 @@ def run_phase9f_normal_fit(
                         # Prior B14 evidence is historical, not an audit of the new DOCX.
                         joint_receipt["prior_portfolio_depth_review"] = deepcopy(fit_result.get("portfolio_quality_b14_final_audit"))
                     fit_result = chosen_joint
+                    if warm_fit:
+                        fit_result["optimizer_warm_start"] = warm_fit["optimizer_warm_start"]
                     fit_result["b228_live_joint"] = joint_receipt
             fit_result["fitting_input_fingerprint"] = fitting_input_fingerprint
             if native_selection_enabled:
+                previous = fit_result
+                if fit_result is not uniqueness_checked_fit and (
+                        uniqueness_checked_fit is None
+                        or fit_result.get("docx_path") != uniqueness_checked_fit.get("docx_path")):
+                    early_uniqueness = uniqueness
+                    fit_result, uniqueness = repair_uniqueness(fit_result)
+                    if early_uniqueness:
+                        uniqueness["before_joint"] = early_uniqueness
+                if fit_result is not previous:
+                    for key in ("b228_live_joint", "optimizer_warm_start"):
+                        if key in previous:
+                            uniqueness.setdefault("prior_fit", {})[key] = deepcopy(previous[key])
                 fit_result, selection = _select_normal_fit_output(
                     fit=fit_result, verify=verify_normal_fit, target=target, projects=projects, skills=skills,
                     artifact=artifact, source_path=source_path, prepared=prepared, settings=canonical_fit,
                     lock_projects=fitter_payload["lock_projects"], lock_skills=fitter_payload["lock_skills"],
                 )
+                if fit_result.get("retained_selected_base"):
+                    from tailoring.final_uniqueness_b249d import audit_fit
+
+                    actual = audit_fit(fit_result)
+                    uniqueness = {"status": actual["status"], "actual": actual, "prior_fit": uniqueness}
+                fit_result["achievement_uniqueness"] = uniqueness
                 fit_result["b228_base_preservation"] = selection
+                fit_result["b238_exact_verification_memo"] = dict(getattr(verify_normal_fit, "b238_stats", {}))
                 fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
                 fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
+            fit_result["b239b1_warm_start_diagnostics"] = warm_diagnostics
         except Exception:
             lifecycle["fit"] = {
                 "status": "failed",
@@ -4204,7 +4681,41 @@ def run_phase9f_normal_fit(
             )
             raise
     finally:
+        end_render_cache(native_render_cache_token)
         temporary.cleanup()
+    if native_render_cache is not None:
+        fit_result["b230_native_render_cache"] = native_render_cache.receipt()
+        _cache_stats = fit_result["b230_native_render_cache"]
+        _cache_message = (
+            "Persistent render cache: "
+            f"{_cache_stats['hits']} PDF conversions reused "
+            f"({_cache_stats.get('same_application_hits', 0)} same-app, "
+            f"{_cache_stats.get('cross_application_hits', 0)} cross-app), "
+            f"{_cache_stats['misses']} misses, {_cache_stats['stores']} stored, "
+            f"{_cache_stats['bypassed']} bypassed, {_cache_stats['errors']} cache errors."
+        )
+        print("[B2.30a.2] " + _cache_message, flush=True)
+        print("[B2.30a.2] Cross-application enabled:", _cache_stats.get("cross_application_enabled"),
+              "| sources:", _cache_stats.get("cross_application_source_ids", {}),
+              "| miss reasons:", _cache_stats.get("miss_reasons", {}),
+              "| bypass reasons:", _cache_stats.get("bypass_reasons", {}),
+              "| invalid entries:", _cache_stats.get("invalid_entries", {}), flush=True)
+        if joint_progress is not None:
+            try:
+                joint_progress(_cache_message)
+            except Exception:
+                pass  # UI feedback is not document authority.
+    selection = skills.get("adaptive_fit_selection") or {}
+    if selection.get("mode") == "full_pool_optimized":
+        printed = (fit_result.get("tailored_skills_used") or {}).get("skill_lines") or []
+        fit_result["optimizer_skill_diagnostics"] = {
+            "available": selection["available_skill_count"],
+            "eligible": selection["eligible_skill_count"],
+            "screened": selection["screened_skill_count"],
+            "initial": selection["selected_count"],
+            "printed": sum(len(line.get("items") or []) for line in printed),
+            "exclusions": selection["exclusion_reasons"],
+        }
     if not bool(fit_result.get("fit_one_page")):
         lifecycle["fit"] = {
             "status": "failed",
@@ -4255,6 +4766,7 @@ def run_phase9f_normal_fit(
         fit_result["portfolio_quality_b13_final_audit"] = audit_portfolio_depth_after_fit(
             projects, fit_result
         )
+    fit_result["b233_base_witness_protection"] = base_witness_protection
     lifecycle["fit"] = {
         "status": "completed",
         "input_fingerprint": fit_input_fingerprint,
@@ -4297,10 +4809,29 @@ def run_phase9f_normal_fit(
             "fit_result_fingerprint": lifecycle["fit"]["result_fingerprint"],
         },
     )
+    if native_selection_enabled:
+        try:
+            previous = _retain_compatible_verified_draft(
+                execution=execution, saved=saved, artifact=artifact, joint_progress=joint_progress,
+            )
+        except (KeyError, OSError, TypeError, ValueError, sqlite3.Error) as exc:
+            # The new draft is already durable; do not pretend an unverified old
+            # document is safe or bypass ordinary Phase 8 approval safeguards.
+            print("[B2.31a.1] Historical protection unavailable:", str(exc), flush=True)
+            previous = None
+        if previous is not None:
+            return {
+                "execution": execution, "generation": previous,
+                "fit_result": deepcopy(previous["fit_result"]),
+                "cache_status": "compatible_verified_draft_retained",
+                "new_draft_generation_id": saved["generation_id"],
+                "attempted_fit_result": deepcopy(fit_result),
+            }
     return {
         "execution": execution,
         "generation": saved,
         "fit_result": fit_result,
+        "attempted_fit_result": fit_result,
         "cache_status": "normal_fit_completed",
     }
 
@@ -4832,12 +5363,9 @@ def execute_phase9f_tailoring(
                 "generation_id": execution["execution_id"],
                 "source_artifact_identity": deepcopy(source_identity),
             }
-            fit_result = fit_writer(**_fitter_kwargs_with_prepared_input(
-                fit_writer,
-                fitter_payload,
-                prepared_input,
-            ))
-            fit_result = deepcopy(fit_result)
+            fit_result = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(
+                fit_writer, fitter_payload, prepared_input,
+            )))
             fit_result["fitting_input_snapshot"] = deepcopy(
                 fitting_input_snapshot
             )

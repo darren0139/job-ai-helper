@@ -574,6 +574,13 @@ def approve_tailoring_generation(
             raise ValueError('Phase 9F Base no-regression approval hold: '
                              + str(floor.get('reason') or 'Unknown reason'))
 
+    if not is_normal_phase9f:
+        from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+        fit = fitted_document(state)
+        if fit.get("docx_path") and audit_fit(fit)["status"] != "checked":
+            raise ValueError("Fitted DOCX achievement uniqueness requires review before approval.")
+
     # Existing pre-Phase-7 generations may not have a metadata row yet.
     record_generation_metadata(
         application_id=application_id,

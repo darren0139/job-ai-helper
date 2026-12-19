@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 import hashlib
 import os
 import tempfile
@@ -56,7 +57,7 @@ class Phase9FTailoringExecutionStreamlitTests(unittest.TestCase):
         self.source_docx = self.root / "source.docx"
         self.output_docx = self.root / "output.docx"
         self.output_pdf = self.root / "output.pdf"
-        self.source_docx.write_bytes(b"phase9f-f-settings-source")
+        Document().save(self.source_docx)
         self.output_docx.write_bytes(b"phase9f-f-settings-output-docx")
         self.output_pdf.write_bytes(b"phase9f-f-settings-output-pdf")
         self.environment = {

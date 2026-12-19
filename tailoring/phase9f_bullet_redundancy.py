@@ -6,15 +6,206 @@ warning. This module does not remove bullets or alter native scoring.
 """
 from __future__ import annotations
 
+from functools import lru_cache
+from itertools import combinations
 import re
+
+VERSION = "project-achievement-relationships-v5"
 
 
 def _has(pattern: str, text: str) -> bool:
     return bool(re.search(pattern, text, re.IGNORECASE))
 
 
+@lru_cache(maxsize=8192)
 def _norm(text: str) -> str:
-    return ' '.join(token.strip('.') for token in re.findall(r'[a-z0-9+#.]+', text.lower()))
+    text = re.sub(r'\b(?:a\s*\*|a[- ]star)(?=\s|[-,.;)]|$)', 'astar', text, flags=re.I)
+    return ' '.join(token.strip('.') for token in re.findall(r'(?:[^\W_]|[+#.])+', text.casefold()))
+
+
+_ENGINE_PATHFINDING = re.compile(
+    r'(?P<action>(?:designed and |built and |developed and )?(?:integrated|implemented)) '
+    r'(?:an? |the )?(?:(?P<grid>grid based) astar|astar(?: (?P<astar_grid>grid based))?) '
+    r'pathfinding(?: system| algorithm)? (?:into|in|for) (?:a |the )?(?:custom |bespoke )?'
+    r'c\+\+ (?:game )?engine (?:for|to (?:support|enable)) (?:efficient )?(?:dynamic )?'
+    r'(?:enemy(?: ai| agent)? navigation|navigation for enemy (?:ai|agents))(?: during gameplay)?'
+)
+_OBSTACLE_NAVIGATION = re.compile(
+    r'(?:implemented|enabled|built) (?:ai agent|enemy(?: ai| agent)?) navigation around obstacles '
+    r'(?:enabling|letting|allowing) (?:enemies|agents)(?: to)? (?:calculate|find|compute) (?:valid )?'
+    r'(?:routes|paths) and reach (?:gameplay )?(?:targets|goals) without (?:predefined|scripted) (?:paths|routes)'
+)
+
+
+# Normalize integration verbs only when the setup, component and endpoint
+# agree. Other actions and modifiers stay in the wording being compared.
+_SETUP_INTEGRATION = re.compile(
+    r"(?P<setup>(?:set up|configured|established|initialized) .+?) and "
+    r"(?:connected|integrated|linked|wired) (?P<component>.+?) (?:to|with) (?P<endpoint>.+)"
+)
+
+
+def _setup_integration(text):
+    match = _SETUP_INTEGRATION.fullmatch(text)
+    if match and not _has(r"\b(?:and|or|without|instead|via|using|through)\b", match["component"]):
+        return match['setup'], match['component'], match['endpoint']
+    return None
+
+
+_DELIVERY_VERB = re.compile(r"(?:built|created|developed|implemented) (?P<work>.+)")
+_REGRESSION_ARTIFACT = re.compile(
+    r"\b(?:regression|audit)(?: and (?:regression|audit))? (?:tooling|harness|runner|checks|suite)\b"
+)
+
+
+def _regression_artifact(text):
+    match = _DELIVERY_VERB.fullmatch(text)
+    if match and _REGRESSION_ARTIFACT.search(match['work']):
+        return match['work']
+    return None
+
+
+def _pathfinding_details(match):
+    action, separator, _ = match['action'].partition(' and ')
+    return frozenset(filter(None, (action if separator else '',
+                                  'grid' if match['grid'] or match['astar_grid'] else '')))
+
+
+# Specific performed actions and their objects. Match the complete wording so a
+# new action, technology or outcome outside these forms requires its own review.
+_ACHIEVEMENTS = (
+    ("engine_proximity_audio", re.compile(
+        r"integrated fmod(?: audio systems)? into gameplay (?:features|systems) "
+        r"supporting audio proximity logic in (?:a|the) custom engine"
+    ), 0),
+    ("engine_proximity_audio", re.compile(
+        r"integrated fmod(?: audio systems)? into gameplay (?:features|systems) "
+        r"supporting proximity based audio logic in an? (?:eight|8) person engine project"
+    ), 1),
+    ("centralised_engine_asset_loading", re.compile(
+        r"(?:built|implemented|developed|created) a c\+\+ asset manager "
+        r"(?:for a custom (?:game|simulator) engine(?: to)? centrali[sz](?:e|ing) asset loading"
+        r"(?: and improving pipeline consistency)?"
+        r"|that centrali[sz]ed engine asset loading improving consistency across "
+        r"the custom engine content pipeline"
+        r"|to centrali[sz]e asset loading in a custom (?:game|simulator) engine)"
+    ), 0),
+    ("coil_image_attachments", re.compile(
+        r"(?:implemented|added) image attachment support using coil"
+        r"(?: and contributed to user facing mobile app workflows| in a mobile (?:app|application))?"
+    ), 0),
+    ("coil_image_attachments", re.compile(
+        r"integrated (?:team members code into a working build|the mobile (?:app|application) build)"
+        r" and implemented image attachment support using coil"
+    ), 1),
+    ("player_progression_controls", re.compile(
+        r"(?:implemented|built|developed) (?:user facing ui features (?:including|such as) |ui )"
+        r"sliders and level locking screens (?:for a puzzle game )?to support (?:player )?progression"
+    ), 0),
+)
+
+
+@lru_cache(maxsize=8192)
+def _achievement(text: str) -> tuple[str, int]:
+    pathfinding = _ENGINE_PATHFINDING.fullmatch(text)
+    if pathfinding:
+        return 'astar_enemy_navigation', len(_pathfinding_details(pathfinding))
+    for activity, pattern, detail in _ACHIEVEMENTS:
+        if pattern.fullmatch(text):
+            return activity, detail
+    return "", 0
+
+
+def achievement_detail(text: str) -> int:
+    return _achievement(_norm(text))[1]
+
+
+def _navigation_clauses(text):
+    clauses = [_norm(clause) for clause in text.split(';')]
+    if (len(clauses) == 2 and _ENGINE_PATHFINDING.fullmatch(clauses[0])
+            and _OBSTACLE_NAVIGATION.fullmatch(clauses[1])):
+        return clauses
+    return ()
+
+
+def _confirmed_relationship(left: str, right: str) -> str:
+    a, b = _norm(left), _norm(right)
+    if not a or not b:
+        return ''
+    if a == b or ((integration := _setup_integration(a)) and integration == _setup_integration(b)):
+        return 'equivalent'
+    if (artifact := _regression_artifact(a)) and artifact == _regression_artifact(b):
+        return 'equivalent'
+    left_clauses, right_clauses = _navigation_clauses(left), _navigation_clauses(right)
+    if left_clauses and not right_clauses and any(preserves_achievement(clause, b) for clause in left_clauses):
+        return 'left_subsumes'
+    if right_clauses and not left_clauses and any(preserves_achievement(clause, a) for clause in right_clauses):
+        return 'right_subsumes'
+    first, second = _ENGINE_PATHFINDING.fullmatch(a), _ENGINE_PATHFINDING.fullmatch(b)
+    if first and second:
+        left_details, right_details = _pathfinding_details(first), _pathfinding_details(second)
+        if left_details == right_details:
+            return 'equivalent'
+        if right_details < left_details:
+            return 'left_subsumes'
+        if left_details < right_details:
+            return 'right_subsumes'
+        return ''
+    activity, detail = _achievement(a)
+    other, other_detail = _achievement(b)
+    if not activity or activity != other:
+        if not any(';' in text or ', and implemented ' in text.casefold() for text in (left, right)):
+            return ''
+        from tailoring.canonical_achievement_b235 import canonical_covers
+
+        if canonical_covers(left, right):
+            return 'left_subsumes'
+        if canonical_covers(right, left):
+            return 'right_subsumes'
+        return ''
+    if detail == other_detail:
+        return 'equivalent'
+    return 'left_subsumes' if detail > other_detail else 'right_subsumes'
+
+
+def achievement_relationship(left: str, right: str) -> str:
+    """Compare same-project claims, including which wording can stand alone."""
+    return _confirmed_relationship(left, right) or ('partial_overlap' if partial_overlap(left, right) else 'distinct')
+
+
+def preserves_achievement(kept: str, removed: str) -> bool:
+    return _confirmed_relationship(kept, removed) in {'equivalent', 'left_subsumes'}
+
+
+def same_achievement(left: str, right: str) -> bool:
+    return bool(_confirmed_relationship(left, right))
+
+
+def repeated_achievements(bullets: list[str]) -> list[tuple[str, str]]:
+    return [(left, right) for left, right in combinations(bullets, 2)
+            if same_achievement(left, right)]
+
+
+def partial_overlap(left: str, right: str) -> str:
+    """Specific shared work with potentially distinct facts; NOT equivalence."""
+    if same_achievement(left, right):
+        return ""
+    a, b = _norm(left), _norm(right)
+    first, second = _ENGINE_PATHFINDING.fullmatch(a), _ENGINE_PATHFINDING.fullmatch(b)
+    if (first and _OBSTACLE_NAVIGATION.fullmatch(b)) or (second and _OBSTACLE_NAVIGATION.fullmatch(a)):
+        return 'enemy_navigation'
+    if first and second:
+        return 'astar_enemy_navigation'
+    team = r"integrated team members code into a working (?:build|android application)"
+    if re.match(team, a) and re.match(team, b):
+        return "team_code_integration"
+    from tailoring.candidate_quality_b241b_b239g import deployment_wording
+    if deployment_wording(left, right):
+        return "containerized_deployment"
+    shared = activity_facets(left) & activity_facets(right)
+    if {"ci_pipeline", "testing_validation"} <= shared:
+        return "ci_testing_validation"
+    return ""
 
 
 def activity_facets(text: str) -> frozenset[str]:
@@ -42,9 +233,20 @@ def compare_project_bullets(base: str, library: str, *, same_project: bool = Tru
         return {'status':'different_projects','shared_activities':[], 'reason':'Different projects; no common accomplishment inferred.'}
     if not base.strip() or not library.strip():
         return {'status':'unavailable','shared_activities':[], 'reason':'Both wordings are required for a comparison.'}
-    if _norm(base) == _norm(library):
+    if _norm(base) == _norm(library) and same_achievement(base, library):
         return {'status':'same_wording','shared_activities':sorted(activity_facets(base)),
                 'reason':'The wordings are identical after normalization; one source wording should be displayed, not two independent accomplishments.'}
+    if same_achievement(base, library):
+        activity, _ = _achievement(_norm(base))
+        return {
+            'status': 'equivalent_achievement', 'shared_activities': [activity],
+            'relationship': _confirmed_relationship(base, library),
+            'reason': 'Both wordings describe the same specific action and project feature.',
+        }
+    overlap = partial_overlap(base, library)
+    if overlap in {'enemy_navigation', 'astar_enemy_navigation'}:
+        return {'status': 'related_activity', 'relationship': 'partial_overlap',
+                'shared_activities': [overlap], 'reason': 'The wordings retain different navigation details.'}
     a, b = activity_facets(base), activity_facets(library)
     shared = sorted(a & b)
     # A named CI system PLUS a testing/validation activity is substantially

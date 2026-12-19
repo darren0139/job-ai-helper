@@ -50,8 +50,8 @@ from tailoring.combined_project_bullet_sources_v2_7 import (
     bullet_sources,
 )
 from tailoring.deterministic_bullet_allocation import (
-    BULLET_ALLOCATION_VERSION,
     apply_bullet_allocation_to_selected_pairs,
+    BULLET_ALLOCATION_VERSION,
     build_deterministic_bullet_allocation,
     enforce_writer_plan_allocation,
 )
@@ -2132,7 +2132,7 @@ IMPORTANT:
                     )
                 ),
                 "bullet_allocation_version": (
-                    BULLET_ALLOCATION_VERSION
+                    bullet_allocation.get("allocation_version", BULLET_ALLOCATION_VERSION)
                 ),
                 "bullet_allocation_mode": (
                     bullet_allocation.get("allocation_mode")
@@ -2203,7 +2203,7 @@ IMPORTANT:
         )
         project[
             "bullet_allocation_version"
-        ] = BULLET_ALLOCATION_VERSION
+        ] = bullet_allocation.get("allocation_version", BULLET_ALLOCATION_VERSION)
         project[
             "allocated_bullet_count"
         ] = allocation_plan.get(
@@ -2224,6 +2224,8 @@ IMPORTANT:
         project["bullet_decision_receipts"] = deepcopy(
             allocation_plan.get("bullet_decision_receipts", [])
         )
+        if allocation_plan.get("same_work_groups_b249a"):
+            project["same_work_groups_b249a"] = deepcopy(allocation_plan["same_work_groups_b249a"])
         recommended_projects.append(project)
 
     selected_keys = {

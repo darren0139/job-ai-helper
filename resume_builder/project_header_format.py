@@ -104,9 +104,19 @@ def _semantic_parts(project: dict[str, Any]) -> dict[str, Any]:
             or project.get("technologies")
             or project.get("tech_stack")
         )
+    from tailoring.technology_display import display_key, header_technologies
+
+    canonical_tools = _clean_list(project.get("canonical_tools") or project.get("tools"))
+    header_tools = header_technologies(header_tools, canonical_tools=canonical_tools)
     context = _clean_list(project.get("resume_header_context"))
     if not context:
         context = _clean_list(parsed.get("resume_header_context"))
+    technology_keys = {display_key(label) for label in header_tools}
+    context = [
+        group for group in context
+        if _looks_like_context(group)
+        or display_key(header_technologies([group], canonical_tools=canonical_tools)[0]) not in technology_keys
+    ]
     return {
         "title": title,
         "subtitle": subtitle,

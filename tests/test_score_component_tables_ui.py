@@ -78,6 +78,39 @@ class ScoreComponentTablesTests(unittest.TestCase):
         self.assertAlmostEqual(result["overall"][3]["earned_points"], 15.96470588235294)
         self.assertEqual(result["overall"][4]["earned_points"], 16)
 
+    def test_supporting_evidence_reconciles_saved_analysis_and_csv(self):
+        from analysis_stability.stable_evidence_scoring import compute_deterministic_alignment
+        from tailoring.initial_score_breakdown_ui import initial_score_math
+
+        rows = [
+            dict(requirement_id="core", importance="core", match_label="direct",
+                 match_value=1.0, evidence_strength=5, score_eligible=True),
+            dict(requirement_id="support", importance="supporting", match_label="transferable",
+                 match_value=.55, evidence_strength=3, score_eligible=True),
+            dict(requirement_id="unmatched", importance="supporting", match_label="none",
+                 match_value=0.0, evidence_strength=0, score_eligible=True),
+            dict(requirement_id="excluded", importance="core", match_label="direct",
+                 match_value=1.0, evidence_strength=5, score_eligible=False),
+        ]
+        analysis = dict(compute_deterministic_alignment(rows), canonical_requirements=rows)
+        self.assertEqual(analysis["deterministic_alignment_score"], 98)
+        receipt = initial_score_math({
+            "contribution_status": "available", "stable_analysis": analysis, "score": 98,
+        })
+        self.assertIsNotNone(receipt)
+        tables = build_component_tables(receipt, breakdown=receipt["_source_breakdown"])
+        self.assertEqual([r["requirement_id"] for r in tables["required_core"]], ["core"])
+        self.assertEqual(receipt["pools"][-1]["denominator"], 10)
+        data = component_exports(tables)["evidence_strength.csv"].decode("utf-8-sig")
+        evidence = {r["requirement_id"]: r for r in csv.DictReader(io.StringIO(data))}
+        self.assertEqual(evidence["support"]["importance"], "supporting")
+        self.assertEqual(float(evidence["support"]["evidence_earned_points"]), 3)
+        self.assertEqual(sum(float(r["evidence_earned_points"]) for r in evidence.values()), 8)
+        self.assertEqual(set(evidence), {"core", "support", "unmatched"})
+        receipt["jd_requirements"][1]["coverage_max_final_points"] = 1
+        with self.assertRaisesRegex(ValueError, "Supporting requirements"):
+            build_component_tables(receipt)
+
     def test_reference_allocation_is_not_hard_earned_ceiling(self):
         receipt, breakdown = _sample()
         tables = build_component_tables(receipt, breakdown=breakdown)

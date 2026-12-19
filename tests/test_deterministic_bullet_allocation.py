@@ -204,13 +204,11 @@ class DeterministicBulletAllocationTests(
         second = self._allocate(pairs, 3)
 
         self.assertEqual(first, second)
-        self.assertEqual(
-            first["allocation_version"],
-            (
-                allocation
-                .BULLET_ALLOCATION_VERSION
-            ),
-        )
+
+        from tailoring.same_work_admission_b249a import VERSION as ACHIEVEMENT_POLICY
+
+        self.assertEqual(first["allocation_version"],
+                         allocation.BULLET_ALLOCATION_VERSION + "+" + ACHIEVEMENT_POLICY)
 
     def test_adaptive_allocation_can_be_3_3_2(self):
         pairs = [

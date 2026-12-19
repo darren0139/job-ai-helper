@@ -78,7 +78,13 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     skills = fit["tailored_skills_used"]
     current_rows = projects.get("recommended_projects", [])
     originals = source_projects.get("recommended_projects", [])
-    present_skills = {_key(item) for group in skills["skill_lines"] for item in group["items"]}
+    full_pool = (settings.get("adaptive_skills_mode") == "full_pool_optimized"
+                 or settings.get("final_density_restoration") is True)
+    if full_pool:
+        from tailoring.adaptive_skill_selection_v2 import full_pool_skill_identity
+    else:
+        full_pool_skill_identity = _key
+    present_skills = {full_pool_skill_identity(item) for group in skills["skill_lines"] for item in group["items"]}
     present_bullets = {clean(text).casefold() for row in current_rows for text in row["draft_bullets"]}
     historical = {_key(item) for item in (skills.get("adaptive_fit_selection") or {}).get("restoration_eligible_skill_keys", [])}
     exclude_skills = {_key(item) for item in settings.get("excluded_skill_keys", [])}
@@ -88,6 +94,9 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     project_lock = settings.get("lock_projects") or settings.get("adaptive_projects_mode") == "manual"
     allow_substitution = not project_lock and settings.get("allow_joint_project_substitution", True)
     normal_rows, base_rows = _scope_rows(normal), _scope_rows(base)
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    from tailoring.technical_metadata_refresh_p3c2c2 import scope_rows, refresh_bullet
+    technical_scope = scope_rows(normal) if NATIVE_POLICY_ACTIVE else {}
     lost = {
         rid for rid, row in base_rows.items() if rid in normal_rows
         and (RANK.get(row.get("match_label"), 0), row.get("evidence_strength", 0))
@@ -97,18 +106,48 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         rid: {clean(ev.get("text")).casefold() for ev in base_rows[rid].get("evidence", [])}
         for rid in lost
     }
-    ranked = build_deterministic_skills_result(
+    skill_result = build_deterministic_skills_result(
         raw_result={}, resume_profile=pool["base_profile"], evidence_items=pool["library"],
         stable_analysis=normal, selected_projects_result=projects,
-    )["deterministic_skill_ranking"]
+    )
+    ranked = skill_result["deterministic_skill_ranking"]
+    if full_pool:
+        from tailoring.skill_project_support import reconcile_skill_project_support
+        from tailoring.skill_selection_relevance import recognize_skill_relevance
+
+        ranked = recognize_skill_relevance(reconcile_skill_project_support(skill_result, projects), normal)
     # Current native rules own scoped skill matches. Historical lists are audit data.
     ranked_by_key = {_key(row["skill"]): row for row in ranked}
+
+    from tailoring.performance_b238_b241 import native_hint as cached_native_hint, json_bytes
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE
+    # Serialize each exact row once per frontier, not once per bullet/skill.
+    serialized_rows = {}
+    for rid,row in normal_rows.items():
+        try:
+            serialized_rows[rid] = json_bytes(row)
+        except (ValueError,TypeError,OverflowError):
+            pass
+    cache_before = cached_native_hint.cache_info()
 
     def potential(text, signals, *, experience):
         hits = {}
         for rid, row in normal_rows.items():
-            scoped = b229_recognition.evidence_requirement(row)
-            native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
+            if rid in serialized_rows:
+                recognized, native_hint = cached_native_hint(serialized_rows[rid], text, experience,
+                                                            DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
+                if recognized and native_hint[0] == "none":
+                    continue
+            else:
+                from tailoring.technical_evidence_linking_p3c2c1 import evaluate as technical_evaluate
+                technical = technical_evaluate(row, text, experience=experience) if NATIVE_POLICY_ACTIVE else None
+                if technical is not None:
+                    if technical[0] == "none":
+                        continue
+                    native_hint = technical
+                else:
+                    scoped = b229_recognition.evidence_requirement(row)
+                    native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
             label = (native_hint or (signals.get(rid),))[0]
             restore = rid in lost and (
                 clean(text).casefold() in base_witnesses[rid]
@@ -124,15 +163,26 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         return list(hits.values())
 
     skill_rows = []
+    seen_identities = set()
     for row in ranked:
         key, text = _key(row["skill"]), row["skill"]
         signals = {hit["requirement_id"]: hit["match_label"] for hit in row.get("requirement_match_details", [])}
         hits = potential(text, signals, experience=False)
+        identity = full_pool_skill_identity(text)
         reason = ("user_excluded" if key in exclude_skills else "skills_locked" if skill_lock
-                  else "already_visible" if key in present_skills else "eligible")
+                  else "equivalent_alias" if full_pool and identity in seen_identities
+                  else "already_visible" if identity in present_skills else "eligible")
+        if reason in {"already_visible", "eligible"}:
+            seen_identities.add(identity)
         skill_rows.append({"key": key, "text": text, "category": row["category"],
                            "sources": row["skill_sources"], "selected_project_support": row["selected_project_support"],
-                           "previously_shortlisted": key in historical, "hits": hits, "admission": reason})
+                           "previously_shortlisted": key in historical, "hits": hits, "admission": reason,
+                           "selection_relevance_band": row.get("selection_relevance_band"),
+                           "selection_associations": row.get("selection_requirement_associations", []),
+                           "relevance_classification": row.get("relevance_classification"),
+                           "priority": row.get("deterministic_priority_score"),
+                           "priority_components": row.get("priority_components"),
+                           "project_evidence": row.get("supporting_project_evidence", [])})
 
     for old in skills.get("deterministic_skill_ranking", []):
         if not old.get("skill"):
@@ -164,6 +214,9 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         for item in evidence:
             text = item["text"]
             meta = old_metadata.get(text, {})
+            if technical_scope:
+                meta = refresh_bullet(text, meta, technical_scope,
+                                      original.get("requirement_matches", []) if original else [])
             signals = {hit["requirement_id"]: "direct" for hit in _gap_hits(text, meta, normal_rows.values())}
             hits = potential(text, signals, experience=True)
             info["hits"].extend(hit for hit in hits if hit not in info["hits"])
@@ -190,5 +243,10 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
             for hit in item["hits"] if hit["restores_base"]
         }),
         "limitations": pool.get("limitations", []),
+        "b241_screening_hint_cache": {
+            "hits": cached_native_hint.cache_info().hits - cache_before.hits,
+            "misses": cached_native_hint.cache_info().misses - cache_before.misses,
+            "scope": "exact_row_process_local",
+        },
     }, ranked_by_key
 

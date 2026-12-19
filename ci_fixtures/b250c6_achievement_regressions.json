@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "provenance": "Synthetic wording based on the observed cross-source, frozen-witness and layout structure. No private documents are needed.",
+  "cases": {
+    "navigation": {
+      "project": "Orchard Simulator",
+      "base": "Integrated A-star pathfinding in a bespoke C++ engine for enemy agent navigation.",
+      "library": "Developed and integrated grid-based A-star pathfinding in a bespoke C++ engine for enemy agent navigation.",
+      "complement": "Enabled enemy agent navigation around obstacles, letting agents compute paths and reach goals without scripted routes.",
+      "equivalent_variant": "Implemented A* pathfinding in the C++ engine for enemy navigation.",
+      "requirements": [
+        {"requirement_id": "engine", "text": "Experience developing applications using C++", "importance": "core"},
+        {"requirement_id": "integration", "text": "Familiarity integrating application components", "importance": "supporting"}
+      ],
+      "recorded": {
+        "policy": "phase9f-v39-pre-fit-dedupe-v3",
+        "prefit_status": "checked_no_duplicates",
+        "other_fit_status": "projects_locked",
+        "allocation_mode": "all_canonical_before_fitting",
+        "source_order": ["library", "base", "library"],
+        "historical_project_scope": "same_saved_selection",
+        "max_projects": 4,
+        "max_bullets_per_project": 3,
+        "page_limit": 1
+      }
+    },
+    "web": {
+      "project": "Service Desk Demo",
+      "pipeline": "Automated production builds, container scans, and frontend test runs with GitHub Actions.",
+      "tests": "Created automated backend and frontend tests covering authentication, authentication pages, ticket routing, and password recovery."
+    },
+    "cross_source_integration": {
+      "project": "Community Archive",
+      "master": "Configured the Vue and PocketBase workspace and linked the portal to the SQLite-backed catalog.",
+      "library": "Configured the Vue and PocketBase workspace and integrated the portal with the SQLite-backed catalog.",
+      "distinct": "Configured the Vue and PocketBase workspace and integrated the portal with the full-text search index.",
+      "ci": [
+        "Automated unit testing and cross-platform CI with GitHub Actions on Ubuntu and Windows, running lint and packaging checks.",
+        "Created import regression tooling with GitHub Actions CI across Windows and Ubuntu to validate deduplication and file parsing."
+      ]
+    },
+    "cross_profile": {
+      "audit_project": "Review Toolkit",
+      "audit_bullets": [
+        "Built fixture replay audit tooling and GitHub Actions CI across Windows/Ubuntu to validate routing and session recovery.",
+        "Added automated unit tests and GitHub Actions CI across Ubuntu and Windows, running installation, compilation, and browser health checks."
+      ],
+      "mobile_project": "Trail Journal",
+      "mobile_lead": "Led frontend implementation for a trail mapping Android application using Kotlin and Jetpack Compose.",
+      "mobile_bullets": [
+        "Integrated team members' code into a working Android application, supporting collaboration across a 4-person project.",
+        "Integrated team members' code into a working Android application and implemented animated map markers."
+      ],
+      "skill_aliases": ["GitHub Actions", "GitHub Actions CI"]
+    }
+  }
+}

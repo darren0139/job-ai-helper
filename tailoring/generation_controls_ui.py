@@ -543,6 +543,8 @@ def render_tailoring_generation_controls(
                 loaded_generation_id = str(
                     loaded.get("generation_id") or ""
                 )
+                st.caption(f"Approval target: {loaded_generation_id[:8]} — current working draft. "
+                           "Inspecting a different Phase 8 version does not change this target.")
                 approval_gate = (
                     get_tailoring_verification_approval_gate(
                         application_id,

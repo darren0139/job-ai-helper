@@ -24,7 +24,7 @@ _COVERAGE_FIELDS = (
     "coverage_gap_to_reference_points",
 )
 _EVIDENCE_FIELDS = (
-    "requirement_id", "requirement", "match_label", "evidence_strength_0_to_5",
+    "requirement_id", "requirement", "importance", "match_label", "evidence_strength_0_to_5",
     "evidence_earned_points",
 )
 _OVERALL_FIELDS = (
@@ -71,6 +71,8 @@ def _safe_receipt(receipt: dict[str, Any]) -> None:
         raise ValueError("Stored score does not match native subtotal")
     if abs(sum(_number(row["weighted_points"]) for row in components) - subtotal) > 1e-6:
         raise ValueError("Component contribution total does not reconcile")
+    if abs(sum(_number(row["current_final_points"]) for row in rows) - subtotal) > 1e-4:
+        raise ValueError("Requirement contribution total does not reconcile")
     _component_by_kind(receipt, "required_core")
     _component_by_kind(receipt, "preferred")
     _component_by_kind(receipt, "evidence")
@@ -91,25 +93,29 @@ def build_component_tables(
     legacy_anomalies: list[str] = []
     for row in receipt["jd_requirements"]:
         importance = str(row.get("importance") or "").strip().lower()
-        if importance not in ("deal_breaker", "required", "core", "preferred"):
+        if importance not in ("deal_breaker", "required", "core", "preferred", "supporting"):
             raise ValueError("Unknown native importance kind")
         match = _number(row["match_value"])
         reference = _number(row["coverage_max_final_points"])
         # This is a restatement of the scorer's native coverage allocation,
         # not the legacy blended current_final_points.
         earned = reference * match
-        group = preferred if importance == "preferred" else required
-        group.append({
-            "requirement_id": str(row.get("requirement_id") or ""),
-            "requirement": str(row.get("requirement") or ""),
-            "importance": importance,
-            "match_label": str(row.get("match_label") or "none"),
-            "match_value": match,
-            "effective_weight": _number(row["effective_weight"]),
-            "coverage_reference_points": reference,
-            "coverage_earned_points": earned,
-            "coverage_gap_to_reference_points": max(0., reference-earned),
-        })
+        if importance == "supporting":
+            if reference or _number(row["effective_weight"]):
+                raise ValueError("Supporting requirements cannot earn coverage points")
+        else:
+            group = preferred if importance == "preferred" else required
+            group.append({
+                "requirement_id": str(row.get("requirement_id") or ""),
+                "requirement": str(row.get("requirement") or ""),
+                "importance": importance,
+                "match_label": str(row.get("match_label") or "none"),
+                "match_value": match,
+                "effective_weight": _number(row["effective_weight"]),
+                "coverage_reference_points": reference,
+                "coverage_earned_points": earned,
+                "coverage_gap_to_reference_points": max(0., reference-earned),
+            })
         if _number(row["current_final_points"]) > _number(row["max_final_points"]) + 1e-8:
             legacy_anomalies.append(str(row.get("requirement_id") or ""))
     components = {
@@ -132,10 +138,11 @@ def build_component_tables(
         if len(src_ids) == len(source) == len(receipt_ids) and src_ids == receipt_ids:
             proposal = []
             try:
-                for row in source:
+                for row, receipt_row in zip(source, receipt["jd_requirements"]):
                     proposal.append({
                         "requirement_id": str(row["requirement_id"]),
                         "requirement": str(row.get("requirement") or ""),
+                        "importance": str(receipt_row.get("importance") or ""),
                         "match_label": str(row.get("match_label") or "none"),
                         "evidence_strength_0_to_5": int(row.get("evidence_strength", 0)),
                         "evidence_earned_points": _number(row["overall_evidence_points"]),
@@ -357,6 +364,7 @@ def render_component_tables(
                     st.caption("Only a saved aggregate is available; per-requirement evidence allocation is not inferred.")
                 display = [
                     {"Requirement": row["requirement"],
+                     "Importance": row.get("importance", "").replace("_", " ").title(),
                      "Evidence strength (0–5)": (
                          int(row["evidence_strength_0_to_5"])
                          if row["evidence_strength_0_to_5"] != "" else None
@@ -367,6 +375,7 @@ def render_component_tables(
                 ]
                 display.append({
                     "Requirement": f"TOTAL evidence strength · {category_label}",
+                    "Importance": "",
                     "Evidence strength (0–5)": None,
                     "Evidence contribution (pts)": round(sum(row["evidence_earned_points"] for row in tables[kind]), 3),
                     "Requirement ID": "",

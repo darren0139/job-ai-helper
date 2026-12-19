@@ -789,6 +789,15 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import project_witness
+        technical = project_witness(requirement, project_profile.get("evidence_records", []))
+        if technical is not None:
+            label, reason, record = technical
+            return label, [record["evidence_id"]] if record else [], [record["text"]] if record else [], {
+                "recognised": True, "family": None, "capability_id": None,
+                "rule": reason, "source": "python_p3c2c1_technical_witness",
+            }
     scoped = b229_recognition.evidence_requirement(requirement)
     if scoped:
         hits = []
@@ -1138,6 +1147,11 @@ def _bullet_supports_requirement_match(
     match: dict[str, Any],
 ) -> bool:
     """Return whether one bullet carries the matched requirement capability."""
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import link_value
+        value = link_value(match, bullet)
+        if value is not None:
+            return value > 0
     if match.get("b229_context"):
         spec = b229_recognition.evidence_requirement(match["b229_context"], include_unmarked_data=True)
         hit = b229_recognition.evaluate(spec, bullet)
@@ -1238,6 +1252,11 @@ def build_bullet_evidence_priorities(
             if requirement_id not in supported:
                 continue
             points = float(match.get("coverage_points", 0.0) or 0.0)
+            if PROJECT_TECHNOLOGY_ENABLED:
+                from tailoring.technical_evidence_linking_p3c2c1 import link_value
+                value = link_value(match, bullet)
+                if value is not None:
+                    points *= value
             evidence_value += points
             if (
                 requirement_id in protected_ids
@@ -2784,6 +2803,11 @@ def _collect_supported_skill_candidates(
 def _skill_category(skill: str, hints: list[str]) -> str:
     key = _normalise_skill_key(skill)
     hint_text = " ".join(_normalise_key(value) for value in hints)
+    from tailoring.technology_display import intrinsic_category
+
+    intrinsic = intrinsic_category(skill)
+    if intrinsic:
+        return intrinsic
 
     if key in _GAME_ENGINE_HINTS or any(term in key for term in ("game ", "gameplay", "unity", "unreal", "fmod")):
         return "Game & Engine"
@@ -3074,6 +3098,7 @@ def build_deterministic_skills_result(
             + (1 if candidate["selected_project_support"] else 0),
         )
 
+        raw_jd_relevance = relevance
         if relevance == 0:
             relevance = 3 if candidate["selected_project_support"] else 2 if candidate["resume_support"] else 1
 
@@ -3090,6 +3115,7 @@ def build_deterministic_skills_result(
                 "skill_key": candidate["skill_key"],
                 "category": _skill_category(candidate["skill"], candidate["category_hints"]),
                 "jd_relevance": relevance,
+                "b243_jd_relevance": raw_jd_relevance,
                 "evidence_strength": evidence_strength,
                 "required_match": required_match,
                 "preferred_match": preferred_match,
@@ -3142,7 +3168,12 @@ def build_deterministic_skills_result(
         or row["preferred_match"]
     ]
     secondary_rows = [row for row in rows if row not in primary_rows]
-    selected_rows = (primary_rows + secondary_rows)[: max(1, max_items)]
+    from tailoring.unified_content_quality_b243 import initial_skill_order, policy_active
+    ordered = primary_rows + secondary_rows
+    if policy_active(stable_analysis):
+        # Stable sort, actual JD matches before project-supported fallback.
+        ordered.sort(key=initial_skill_order, reverse=True)
+    selected_rows = ordered[: max(1, max_items)]
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in selected_rows:
         grouped[row["category"]].append(row)

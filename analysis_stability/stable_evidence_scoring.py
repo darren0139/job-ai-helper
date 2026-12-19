@@ -899,6 +899,10 @@ def classify_credential_requirement(value: Any) -> str:
         flags=re.IGNORECASE,
     ):
         return "explicit_certification"
+    if _V312A17_RUNTIME_ACTIVE and not (_REVIEW419_LEGACY_PARSER.get() or _PRE_B229_JD_PARSER.get()):
+        from analysis_stability.qualification_duration_p3c2a import qualification_spec
+        if qualification_spec(surface):
+            return "explicit_education"
     if re.search(
         r"\b(?:degree|bachelors?|master(?:'s|s)?|phd|doctorate|diploma|"
         r"academic qualifications?|educational background)\b",
@@ -3925,6 +3929,13 @@ def _evidence_source_is_requirement_compatible(
     ):
         return False
 
+    # A short Skills label can win lexical ranking but cannot witness
+    # an experience duration, even when the actual role earns partial credit.
+    if (section == "skills" and _V312A17_RUNTIME_ACTIVE
+            and re.search(r"\b\d+(?:\.\d+)?\s*\+?\s+years?\b", focus)
+            and re.search(r"\bexperience\b", focus)):
+        return False
+
     if section != "education":
         return True
 
@@ -4140,9 +4151,7 @@ def _apply_capability_none_recovery(
     }
 
     for row in output:
-        if _clean_text(row.get("match_label")).lower() != "none":
-            continue
-
+        previous_label = _clean_text(row.get("match_label")).lower()
         capability_id = _clean_text(row.get("capability_id"))
         resolution_source = _clean_text(row.get("capability_resolution_source"))
         if not capability_id or resolution_source != "canonical_taxonomy":
@@ -4156,6 +4165,21 @@ def _apply_capability_none_recovery(
         # a preliminary none because doing so can cross domains.
         if bool(capability_record.get("explicit_only")):
             continue
+        # A bare language label must not suppress implementation evidence
+        # that would independently be recovered in its absence. Preserve the
+        # capability's existing taxonomy requirements for each candidate row.
+        witnesses = row.get("evidence") or []
+        skill_only = (
+            _V312A17_RUNTIME_ACTIVE and previous_label == "transferable"
+            and capability_record.get("evidence_policy") == "c_cpp_v1"
+            and capability_record.get("allow_stronger_single_row_reselection") is True
+            and len(witnesses) == 1 and witnesses[0].get("section") == "skills"
+            and evaluate_capability_evidence(
+                capability_id, row, witnesses[0].get("text") or "", taxonomy,
+            ).get("reason") == "language_skill_only"
+        )
+        if previous_label != "none" and not skill_only:
+            continue
 
         best_row: dict[str, str] | None = None
         best_decision: dict[str, Any] | None = None
@@ -4166,6 +4190,8 @@ def _apply_capability_none_recovery(
 
         for evidence_row in evidence_index:
             if not _evidence_source_is_requirement_compatible(row, evidence_row):
+                continue
+            if skill_only and evidence_row.get("section") not in {"projects", "experience"}:
                 continue
             evidence_text = str(evidence_row.get("text") or "")
             if not _clean_text(evidence_text):
@@ -4182,7 +4208,7 @@ def _apply_capability_none_recovery(
 
             label = _clean_text(decision.get("label")).lower()
             rank = _LABEL_ORDER_FOR_RESELECTION.get(label, 0)
-            if rank <= 0:
+            if rank <= 0 or (skill_only and label != "direct"):
                 continue
 
             coverage, overlap = deterministic_evidence_coverage_metrics(
@@ -4231,7 +4257,7 @@ def _apply_capability_none_recovery(
         row["match_overlap_count"] = best_overlap
         row["capability_none_recovery"] = {
             "policy_version": CAPABILITY_NONE_RECOVERY_POLICY_VERSION,
-            "status": "recovered_from_none",
+            "status": "stronger_implementation_reselected" if skill_only else "recovered_from_none",
             "capability_id": capability_id,
             "resolution_source": resolution_source,
             "recovered_label": recovered_label,
@@ -5326,6 +5352,24 @@ def build_stable_analysis(
                 evidence[0]['evidence_similarity'] = f'{coverage:.3f}'
     if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
         _apply_b229_recognition(taxonomy_validated, evidence_index, raw_resume_text, canonical["acronym_map"])
+    p3c2a_audit = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.qualification_duration_p3c2a import apply_policy as apply_qualification_duration
+        p3c2a_audit = apply_qualification_duration(
+            taxonomy_validated, evidence_index, resume_profile, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"],
+        )
+    p3c2_stack_audit = []
+    p3c2_scope_proposals = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.context_stack_p3c2 import apply_stack_cap, classification_proposals
+        p3c2_stack_audit = apply_stack_cap(taxonomy_validated, evidence_index, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"])
+        p3c2_scope_proposals = classification_proposals(taxonomy_validated)
+        from analysis_stability.technical_recognition_p3c2d import apply_policy as apply_p3c2d
+        apply_p3c2d(taxonomy_validated, evidence_index, raw_resume_text, coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity, acronym_map=canonical["acronym_map"])
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5366,6 +5410,11 @@ def build_stable_analysis(
             "policy_version": "v312b229a0-ci-cd-single-witness-v1",
             "selection_count": len(b229a0_audit), "audit": b229a0_audit,
         }} if _V312A17_RUNTIME_ACTIVE else {}),
+        **({"native_qualification_duration_p3c2a": {
+            "policy_version": "p3c2a-qualification-duration-v1",
+            "selection_count": len(p3c2a_audit),
+            "audit": p3c2a_audit,
+        }} if p3c2a_audit else {}),
         "scoring_version": scoring_version,
         **({"matching_policy_identity": policy_identity,
             "effective_requirement_scope": canonical["effective_requirement_scope"]} if policy_identity else {}),
@@ -5383,6 +5432,8 @@ def build_stable_analysis(
             raw_resume_text, raw_jd_text, taxonomy_version, registry_version, scoring_version, scope
         ),
         "canonical_requirements": taxonomy_validated,
+        "p3c2_named_stack_audit": p3c2_stack_audit,
+        "p3c2_scope_review_proposals": p3c2_scope_proposals,
         "capability_evidence_reselection": {
             "policy_version": CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION,
             "selection_count": len(evidence_reselection_audit),

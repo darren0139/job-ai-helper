@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 from copy import deepcopy
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -161,7 +162,7 @@ class AllCanonicalFitHandoffTests(unittest.TestCase):
         with TemporaryDirectory() as temp_dir:
             root = Path(temp_dir)
             source = root / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             render_index = 0
 
             def fake_generate(**kwargs):
@@ -200,6 +201,12 @@ class AllCanonicalFitHandoffTests(unittest.TestCase):
                 return 2 if overflow_full_payload and count == 16 else 1
 
             with (
+                patch(
+                    "resume_builder.source_template_fidelity_b246.audit_rendered_headers",
+                    return_value={"version": "b246-source-template-fidelity-v1",
+                                  "status": "passed", "headers": [],
+                                  "violations": [], "unresolved": []},
+                ),
                 patch(
                     "resume_builder.docx_projects_skills_replacer."
                     "source_docx_signature",

@@ -1,6 +1,6 @@
 import unittest
 from copy import deepcopy
-from tailoring.joint_gap_campaign_b228d5 import propose, _gap_hits, _skill_lines
+from tailoring.joint_gap_campaign_b228d5 import propose, _gap_hits, _skill_lines, _prefers_tied_project_evidence
 
 
 def fixture():
@@ -36,5 +36,21 @@ class JointCampaign(unittest.TestCase):
         s,f,r,c=fixture();p,_=propose(s,f,r,{**c,'max_bullets_per_project':2});self.assertEqual(len({x['signature'] for x in p}),len(p));self.assertTrue(all(len(row['draft_bullets'])<=2 for x in p for row in x['projects']['recommended_projects']))
     def test_current_native_witness_not_donor(self):
         s,f,r,c=fixture();r[2]['evidence'].append({'text':'Implemented repeated navigation.'});p,_=propose(s,f,r,c);self.assertFalse(any(x.get('bullet_removed')=='Implemented repeated navigation.' for x in p))
+
+    def test_equally_ranked_restoration_preserves_existing_project_claims(self):
+        session = "Implemented offline SQLite sessions with a persistent activity history."
+        roles = "Implemented access policies for inventory roles."
+        original = [("tracker", (session,)), ("catalog", ("Built an inventory catalog.",))]
+        verified = {"rank": (41, 5), "retained_skills": [("Tools", ("Git",))],
+                    "requirement_deltas_from_baseline": []}
+        restore = {**verified, "retained_projects": [original[0], ("catalog", (*original[1][1], roles))]}
+        swap = {**verified, "retained_projects": [("tracker", ()), ("catalog", (*original[1][1], roles))]}
+        self.assertTrue(_prefers_tied_project_evidence(original, restore, swap))
+        self.assertFalse(_prefers_tied_project_evidence(original, swap, restore))
+        self.assertFalse(_prefers_tied_project_evidence(original, {**restore, "rank": (40, 5)}, swap))
+        self.assertFalse(_prefers_tied_project_evidence(
+            original, {**restore, "requirement_deltas_from_baseline": [{"requirement_id": "changed"}]}, swap
+        ))
+
 
 if __name__=='__main__':unittest.main()

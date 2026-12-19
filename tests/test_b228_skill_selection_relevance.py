@@ -39,6 +39,27 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
         second = apply_adaptive_skill_selection(result, mode="balanced", stable_analysis=stable)
         self.assertEqual(second["deterministic_skill_ranking"], result["deterministic_skill_ranking"])
 
+    def test_supported_literal_framework_in_compound_jd_is_ranked_without_awarding_credit(self):
+        stable = {"canonical_requirements": [{
+            "requirement_id": "web-stack", "importance": "core",
+            "text": "Develop full-stack applications using Java, Spring Boot and Maven.",
+            "match_label": "none", "evidence_strength": 0,
+        }]}
+        source = {"deterministic_skill_ranking": [
+            {"skill": "Spring Boot", "category": "Backend & Database", "resume_support": True,
+             "jd_relevance": 2, "evidence_strength": 3, "deterministic_priority_score": 45},
+            {"skill": "Spring", "category": "Backend & Database", "resume_support": True,
+             "jd_relevance": 2, "evidence_strength": 3, "deterministic_priority_score": 45},
+        ]}
+        initial = deepcopy(stable)
+        result = apply_adaptive_skill_selection(source, mode="full_pool_optimized", stable_analysis=stable)
+        framework, other = result["deterministic_skill_ranking"]
+        self.assertEqual(framework["relevance_classification"], "exact_named_jd_technology")
+        self.assertEqual(framework["selection_requirement_associations"][0]["requirement_id"], "web-stack")
+        self.assertFalse(framework.get("required_match", False))
+        self.assertEqual(other["selection_requirement_associations"], [])
+        self.assertEqual(stable, initial)
+
     def test_adaptive_modes_distinguish_rendering_eligibility_and_manual_identity(self):
         labels = ["Python", "C", "C++", "C#", "F#", *[f"Tool {index:03}" for index in range(126)]]
         saved = {"deterministic_skill_ranking": [
@@ -60,9 +81,20 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
         self.assertEqual(focused["skill_priorities"][0]["skill"], "Python")
         self.assertEqual(balanced["adaptive_fit_selection"]["selected_count"], 24)
         receipt = preserve["adaptive_fit_selection"]
-        self.assertEqual(receipt["initial_rendered_skill_count"], 18)
-        self.assertEqual(len(receipt["restoration_eligible_skill_keys"]), 131)
-        self.assertEqual(len(receipt["initially_deferred_skill_keys"]), 113)
+        # No prior skill_lines footprint: the current minimum-eight seed applies.
+        self.assertEqual(receipt["initial_rendered_skill_count"], 8)
+        self.assertEqual(receipt["selected_count"], 8)
+        eligible = receipt["restoration_eligible_skill_keys"]
+        selected = receipt["selected_skill_keys"]
+        deferred = receipt["initially_deferred_skill_keys"]
+        self.assertEqual(len(eligible), 131)
+        self.assertEqual(len(set(eligible)), 131)
+        self.assertEqual(len(deferred), 123)
+        self.assertEqual(len(set(selected)), 8)
+        self.assertEqual(len(set(deferred)), 123)
+        self.assertEqual(set(selected) | set(deferred), set(eligible))
+        self.assertFalse(set(selected) & set(deferred))
+        self.assertEqual(preserve["skill_priorities"][0]["skill"], "Python")
         self.assertEqual(receipt["protected_skill_keys"], [])
         self.assertEqual(full["adaptive_fit_selection"]["selected_count"], 131)
         self.assertEqual(full["adaptive_fit_selection"]["restoration_eligible_skill_keys"], [])

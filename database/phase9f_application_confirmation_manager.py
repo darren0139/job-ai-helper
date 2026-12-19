@@ -555,6 +555,7 @@ def confirm_phase9f_application_session(
     discovered_job_id: int | None = None,
     reconfirm_confirmation_id: str | None = None,
     _policy_reconfirmation: dict[str, Any] | None = None,
+    _source_sync_reconfirmation: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Atomically create and exactly configure one existing Application Session."""
     prepared = prepare_phase9f_d_confirmation(
@@ -568,8 +569,10 @@ def confirm_phase9f_application_session(
         confirmed_intensity=confirmed_intensity,
     )
     revision = reconfirm_confirmation_id is not None
-    if _policy_reconfirmation and not revision:
+    if (_policy_reconfirmation or _source_sync_reconfirmation) and not revision:
         raise ValueError("An active guarded confirmation is required for policy reconfirmation.")
+    if _policy_reconfirmation and _source_sync_reconfirmation:
+        raise ValueError("Source synchronization and policy reconfirmation cannot be combined.")
     if revision:
         if existing_application_id is None or not reconfirm_confirmation_id:
             raise Phase9FDConfirmationError("A current confirmation and application are required.", code="reconfirmation_missing_parent")
@@ -579,6 +582,14 @@ def confirm_phase9f_application_session(
         prepared["confirmation_content_identity"]["session_reconfirmation"] = {
             "policy_version": VERSION, "previous_confirmation_id": reconfirm_confirmation_id,
         }
+        if _source_sync_reconfirmation:
+            prepared["confirmation_content_identity"]["session_reconfirmation"].update(
+                kind="b251_same_source_evidence_refresh",
+                source_sync_policy_version="b251-evidence-source-synchronization-v1",
+                prior_execution_id=_source_sync_reconfirmation["execution_id"],
+                previous_evidence_fingerprint=_source_sync_reconfirmation["old_evidence_fingerprint"],
+                current_evidence_fingerprint=_source_sync_reconfirmation["new_evidence_fingerprint"],
+            )
         if _policy_reconfirmation:
             transition = _policy_reconfirmation["transition"]
             prepared["confirmation_content_identity"]["session_reconfirmation"].update(
@@ -636,7 +647,20 @@ def confirm_phase9f_application_session(
             else:
                 if any(phase9f_a_snapshot.get(k) != prior_jd.get(k) for k in ('raw_jd_sha256','canonical_requirement_fingerprint','canonical_jd_id','source_version_id')):
                     raise Phase9FDConfirmationError("Reconfirmation must preserve the exact JD and importance.", code="reconfirmation_jd_mismatch")
-                if prepared['selected_candidate']['normalized_source_fingerprint'] == prior['selected_candidate']['normalized_source_fingerprint']:
+                if _source_sync_reconfirmation:
+                    # b251_source_sync_reconfirmation: only evidence may change;
+                    # the selected immutable Base and exact JD stay fixed.
+                    if prepared["selected_candidate"]["normalized_source_fingerprint"] != prior["selected_candidate"]["normalized_source_fingerprint"]:
+                        raise Phase9FDConfirmationError("Source synchronization cannot substitute a different Base.", code="b251_base_changed")
+                    if confirmed_intensity != previous["confirmed_intensity"] or confirmed_intensity not in {"minor", "full"}:
+                        raise Phase9FDConfirmationError("Source synchronization must preserve Minor/Full intensity.", code="b251_intensity_changed")
+                    from database.source_synchronization_b251 import verify_source_sync_in_transaction
+                    verify_source_sync_in_transaction(
+                        connection, application_id=int(existing_application_id),
+                        previous_confirmation_id=previous["confirmation_id"],
+                        source_sync=_source_sync_reconfirmation,
+                    )
+                elif prepared["selected_candidate"]["normalized_source_fingerprint"] == prior["selected_candidate"]["normalized_source_fingerprint"]:
                     raise Phase9FDConfirmationError("Choose a different immutable starting source.", code="reconfirmation_same_source")
             application_id = int(existing_application_id)
         if existing_application_id is not None and not revision:
