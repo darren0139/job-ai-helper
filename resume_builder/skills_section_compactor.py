@@ -113,6 +113,7 @@ def compact_skills_one_step(
     *,
     minimum_items_per_category: int = 1,
     minimum_total_items: int = 8,
+    observed_single_line_categories: frozenset[str] = frozenset(),
 ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
     """Remove one lowest-value skill without rewriting any skill name."""
     compacted = deepcopy(tailored_skills)
@@ -145,6 +146,10 @@ def compact_skills_one_step(
             if _clean_text(item)
         ]
 
+        # Shortening a measured single line cannot free a physical line.
+        # A permitted whole-category removal still has a layout effect.
+        if len(items) > 1 and category in observed_single_line_categories:
+            continue
         for item_index, skill in enumerate(items):
             priority = priorities.get(_normalise_key(skill), {})
             # An unrelated singleton can consume an entire line. Preserve

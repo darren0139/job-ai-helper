@@ -44,13 +44,13 @@ def protect_base_witnesses(projects, baseline):
     return result, protected
 
 
-def compatible_draft_reasons(previous, current, *, context_matches, lifecycle):
+def compatible_draft_reasons(previous, current, *, context_matches, lifecycle, allowed_statuses=("draft",)):
     """Explain the existing strict compatibility predicate without relaxing it."""
     if previous.get("generation_id") == current.get("generation_id"):
         return ["same_generation"]
     if previous.get("application_id") != current.get("application_id"):
         return ["different_application"]
-    if previous.get("status") != "draft" or not context_matches:
+    if previous.get("status") not in allowed_statuses or not context_matches:
         return ["draft_or_context_mismatch"]
     p, c = lifecycle(previous), lifecycle(current)
     reasons = []
@@ -96,5 +96,6 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2+b250ef1',
         current_search_version)}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current

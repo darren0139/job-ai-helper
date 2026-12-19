@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2+b250ef1"
+VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2+b250ef1+b250ef2"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -134,7 +134,7 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     packs, packing = propose_horizontal_packs(options, layout, apply_item)
     horizontal = [trial("restore_inline_skill", s=option["skills"], hits=item["hits"], edit_count=1,
                         skills_added=[item["text"]], horizontal_fit_hint=0,
-                        density_skill_priority=option["quality_gain"])
+                        density_skill_credits={item["text"]: option["quality_gain"]})
                   for option, item in zip(options, items)]
     for pack in packs:
         indices = pack["change_indices"]
@@ -142,8 +142,10 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
                                 hits=[hit for index in indices for hit in items[index]["hits"]],
                                 edit_count=len(indices), skills_added=pack["change_applied"]["restored_skills"],
                                 horizontal_fit_hint=0,
-                                density_skill_priority=max(options[index]["quality_gain"] for index in indices)))
-    horizontal.sort(key=lambda c: (*_hits_key(c["gap_hits"]), -c["density_skill_priority"], c["signature"]))
+                                density_skill_credits={items[index]["text"]: options[index]["quality_gain"]
+                                                       for index in indices}))
+    horizontal.sort(key=lambda c: (*_hits_key(c["gap_hits"]),
+                                   tuple(sorted(-p for p in c["density_skill_credits"].values())), c["signature"]))
 
     vertical = []
     active = scope(normal)
@@ -187,7 +189,7 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
                                   hits=move["gap_hits"] + inline["gap_hits"],
                                   edit_count=1 + inline["edit_count"], project=move["project"],
                                   bullet_added=move["bullet_added"], skills_added=inline["skills_added"],
-                                  density_skill_priority=inline["density_skill_priority"],
+                                  density_skill_credits=inline["density_skill_credits"],
                                   density_new_activity=move["density_new_activity"], horizontal_fit_hint=0))
     moves = {move["signature"]: move for move in [*combined, *vertical, *horizontal]}
     admission.update(constructed_candidate_count=len(moves), cheap_evaluation_count=len(moves),

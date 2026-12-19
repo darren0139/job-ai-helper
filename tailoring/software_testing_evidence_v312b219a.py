@@ -85,6 +85,15 @@ _GENERAL_BLOCKED_WORK = re.compile(
 )
 
 
+_AUTOMATED_TESTING_FAMILIARITY = re.compile(
+    r"(?:familiarity with|knowledge of) automated (?:software )?testing", re.I,
+)
+
+
+def automated_testing_familiarity(focus):
+    return bool(_AUTOMATED_TESTING_FAMILIARITY.fullmatch(" ".join(focus.split()).strip(" .")))
+
+
 def _general_testing_activity(line):
     # A test-related verb needs a software context. CI is context for an
     # explicit test action, but CI configuration alone supplies no such action.
@@ -155,6 +164,11 @@ def evaluate_software_testing(requirement: dict, evidence: str) -> dict | None:
         # alone cannot establish QA collaboration, certification or leadership.
         qualified = bool(_QUALIFIED.search(focus))
         if requested:
+            if (NATIVE_POLICY_ACTIVE and requested == {"automated"}
+                    and automated_testing_familiarity(focus) and "automated" in matched
+                    and "automated" in _general_testing_activity(line)):
+                rows.append(_decision('direct', 'explicit_software_test_automation', requested, matched))
+                continue
             if not matched:
                 rows.append(_decision('weak' if action and supported else 'none','requested_testing_modalities_not_established',requested,set()))
                 continue

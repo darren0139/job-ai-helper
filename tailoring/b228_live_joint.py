@@ -29,7 +29,7 @@ def _progress(callback, message):
 def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify, bonus, settings, progress=None):
     """Reuse the native campaign for a bounded additive pass on an exact winner."""
     mode = settings.get("page_density_mode") or "none"
-    receipt = {"version": "b250ef1-final-density-v1", "requested_mode": mode,
+    receipt = {"version": "b250ef2-final-density-v1", "requested_mode": mode,
                "effective_render_mode": incumbent_fit.get("page_density_mode"), "adopted": False}
     if mode == "none":
         return incumbent_fit, {**receipt, "reason": "density_disabled", "render_requests": 0}
@@ -37,9 +37,12 @@ def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify,
         return incumbent_fit, {**receipt, "reason": "authenticated_source_pool_unavailable", "render_requests": 0}
     from resume_builder.adaptive_skill_restoration import INITIAL_PROBES
 
+    limit = settings.get("final_density_render_limit", INITIAL_PROBES * (2 if mode == "maximize" else 1))
+    if type(limit) is not int or not 1 <= limit <= 24:
+        return incumbent_fit, {**receipt, "reason": "invalid_final_restoration_budget", "render_requests": 0}
     final_settings = {**settings, "joint_screening_mode": "complete", "joint_checkpoint": None,
-                      "joint_initial_render_limit": INITIAL_PROBES, "joint_max_render_limit": INITIAL_PROBES,
-                      "joint_elapsed_limit_seconds": 180, "final_density_restoration": True}
+                      "joint_initial_render_limit": min(INITIAL_PROBES, limit), "joint_max_render_limit": limit,
+                      "joint_elapsed_limit_seconds": max(180, limit * 30), "final_density_restoration": True}
     winner, review = run_live_joint(
         source_projects=source_projects, incumbent_fit=incumbent_fit,
         render=lambda projects, skills, header: render(projects, skills, header, mode),

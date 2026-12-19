@@ -65,7 +65,11 @@ def _p3c2a_surviving_requirement_matches(previous, current, path):
         return True
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229D, P3C2A, P3C2_CONTEXT_STACK
     # Exact registered recognition successors do not alter credential geometry.
-    from tailoring.phase9f_scoring_policy_registry_v312b2190 import P3C2D, P3C2D1
+    from tailoring.phase9f_scoring_policy_registry_v312b2190 import P3C2D, P3C2D1, P3C2D2, P3C2D3
+    if path and tuple(path[-2:]) == (P3C2D2, P3C2D3):
+        path = path[:-1]
+    if path and tuple(path[-2:]) == (P3C2D1, P3C2D2):
+        path = path[:-1]
     if path and tuple(path[-2:]) == (P3C2D, P3C2D1):
         path = path[:-2]
     elif path and path[-1] == P3C2D:
@@ -241,6 +245,13 @@ def build_preview(*, transition: dict, baseline_report: dict, generation: dict, 
     result['starting_document_contract'] = deepcopy(contract)
     result['verification_mode'] = 'selected_base_docx_vs_final_docx'
     result['initial_document_status'] = 'not_available_for_handoff'
+    if (generation.get("fit_result") or {}).get("b228_base_preservation"):
+        from tailoring.b228_base_preservation import bind_normal_approval_policy
+
+        bind_normal_approval_policy(
+            result, generation, raw_jd=raw, base_sha256=source_artifact["sha256"],
+            base_docx=source_artifact.get("artifact_bytes"),
+        )
     projection = {key: deepcopy(sealed[key]) for key in BASE_FIELDS}
     projection['document_analysis'] = deepcopy(sealed['meta']['document_analysis'])
     return {'preview': preview, 'native_result': result, 'current_base': projection}

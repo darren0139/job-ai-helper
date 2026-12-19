@@ -20,6 +20,34 @@ class SoftwareTestingPolicyTests(unittest.TestCase):
         self.assertEqual(x['supported_testing_modalities'],['unit'])
         self.assertEqual(x['missing_testing_modalities'],['acceptance','integration','system'])
         self.assertEqual(x['reason'],'partial_named_software_testing_coverage')
+    def test_native_automated_testing_familiarity_requires_attributed_work(self):
+        from tailoring.document_grounded_analysis import analyze_actual_resume_against_jd
+
+        focus = "Familiarity with automated testing"
+        examples = (
+            ("Automated unit testing and CI with GitHub Actions, running the full test suite.", "direct"),
+            ("Wrote automated unit tests for the Python application.", "direct"),
+            ("Configured CI for dependency checks and compilation.", "none"),
+            ("Automated testing for hardware calibration.", "none"),
+            ("Built regression and audit tooling for logging.", "none"),
+            ("Planned to automate tests for a software application.", "none"),
+            ("The QA team executed automated unit tests.", "none"),
+        )
+        for bullet, expected in examples:
+            with self.subTest(bullet=bullet):
+                result = analyze_actual_resume_against_jd(
+                    resume_text="Projects\nExample Application\n" + bullet,
+                    jd_text="Qualifications:\n" + focus,
+                    jd_profile={"required_skills": [focus]},
+                    resume_profile={"projects": [{"title": "Example Application", "bullets": [bullet]}]},
+                )
+                row = next(r for r in result["stable_analysis"]["canonical_requirements"] if r["text"] == focus)
+                if expected == "direct":
+                    self.assertEqual((row["match_label"], row["evidence_strength"]), ("direct", 5))
+                    self.assertEqual(row["evidence"][0]["text"], bullet)
+                else:
+                    self.assertNotIn(row["match_label"], {"transferable", "direct"})
+
     def test_exact_unit_and_full_compound(self):
         self.case('Experience with unit testing','Implemented and executed unit tests for the Python application.','direct')
         self.case('Execute unit, integration, system and user acceptance testing','Executed unit, integration, system and user acceptance testing for a web application.','direct')

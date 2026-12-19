@@ -3818,20 +3818,58 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
     return None
 
 
-def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progress):
-    """Prefer a previously verified compatible draft over a regressing new result.
+def _historical_native_page_matches(fit, *, digest, artifact):
+    """Verify page geometry using exact recorded output or a disposable render."""
+    from io import BytesIO
+    from resume_builder.docx_projects_skills_replacer import convert_docx_to_pdf_if_possible
+    from docx import Document
+    from resume_builder.source_template_fidelity_b246 import audit_rendered_headers, inspect_source
+    from pypdf import PdfReader
+    from pypdf.errors import PdfReadError
 
-    The newly fitted document remains saved under its own generation identity.
-    No historical receipt is copied, no generation is approved here.
-    """
+    path = Path(fit["docx_path"])
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != digest:
+        return False
+    recorded = fit.get("b228_live_joint") or {}
+    saved_pdf = fit.get("pdf_path")
+    if saved_pdf and recorded.get("adopted_docx_sha256") == digest and recorded.get("adopted_pdf_sha256"):
+        pdf_bytes = Path(saved_pdf).read_bytes() if Path(saved_pdf).is_file() else b""
+        if hashlib.sha256(pdf_bytes).hexdigest() == recorded["adopted_pdf_sha256"]:
+            try:
+                return len(PdfReader(BytesIO(pdf_bytes)).pages) == 1
+            except PdfReadError:
+                return False
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(prefix="historical_fit_") as temporary:
+        document = Path(temporary) / f"history_{uuid.uuid4().hex}.docx"
+        document.write_bytes(content)
+        pdf = convert_docx_to_pdf_if_possible(document)
+        if pdf is None:
+            return False
+        try:
+            audit = audit_rendered_headers(
+                document, pdf, fit.get("project_header_layout_used"),
+                source=inspect_source(Document(BytesIO(artifact["artifact_bytes"]))),
+            )
+            return audit["status"] == "passed"
+        finally:
+            pdf.unlink(missing_ok=True)
+
+
+def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progress):
+    """Use the best eligible exact document without restoring search state."""
     from database.tailoring_verification_manager import get_latest_tailoring_verification
-    from tailoring.b228_base_preservation import (
-        assess_normal_candidate, compare_native_evidence, recorded_approval_matches,
-    )
+    from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
+    from tailoring.b228_base_preservation import assess_normal_candidate, compare_native_evidence
+    from tailoring.final_uniqueness_b249d import audit_fit
+    from tailoring.historical_draft_protection_b237b import historical_draft_reasons, historical_preference
+    from tailoring.phase8_verification import build_phase8_generation_snapshot_fingerprint
+    from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus, preserves_native_bonus
+    from tailoring.phase9f_policy_transition_v312b215c import authenticate_final
     from tailoring.project_narrative_b239b import authenticated_quality
-    from tailoring.optimizer_quality_b233 import compatible_draft_reasons, compatible_search_policy_revision
     from tailoring.stable_document_parity_b237a import METRICS, parity
-    from tailoring.historical_draft_protection_b237b import historical_preference
 
     section = execution.get("section_scope") or {}
     if not (section.get("projects_addressable") and section.get("skills_addressable")):
@@ -3841,38 +3879,24 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     quality_mode = selected_mode == "full_pool_optimized" and selected_settings.get("allow_bullet_fusion") is True
     prior = []
     for candidate in list_tailoring_generations(int(saved["application_id"])):
-        # A high historical score is not permission to restore a malformed header.
-        from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
-        format_audit = (candidate.get("fit_result") or {}).get("b246_format_fidelity") or {}
+        reasons = historical_draft_reasons(
+            candidate, saved,
+            context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
+            lifecycle=lambda row: _optimizer_compatible_lifecycle(row, requested_mode=selected_mode),
+        )
+        if reasons:
+            print("[B2.37b] Historical draft rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
+            continue
+        fit = candidate.get("fit_result") or {}
+        format_audit = fit.get("b246_format_fidelity") or {}
         if format_audit.get("version") != source_format_version or format_audit.get("status") != "passed":
             print("[B2.46] Historical draft requires format revalidation", str(candidate.get("generation_id"))[:8], flush=True)
             continue
-        reasons = compatible_draft_reasons(candidate, saved,
-                context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
-                lifecycle=lambda row: _optimizer_compatible_lifecycle(row, requested_mode=selected_mode))
-        if quality_mode and reasons == ['fit_setting:joint_optimization_policy']:
-            previous_settings = (_optimizer_compatible_lifecycle(candidate, requested_mode=selected_mode).get('fit') or {}).get('settings') or {}
-            if compatible_search_policy_revision(previous_settings.get('joint_optimization_policy'), selected_settings.get('joint_optimization_policy')):
-                reasons = []
-        if reasons:
-            print("[B2.33] Historical draft rejected", str(candidate.get("generation_id"))[:8], reasons, flush=True)
-            continue
-        receipt = get_latest_tailoring_verification(int(saved["application_id"]), str(candidate["generation_id"]), read_only=True)
-        if not isinstance(receipt, dict) or receipt.get("approval_ready") is not True:
-            print("[B2.33] Historical draft rejected", str(candidate.get("generation_id"))[:8], "approval_receipt_missing_or_not_ready", flush=True)
-            continue
-        if not recorded_approval_matches(receipt, candidate):
-            print("[B2.33] Historical draft rejected", str(candidate.get("generation_id"))[:8], "exact_receipt_binding_failed", flush=True)
-            continue
-        from tailoring.final_uniqueness_b249d import audit_fit
-
-        fit = candidate.get("fit_result") or {}
-        if audit_fit(fit)["status"] != "checked":
-            print("[B2.33] Historical draft held", str(candidate.get("generation_id"))[:8],
-                  "current_achievement_uniqueness_requires_review", flush=True)
-            continue
-        decision = receipt.get("b228_base_preservation") or {}
-        prior.append((candidate, receipt, decision))
+        receipt = get_latest_tailoring_verification(
+            int(saved["application_id"]), str(candidate["generation_id"]), read_only=True,
+        )
+        if isinstance(receipt, dict):
+            prior.append((candidate, receipt))
     if not prior:
         return None
     verifier = _normal_fit_verifier(execution=execution, artifact=artifact, target=saved,
@@ -3880,54 +3904,82 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     verification, raw_jd = verifier(saved["fit_result"])
     current = assess_normal_candidate(verification, saved, raw_jd=raw_jd,
         base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
-    retained = []
     current_analysis = verification.get("after_stable_analysis") or {}
     current_q = authenticated_quality(saved["fit_result"], current.get("candidate_docx_sha256"),
                                       marginal_analysis=current_analysis) if quality_mode else None
-    for candidate, receipt, decision in prior:
+
+    def bonus(receipt, fit):
+        return phase8_native_bonus(receipt, raw_jd=raw_jd, final_path=Path(fit["docx_path"]),
+                                   selected_base_sha256=artifact["sha256"])
+
+    current_bonus = bonus(verification, saved["fit_result"])
+    retained = []
+    for candidate, receipt in prior:
         source_id = str(candidate["generation_id"])
+        fit = candidate["fit_result"]
         try:
-            old_analysis = receipt.get("after_stable_analysis") or {}
-            q = authenticated_quality(candidate.get("fit_result") or {}, decision.get("candidate_docx_sha256"),
-                                      marginal_analysis=current_analysis) if quality_mode else None
-            comparison = compare_native_evidence(current_analysis, old_analysis)
-            reason = historical_preference(decision, current, old_analysis, current_analysis,
-                                           comparison, q, current_q, quality_mode=quality_mode)
-            if not reason.startswith("retain_"):
-                print("[B2.37b] Historical draft held", source_id[:8], reason, flush=True)
+            # The prior receipt authorizes only these fitted bytes and this
+            # generation. Current selection and approval are evaluated afresh.
+            digest = hashlib.sha256(Path(fit["docx_path"]).read_bytes()).hexdigest()
+            authenticate_final(
+                generation=candidate, prior=receipt,
+                snapshot_fingerprint=build_phase8_generation_snapshot_fingerprint(candidate),
+                final_sha=digest,
+            )
+            base = receipt.get("starting_document_contract") or receipt.get("selected_base_bonus_binding") or {}
+            if base.get("selected_base_docx_sha256") != artifact["sha256"] or audit_fit(fit)["status"] != "checked":
                 continue
-            # Verify the exact old generation against the same current frozen
-            # source. Do not promote or rewrite an old receipt or its artifacts.
+            old_analysis = receipt.get("after_stable_analysis") or {}
+            if old_analysis.get("scoring_version") == current_analysis.get("scoring_version"):
+                comparison = compare_native_evidence(current_analysis, old_analysis)
+                if current.get("eligible") and comparison.get("status") not in {"equivalent", "improved"}:
+                    print("[B2.37b] Historical draft held", source_id[:8], comparison.get("reason"), flush=True)
+                    continue
             old_verifier = _normal_fit_verifier(execution=execution, artifact=artifact, target=candidate,
                 projects=candidate.get("projects") or {}, skills=candidate.get("skills") or {})
             fresh, fresh_jd = old_verifier(candidate["fit_result"])
             fresh_decision = assess_normal_candidate(fresh, candidate, raw_jd=fresh_jd,
                 base_sha256=artifact["sha256"], base_docx=artifact["artifact_bytes"])
             fresh_analysis = fresh.get("after_stable_analysis") or {}
-            if (fresh_decision.get("candidate_docx_sha256") != decision.get("candidate_docx_sha256")
-                    or parity(old_analysis, fresh_analysis)["status"] != "matched"):
+            if (fresh_decision.get("candidate_docx_sha256") != digest
+                    or (old_analysis.get("scoring_version") == fresh_analysis.get("scoring_version")
+                        and parity(old_analysis, fresh_analysis)["status"] != "matched")):
                 print("[B2.37b] Historical draft held", source_id[:8], "receipt_reverification_mismatch", flush=True)
                 continue
-            fresh_reason = historical_preference(fresh_decision, current, fresh_analysis, current_analysis,
+            display = fresh.get("technology_display_audit") or {}
+            if (display.get("document_sha256") != digest or display.get("duplicates")
+                    or display.get("category_observations")
+                    or not preserves_native_bonus(current_bonus, bonus(fresh, fit))):
+                print("[B2.37b] Historical draft held", source_id[:8], "technology_or_bonus_floor", flush=True)
+                continue
+            q = authenticated_quality(fit, digest, marginal_analysis=current_analysis) if quality_mode else None
+            reason = historical_preference(fresh_decision, current, fresh_analysis, current_analysis,
                 compare_native_evidence(current_analysis, fresh_analysis), q, current_q, quality_mode=quality_mode)
-            if fresh_reason.startswith("retain_"):
-                retained.append((candidate, fresh_decision,
-                    tuple(fresh_analysis[k] for k in METRICS), q if q is not None else (-999,)*5, fresh_reason))
+            if reason.startswith("retain_"):
+                retained.append((candidate, digest, tuple(fresh_analysis[k] for k in METRICS),
+                                 q if q is not None else (-999,)*5, reason))
+            else:
+                print("[B2.37b] Historical draft held", source_id[:8], reason, flush=True)
         except (KeyError, OSError, TypeError, ValueError) as exc:
             print("[B2.37b] Historical draft held", source_id[:8], type(exc).__name__, str(exc), flush=True)
-    if not retained:
-        return None
-    candidate, decision, _, _, reason = max(retained,
-        key=lambda item: (item[2], item[3], str(item[0]["generation_id"])))
-    message = ("B2.37b: retained freshly reverified compatible draft " + str(candidate["generation_id"])[:8]
-               + " (" + reason + "; new draft " + str(saved["generation_id"])[:8] + " saved for review).")
-    print(message, flush=True)
-    if joint_progress is not None:
+    for candidate, digest, _, _, reason in sorted(
+            retained, key=lambda item: (item[2], item[3], str(item[0]["generation_id"])), reverse=True):
         try:
-            joint_progress(message)
-        except Exception:
-            pass
-    return candidate
+            if not _historical_native_page_matches(candidate["fit_result"], digest=digest, artifact=artifact):
+                continue
+        except (KeyError, OSError, TypeError, ValueError) as exc:
+            print("[B2.37b] Historical page proof unavailable", type(exc).__name__, str(exc), flush=True)
+            continue
+        message = ("B2.37b: retained freshly reverified compatible draft " + str(candidate["generation_id"])[:8]
+                   + " (" + reason + "; new draft " + str(saved["generation_id"])[:8] + " saved for review).")
+        print(message, flush=True)
+        if joint_progress is not None:
+            try:
+                joint_progress(message)
+            except Exception:
+                pass
+        return candidate
+    return None
 
 
 def run_phase9f_normal_fit(

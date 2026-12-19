@@ -1,13 +1,14 @@
 """Measurements of rendered résumé geometry. DOCX margins describe the usable box."""
 from __future__ import annotations
 
+from hashlib import sha256
 from pathlib import Path
 from statistics import mean, median
 from zipfile import BadZipFile
 
 from docx.opc.exceptions import OpcError
 
-VERSION = "b228-native-layout-geometry-v2"
+VERSION = "b228-native-layout-geometry-v3"
 _HEADINGS = {
     "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
     "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
@@ -105,6 +106,12 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
                     "characters": len(text),
                     "bottom_pt": round(box[3], 2),
                 })
+    # A complete Skills paragraph on an actual PDF line is stronger
+    # evidence than inferring no wrapping from a category heading alone.
+    # Matching the full text also works when Skills continues on a new page.
+    prefixes = tuple(f"{category.casefold()}:" for category in skill_categories)
+    complete_skill_line_ids = sorted({_line_identity(text) for _, text in lines
+                                      if text.casefold().startswith(prefixes)})
     top_y = min((box[1] for box, _ in lines), default=top)
     bottom_y = max((box[3] for box, _ in lines), default=top)
     return {
@@ -120,11 +127,23 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         "mean_horizontal_line_utilization": round(mean(min(1.0, (box[2] - box[0]) / width)
                                                        for box, _ in lines), 4) if lines else None,
         "line_count": len(lines),
+        "complete_skill_line_ids": complete_skill_line_ids,
         "skill_categories": {key: {"line_count": len(rows), "wrapped_lines": len(rows) - 1,
                                    "last_line": rows[-1]} for key, rows in skill_lines.items()},
         "project_line_measurements": project_lines,
         "observed_internal_gaps": gaps,
     }
+
+
+def _line_identity(text):
+    return sha256(" ".join(text.split()).casefold().encode("utf-8")).hexdigest()
+
+
+def single_line_skill_categories(layout, skill_lines):
+    observed = {identity for page in (layout or {}).get("pages", [])
+                for identity in page.get("complete_skill_line_ids", [])}
+    return {row["category"] for row in skill_lines
+            if _line_identity(f"{row['category']}: " + ", ".join(row["items"])) in observed}
 
 
 def estimate_skill_line_cost(layout, category, label):

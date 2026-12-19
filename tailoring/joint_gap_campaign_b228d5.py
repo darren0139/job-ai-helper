@@ -381,7 +381,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return v,s,b,digest
     from tailoring.phase9f_native_bonus_v312b220 import preserves_native_bonus as bonus_safe
 
-    def rank(s, fit, density_skill_priority=0):
+    def rank(s, fit, density_skill_quality=()):
         rows = s['requirements'].values()
         hard = sum(RANK.get(r['label'], -1) * 10 + r['strength'] for r in rows if r['importance'] in HARD)
         other = sum(RANK.get(r['label'], -1) * 10 + r['strength']
@@ -427,7 +427,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             rank += (-(len(skill_identities) - len(unique_skills)),)
             if automatic_consolidation:
                 rank += narrative_quality(fit['tailored_projects_used'])
-        return (*rank, density_skill_priority) if final_density else rank
+        return (*rank, density_skill_quality) if final_density else rank
     try:
         basev,bases,baseb,basehash=bound(incumbent_fit)
     except Exception as exc:
@@ -436,7 +436,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return receipt
     current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs, incumbent_fit)
     receipt['incumbent_rank']=best_rank
-    density_priority = 0
+    density_credits = {}
     if full_pool and automatic_consolidation:
         from tailoring.unified_content_quality_b243 import audit as content_audit
         receipt['b243_incumbent_content_audit'] = content_audit(incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],basev['after_stable_analysis'])
@@ -523,6 +523,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
                 receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
                 receipt.setdefault("initial_pool", diagnostic)
+                if final_density:
+                    receipt["density_frontiers_screened"] = receipt.get("density_frontiers_screened", 0) + 1
+                    receipt["last_density_frontier_docx_sha256"] = (
+                        cv.get("document_analysis") or {}
+                    ).get("final_document_sha256")
                 # Reuse exact verdicts. Proposals from an older slate cannot
                 # be applied as edits to a newly verified frontier.
                 unseen = {}
@@ -726,7 +731,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         _, actual_hash = read_fitted_projects(f, Path(f['docx_path']).read_bytes())
                         if actual_hash != digest:
                             raise ValueError('b239_content_readback_failed')
-                credit = 0
+                credit = ()
                 if final_density:
                     from resume_builder.docx_projects_skills_replacer import _PAGE_DENSITY_MAX_FILL
                     from resume_builder.horizontal_skill_packing_b231a import horizontal_layout_preserved
@@ -746,9 +751,16 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         current.get("layout_geometry"), f.get("layout_geometry")
                     ):
                         raise ValueError("final_density_skills_wrapped")
-                    credit = max(density_priority, c.get("density_skill_priority", 0))
+                    new_credits = c.get("density_skill_credits") or {}
+                    if set(new_credits) != set(c.get("skills_added") or []) or new_credits.keys() & density_credits.keys():
+                        raise ValueError("final_density_skill_credit_not_distinct")
+                    candidate_credits = {**density_credits, **new_credits}
+                    # Reuse the admitted qualities. A stronger item takes
+                    # precedence over any number of weaker additions.
+                    credit = tuple(sorted(candidate_credits.values(), reverse=True))
                     p["final_density_verified"] = {"mode": mode, "fill": fill, "target": target,
-                                                   "horizontal_lines_preserved": bool(c.get("skills_added"))}
+                                                   "horizontal_lines_preserved": bool(c.get("skills_added")),
+                                                   "accepted_frontier_credits": candidate_credits}
                 candidate_rank = rank(s, f, credit)
                 if full_pool and previous["status"] not in {"equivalent", "improved"}:
                     raise ValueError("current_frontier:" + previous["reason"])
@@ -798,7 +810,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         ) and bonus_safe(cb,b) and candidate_rank > best_rank:
                     best_rank=candidate_rank;winner=(f,v,s,b)
                     if final_density:
-                        winner_density_priority = credit
+                        winner_density_credits = candidate_credits
                     checkpoint_frontier = c
                     if automatic_consolidation and not final_density and (general_quality(f['tailored_projects_used'])[:5] > general_quality(current['tailored_projects_used'])[:5]
                             or tuple(p.get('b239_content_quality_after') or ()) > tuple(p.get('b239_content_quality_before') or ())):
@@ -839,9 +851,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             stagnant=0
             current,cv,cs,cb=winner
             if final_density:
-                density_priority = winner_density_priority
+                density_credits = winner_density_credits
         elif complete:
-            if neutral:
+            if neutral and not final_density:
                 current,cv,cs,cb=neutral
                 stagnant=0
                 receipt["neutral_frontiers_explored"] = receipt.get("neutral_frontiers_explored", 0) + 1

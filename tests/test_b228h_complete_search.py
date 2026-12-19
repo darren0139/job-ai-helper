@@ -337,7 +337,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         expected = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Inkscape"]}]}
         proposal = {**self.proposal("restore-supported", "Original evidence"),
                     "strategy": "restore_inline_skill", "skills": expected, "skills_added": ["Inkscape"],
-                    "density_skill_priority": 1500}
+                    "density_skill_credits": {"Inkscape": 1500}}
         self.fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": 1}}
         native_verify = self.verify
 
@@ -373,6 +373,63 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertIsNotNone(passed["best_feasible"])
         self.assertTrue(passed["best_feasible"]["final_density_verified"]["horizontal_lines_preserved"])
         self.assertEqual(passed["best_feasible"]["native"]["score_delta"], 0)
+
+    def test_density_reuses_latest_verified_slate_and_skips_rejected_addition(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tests.fitted_resume_test_support import write_fitted_fixture_docx
+
+        self.analysis.update(required_core_coverage_score=50, preferred_coverage_score=0, evidence_strength_score=40)
+        self.fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": 1}}
+        native_verify = self.verify
+
+        def move(current, addition, quality):
+            existing = current["tailored_skills_used"]["skill_lines"][0]["items"]
+            proposal = self.proposal(addition, "Original evidence")
+            return {**proposal, "strategy": "restore_inline_skill",
+                    "skills": {"skill_lines": [{"category": "Tools", "items": [*existing, addition]}]},
+                    "skills_added": [addition], "density_skill_credits": {addition: quality}}
+
+        def screen(pool, source, current, *_):
+            labels = current["tailored_skills_used"]["skill_lines"][0]["items"]
+            if labels == ["SQL"]:
+                return [move(current, "Inkscape", 2000), move(current, "Git", 1500)]
+            if labels == ["SQL", "Git"]:
+                return [move(current, "Docker", 1700)]
+            return []
+
+        def verify(fit):
+            result = native_verify(fit)
+            selected_base = deepcopy(self.analysis)
+            selected_base["canonical_requirements"][0].update(match_label="none", evidence_strength=0)
+            result["selected_base_analysis"] = {"stable_analysis": selected_base}
+            result["approval_ready"] = True
+            return result
+
+        def render(projects, skills, _):
+            labels = skills["skill_lines"][0]["items"]
+            name = labels[-1]
+            fit = self.make_fit(name, projects, 2)
+            path = Path(fit["docx_path"])
+            write_fitted_fixture_docx(path, {"projects": [{"title": "Project Alpha",
+                                                         "bullets": ["Original evidence"]}],
+                                            "skills": {"Tools": labels}})
+            fit["docx_sha256"] = sha256(path.read_bytes()).hexdigest()
+            fit["layout_geometry"]["pages"][0]["skill_categories"] = {
+                "Tools": {"line_count": 2 if name == "Inkscape" else 1}
+            }
+            return {**fit, "tailored_skills_used": skills, "page_density_mode": "maximize",
+                    "density_target_max": 0.97, "page_fill_ratio": 0.95}
+
+        with patch.object(self, "render", side_effect=render), patch.object(self, "verify", side_effect=verify):
+            receipt = self.run_review(screen, maximum=5, final_density_restoration=True, page_density_mode="maximize")
+        self.assertEqual(receipt["probes"][0]["reason"], "final_density_skills_wrapped")
+        self.assertEqual(receipt["best_feasible"]["retained_skills"], [("Tools", ("SQL", "Git", "Docker"))])
+        self.assertEqual(receipt["best_feasible"]["rank"][-1], (1700, 1500))
+        self.assertEqual(receipt["stop_reason"], "candidate_space_exhausted")
+        self.assertEqual(receipt["density_frontiers_screened"], 3)
 
     def test_progresses_past_equivalent_rounds_with_unexplored_combinations(self):
         def propose(*_):

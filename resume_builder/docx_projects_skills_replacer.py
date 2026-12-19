@@ -72,7 +72,9 @@ from resume_builder.adaptive_skill_restoration import (
 from resume_builder.horizontal_skill_packing_b231a import (
     propose_horizontal_packs, horizontal_layout_preserved, supported_horizontal_keys,
 )
-from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout
+from resume_builder.pdf_layout_geometry import (
+    estimate_skill_line_cost, measure_resume_layout, single_line_skill_categories,
+)
 from tailoring.adaptive_skill_selection_v2 import _key as _adaptive_skill_key
 from resume_builder.evidence_aware_fitting import (
     PHASE6C_BULLET_FUSION_VERSION,
@@ -4548,6 +4550,8 @@ def generate_tailored_resume_copy_fit_one_page(
             },
         }
 
+    observed_single_line_categories: frozenset[str] = frozenset()
+
     def build_reduction_candidates(
         projects_state: dict[str, Any] | None,
         skills_state: dict[str, Any] | None,
@@ -4616,6 +4620,7 @@ def generate_tailored_resume_copy_fit_one_page(
             compact_skills, changed, change = compact_skills_one_step(
                 skills_state,
                 minimum_total_items=minimum_total_skills,
+                observed_single_line_categories=observed_single_line_categories,
             )
             if changed:
                 candidates.append(
@@ -4859,6 +4864,16 @@ def generate_tailored_resume_copy_fit_one_page(
         fitting_render = current_render
 
     if fitting_render is None:
+        if allow_skills_compaction and not lock_skills:
+            lines = (working_skills or {}).get("skill_lines") or []
+            initial_layout = measure_resume_layout(
+                current_render.get("pdf_path"), current_render.get("docx_path"),
+                skill_categories=[row["category"] for row in lines],
+            )
+            observed_single_line_categories = frozenset(single_line_skill_categories(initial_layout, lines))
+            optimization_stats["skill_categories_preserved_on_one_rendered_line"] = sorted(
+                observed_single_line_categories
+            )
         reduction_path = build_safe_reduction_path(
             working_projects,
             working_skills,

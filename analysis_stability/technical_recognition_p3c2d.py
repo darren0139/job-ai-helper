@@ -1,11 +1,15 @@
 """P3c.2d: narrowly scoped, visible same-project technical recognition."""
 import re
 from copy import deepcopy
+from tailoring.software_testing_evidence_v312b219a import (
+    automated_testing_familiarity, evaluate_software_testing,
+)
 VERSION = 'p3c2d-technical-recognition-v1.1'
 def has(pattern, text): return bool(re.search(pattern,text,re.I))
 def kind(req):
     t=' '.join(str(req.get('atomic_focus') or req.get('text') or '').lower().split()).strip(' .')
     if re.fullmatch(r'develop and execute automated tests(?: to ensure application quality and reliability)?',t): return 'tests'
+    if automated_testing_familiarity(t): return 'test_familiarity'
     if re.fullmatch(r'(?:build responsive user interfaces and integrate them with backend services(?: and apis)?|experience building responsive user interfaces and integrating them with backend services(?: and apis)?)',t): return 'integration'
     if re.fullmatch(r'(?:equivalent )?real[- ]time user interface and graphics technologies',t): return 'graphics'
     return None
@@ -15,6 +19,10 @@ def evaluate(req,text):
     if not k: return None
     t=' '.join(str(text or '').split())
     if has(r'\b(?:not|never|without|planned|tutorial|observed|teammate|learning|would|proposed)\b',t): return 'none','unverified_activity'
+    if k=='test_familiarity':
+        decision = evaluate_software_testing(req, t)
+        if decision and decision['label'] in {'direct', 'transferable'}:
+            return decision['label'], decision['reason']
     if k=='tests':
         authored=has(r'\b(?:created|wrote|authored|developed|implemented|added)\s+(?:(?:automated|frontend|backend|front-end|back-end|unit|integration|regression|software|api|and|end-to-end)\s+){0,8}tests?\b',t)
         automated=has(r'\b(?:automated|pytest|junit|vitest|jest|playwright|cypress)\b',t)

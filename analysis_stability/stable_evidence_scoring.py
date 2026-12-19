@@ -3929,6 +3929,13 @@ def _evidence_source_is_requirement_compatible(
     ):
         return False
 
+    # A short Skills label can win lexical ranking but cannot witness
+    # an experience duration, even when the actual role earns partial credit.
+    if (section == "skills" and _V312A17_RUNTIME_ACTIVE
+            and re.search(r"\b\d+(?:\.\d+)?\s*\+?\s+years?\b", focus)
+            and re.search(r"\bexperience\b", focus)):
+        return False
+
     if section != "education":
         return True
 
@@ -4144,9 +4151,7 @@ def _apply_capability_none_recovery(
     }
 
     for row in output:
-        if _clean_text(row.get("match_label")).lower() != "none":
-            continue
-
+        previous_label = _clean_text(row.get("match_label")).lower()
         capability_id = _clean_text(row.get("capability_id"))
         resolution_source = _clean_text(row.get("capability_resolution_source"))
         if not capability_id or resolution_source != "canonical_taxonomy":
@@ -4160,6 +4165,21 @@ def _apply_capability_none_recovery(
         # a preliminary none because doing so can cross domains.
         if bool(capability_record.get("explicit_only")):
             continue
+        # A bare language label must not suppress implementation evidence
+        # that would independently be recovered in its absence. Preserve the
+        # capability's existing taxonomy requirements for each candidate row.
+        witnesses = row.get("evidence") or []
+        skill_only = (
+            _V312A17_RUNTIME_ACTIVE and previous_label == "transferable"
+            and capability_record.get("evidence_policy") == "c_cpp_v1"
+            and capability_record.get("allow_stronger_single_row_reselection") is True
+            and len(witnesses) == 1 and witnesses[0].get("section") == "skills"
+            and evaluate_capability_evidence(
+                capability_id, row, witnesses[0].get("text") or "", taxonomy,
+            ).get("reason") == "language_skill_only"
+        )
+        if previous_label != "none" and not skill_only:
+            continue
 
         best_row: dict[str, str] | None = None
         best_decision: dict[str, Any] | None = None
@@ -4170,6 +4190,8 @@ def _apply_capability_none_recovery(
 
         for evidence_row in evidence_index:
             if not _evidence_source_is_requirement_compatible(row, evidence_row):
+                continue
+            if skill_only and evidence_row.get("section") not in {"projects", "experience"}:
                 continue
             evidence_text = str(evidence_row.get("text") or "")
             if not _clean_text(evidence_text):
@@ -4186,7 +4208,7 @@ def _apply_capability_none_recovery(
 
             label = _clean_text(decision.get("label")).lower()
             rank = _LABEL_ORDER_FOR_RESELECTION.get(label, 0)
-            if rank <= 0:
+            if rank <= 0 or (skill_only and label != "direct"):
                 continue
 
             coverage, overlap = deterministic_evidence_coverage_metrics(
@@ -4235,7 +4257,7 @@ def _apply_capability_none_recovery(
         row["match_overlap_count"] = best_overlap
         row["capability_none_recovery"] = {
             "policy_version": CAPABILITY_NONE_RECOVERY_POLICY_VERSION,
-            "status": "recovered_from_none",
+            "status": "stronger_implementation_reselected" if skill_only else "recovered_from_none",
             "capability_id": capability_id,
             "resolution_source": resolution_source,
             "recovered_label": recovered_label,
