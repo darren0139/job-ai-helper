@@ -109,7 +109,9 @@ def skill_fit_receipt(skills, retained_projects, attempts, *, lock_skills, stop_
     rows = skills.get("deterministic_skill_ranking") or []
     if not rows:
         return {}
-    retained = {_key(value) for line in skills.get("skill_lines") or [] for value in line.get("items") or []}
+    from tailoring.technology_display import display_key
+
+    retained = {display_key(value) for line in skills.get("skill_lines") or [] for value in line.get("items") or []}
     initially_rendered = set(initial.get("selected_skill_keys") or [])
     eligible = set(initial.get("restoration_eligible_skill_keys") or [])
     worthwhile = restoration_skill_keys(skills)
@@ -122,7 +124,7 @@ def skill_fit_receipt(skills, retained_projects, attempts, *, lock_skills, stop_
         change = attempt.get("change_applied") or {}
         label = change.get("removed_skill") or change.get("restored_skill")
         for label in change.get("restored_skills") or ([label] if label else []):
-            changes.setdefault(_key(label), []).append({
+            changes.setdefault(display_key(label), []).append({
                 "attempt": attempt["attempt"], "stage": attempt.get("attempt_type"),
                 "change": change.get("change_type"), "page_count": attempt.get("page_count"),
                 "selected": attempt.get("probe_selected"), "accepted": attempt.get("restoration_accepted"),
@@ -139,8 +141,8 @@ def skill_fit_receipt(skills, retained_projects, attempts, *, lock_skills, stop_
             "initially_rendered": _key(row.get("skill_key") or row["skill"]) in initially_rendered,
             "restoration_eligible": _key(row.get("skill_key") or row["skill"]) in eligible and not lock_skills,
             "restoration_shortlisted": _key(row.get("skill_key") or row["skill"]) in worthwhile and not lock_skills,
-            "protected": lock_skills and _key(row.get("skill_key") or row["skill"]) in retained,
-            "retained": _key(row.get("skill_key") or row["skill"]) in retained,
+            "protected": lock_skills and display_key(row["skill"]) in retained,
+            "retained": display_key(row["skill"]) in retained,
             "final_retained_project_support": final_support.get(_key(row.get("skill_key") or row["skill"]), {}).get(
                 "fit_selected_project_support", False),
             "final_retained_project_evidence": [
@@ -149,6 +151,6 @@ def skill_fit_receipt(skills, retained_projects, attempts, *, lock_skills, stop_
                 for ref in final_support.get(_key(row.get("skill_key") or row["skill"]), {}).get("supporting_project_evidence", [])
                 if ref.get("fit_selected_project")
             ],
-            "fit_decisions": changes.get(_key(row.get("skill_key") or row["skill"]), []),
+            "fit_decisions": changes.get(display_key(row["skill"]), []),
         } for row in rows],
     }

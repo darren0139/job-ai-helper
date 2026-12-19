@@ -348,8 +348,19 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             receipt['native_verifications'] += 1
         v=verify(f);s=_score_receipt(v)
         uniqueness = v.get('b249d_uniqueness') or {}
-        if f is not incumbent_fit and uniqueness.get('status') == 'confirmed_duplicates':
-            raise ValueError('candidate_repeats_project_achievement')
+        if f is not incumbent_fit:
+            if uniqueness.get('status') == 'confirmed_duplicates':
+                raise ValueError('candidate_repeats_project_achievement')
+            from tailoring.technology_display import enforce_display_uniqueness
+
+            if enforce_display_uniqueness(f):
+                display = v.get("technology_display_audit") or {}
+                if uniqueness.get("status") != "checked" or uniqueness.get("document_sha256") != digest:
+                    raise ValueError("candidate_achievement_audit_not_verified")
+                if (display.get("document_sha256") != digest or display.get("duplicates")
+                        or display.get("skills_outside_selected_payload")
+                        or display.get("selected_skills_missing_from_document")):
+                    raise ValueError("candidate_skill_readback_not_verified")
         if not s or (v.get('document_analysis') or {}).get('final_document_sha256')!=digest:
             raise ValueError('phase8_identity_or_claim_gate')
         if s['claim_review_required_count'] != 0:
@@ -377,7 +388,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         rank = (s['score'], hard, other)
         if full_pool and automatic_consolidation:
             from tailoring.unified_content_quality_b243 import quality as shared_quality
-            rank += shared_quality(fit['tailored_projects_used'],fit['tailored_skills_used'],basev['after_stable_analysis'])
+            shared = shared_quality(fit['tailored_projects_used'], fit['tailored_skills_used'],
+                                    basev['after_stable_analysis'])
+            # Supported breadth remains diagnostic. Eligibility and tie-breaks
+            # need distinct relevant evidence, project quality or native gains.
+            rank += shared[:5] + shared[6:]
         if full_pool:
             duplicates = sum(len(repeated_achievements(texts))
                              for _, texts in _project_signature(fit['tailored_projects_used']))
@@ -408,7 +423,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 rank += (literal_credit(fit['tailored_projects_used']),) + general_quality(fit['tailored_projects_used'])[:5]
             if automatic_consolidation:
                 rank += (specific_integration_credit(fit['tailored_projects_used']),)
-            rank += (len(unique_skills), -(len(skill_identities) - len(unique_skills)))
+            rank += (-(len(skill_identities) - len(unique_skills)),)
             if automatic_consolidation:
                 rank += narrative_quality(fit['tailored_projects_used'])
         return rank
@@ -506,8 +521,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
                 receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
                 receipt.setdefault("initial_pool", diagnostic)
-                # Reuse verdicts for visited signatures and carry unexplored
-                # moves into later rounds, including across a layout frontier.
+                # Reuse exact verdicts. Proposals from an older slate cannot
+                # be applied as edits to a newly verified frontier.
                 unseen = {}
                 for candidate in proposals:
                     key = candidate["signature"]
@@ -515,7 +530,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         receipt["candidate_cache_hits"] += 1
                     else:
                         unseen[key] = candidate
-                pending_complete = {**unseen, **{key: c for key, c in pending_complete.items() if key not in unseen}}
+                pending_complete = unseen
                 save_search()
             if automatic_consolidation:
                 stale = [key for key,c in pending_complete.items() if not c.get('gap_hits') and overlap_regression(current['tailored_projects_used'],c['projects'])]
@@ -699,6 +714,23 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         if actual_hash != digest:
                             raise ValueError('b239_content_readback_failed')
                 candidate_rank = rank(s, f)
+                if full_pool and previous["status"] not in {"equivalent", "improved"}:
+                    raise ValueError("current_frontier:" + previous["reason"])
+                skill_only = (
+                    full_pool and _project_signature(f["tailored_projects_used"])
+                    == _project_signature(current["tailored_projects_used"])
+                )
+                if skill_only and normal["status"] == "equivalent":
+                    from tailoring.unified_content_quality_b243 import skill_map, skill_relevance
+
+                    old_skills, new_skills = current["tailored_skills_used"], f["tailored_skills_used"]
+                    old = skill_map(old_skills, full_pool_skill_identity)
+                    new = skill_map(new_skills, full_pool_skill_identity)
+                    frozen = basev["after_stable_analysis"]
+                    gained = sum(skill_relevance(new[key], new_skills, frozen) - 1 for key in new.keys() - old.keys())
+                    lost = sum(skill_relevance(old[key], old_skills, frozen) - 1 for key in old.keys() - new.keys())
+                    if gained <= lost:
+                        raise ValueError("skill_only_no_distinct_jd_relevance_gain")
                 score_neutral_quality = (full_pool and normal["status"] == "equivalent"
                                          and candidate_rank > tuple(receipt["incumbent_rank"]))
                 if normal['status'] != 'improved' and not score_neutral_quality:

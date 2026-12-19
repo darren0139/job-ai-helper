@@ -428,6 +428,59 @@ class TechnologyDisplayTests(unittest.TestCase):
                           skills_payload({**source, "skill_lines": list(reversed(source["skill_lines"]))})["skill_lines"]},
                          groups)
 
+    def test_canonical_rendered_skill_keeps_fit_priority_and_cannot_be_restored_twice(self):
+        from resume_builder.skills_section_compactor import compact_skills_one_step, restore_skill_change
+        from resume_builder.adaptive_skill_restoration import skill_fit_receipt
+
+        ranked = {"skill": "GitHub Actions (CI)", "category": "Tools", "required_match": True}
+        skills = {
+            "skill_lines": [{"category": "Tools", "items": ["GitHub Actions", "Example packager"]}],
+            "skill_priorities": [ranked, {"skill": "Example packager", "jd_relevance": 2}],
+            "deterministic_skill_ranking": [ranked],
+        }
+        _, changed, removal = compact_skills_one_step(skills, minimum_total_items=1)
+        self.assertTrue(changed)
+        self.assertEqual(removal["removed_skill"], "Example packager")
+        _, restored, _ = restore_skill_change(skills, {
+            "section": "skills", "change_type": "remove_skill", "category": "Other",
+            "removed_skill": "GitHub Actions (CI)", "initially_deferred": True,
+        })
+        self.assertFalse(restored)
+        receipt = skill_fit_receipt(skills, {}, [], lock_skills=False,
+                                    stop_reason="fixture", budget=0, used=0)
+        self.assertTrue(receipt["skills"][0]["retained"])
+
+    def test_skill_audit_distinguishes_allocation_from_rendering_and_unsupported(self):
+        from tailoring.technology_display import audit_docx_display
+
+        ranked = [{"skill": "GitHub Actions (CI)", "skill_key": "githubactionsci"},
+                  {"skill": "PostgreSQL", "skill_key": "postgresql", "deterministic_priority_score": 62},
+                  {"skill": "C++", "skill_key": "c++"}]
+        fit = {"tailored_skills_used": {
+            "skill_lines": [{"category": "Tools", "items": ["GitHub Actions"]},
+                            {"category": "Programming", "items": ["C++"]}],
+            "deterministic_skill_ranking": ranked,
+            "unsupported_jd_skills": [{"skill": "Example Tool", "reason": "No saved evidence"}],
+            "adaptive_fit_selection": {"eligible_skill_keys": ["githubactionsci", "postgresql", "c++"],
+                                       "selected_skill_keys": ["githubactionsci", "c++"]},
+        }}
+        with TemporaryDirectory() as raw:
+            path = Path(raw) / "fit.docx"
+            doc = Document()
+            doc.add_paragraph("Skills")
+            doc.add_paragraph("Tools: GitHub Actions")
+            doc.save(path)
+            digest = sha256(path.read_bytes()).hexdigest()
+            audit = audit_docx_display(path, fit, expected_sha256=digest)
+        self.assertEqual(audit["document_sha256"], digest)
+        self.assertEqual(len(audit["selected_skills_missing_from_document"]), 1)
+        outcomes = {row["skill"]: row for row in audit["skill_selection_outcomes"]}
+        self.assertEqual(outcomes["GitHub Actions (CI)"]["decision"], "retained")
+        self.assertEqual(outcomes["PostgreSQL"]["decision"], "deferred_by_initial_allocation")
+        self.assertEqual(outcomes["PostgreSQL"]["priority"], 62)
+        self.assertEqual(outcomes["C++"]["decision"], "missing_from_rendered_document")
+        self.assertEqual(outcomes["Example Tool"]["decision"], "unsupported_by_saved_evidence")
+
     def test_readback_compares_selected_skills_even_when_project_metadata_exists(self):
         from tailoring.technology_display import audit_docx_display
 

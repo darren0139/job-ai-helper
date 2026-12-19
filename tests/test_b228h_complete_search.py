@@ -84,6 +84,39 @@ class CompletePoolTests(unittest.TestCase):
         _, roomy = propose_complete(self.pool, self.projects, with_space(180), self.normal, self.base, self.settings)
         self.assertTrue(next(item for item in roomy["bullets"] if item["text"] == long)["shortlisted"])
 
+    def test_full_pool_can_trade_a_low_relevance_skill_line_for_project_evidence(self):
+        self.pool["base_profile"]["skills"]["Tools"].append("Inkscape")
+        self.fit["tailored_skills_used"]["skill_lines"].append({"category": "Tools", "items": ["Inkscape"]})
+        options = {**self.settings, "adaptive_skills_mode": "full_pool_optimized"}
+        moves, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        joint = next(move for move in moves if move["strategy"] == "reinvest_skill_space"
+                     and move.get("bullet_added") == self.migration and move.get("skill_removed") == "Inkscape")
+        self.assertEqual(joint["skills"]["skill_lines"], [{"category": "Programming", "items": ["C++", "Python"]}])
+        self.assertIn(self.migration, joint["projects"]["recommended_projects"][0]["draft_bullets"])
+        locked, diagnostics = propose_complete(
+            self.pool, self.projects, self.fit, self.normal, self.base, {**options, "lock_skills": True})
+        self.assertEqual(locked, [])
+        self.assertEqual(diagnostics["reason"], "locked_or_manual")
+
+    def test_skill_exchange_can_use_relevance_even_where_requirement_is_already_covered(self):
+        jd = "Qualifications\nProficiency in database."
+        bullet = "Migrated company records from PostgreSQL to a managed database."
+        current = native(jd, bullets=[bullet], skills=("Inkscape", "Python"))
+        self.pool["base_profile"]["skills"]["Tools"].append("Inkscape")
+        self.fit["tailored_skills_used"]["skill_lines"] = [
+            {"category": "Programming", "items": ["Python"]},
+            {"category": "Tools", "items": ["Inkscape"]},
+        ]
+        moves, admission = propose_complete(
+            self.pool, self.projects, self.fit, current, current,
+            {**self.settings, "adaptive_skills_mode": "full_pool_optimized"})
+        postgres = next(row for row in admission["skills"] if row["text"] == "PostgreSQL")
+        self.assertEqual(postgres["hits"], [])
+        self.assertTrue(postgres["selection_associations"])
+        self.assertTrue(postgres["project_evidence"][0]["fit_selected_project"])
+        self.assertTrue(any(move["strategy"] == "exchange_skill" and move["skill_added"] == "PostgreSQL"
+                            and move["skill_removed"] == "Inkscape" for move in moves))
+
     def test_exclusions_and_manual_selection_are_reported(self):
         result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, {
             **self.settings, "excluded_skill_keys": ["Linux CLI"],
@@ -164,7 +197,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         return {"status": "verified", "jd_sha256": "same JD", "before_docx_sha256": "base",
                 "after_docx_sha256": verification["document_analysis"]["final_document_sha256"], "lanes": {}}
 
-    def run_review(self, propose, maximum=9, seconds=60, checkpoint=None):
+    def run_review(self, propose, maximum=9, seconds=60, checkpoint=None, **settings):
         from unittest.mock import patch
         from tailoring.joint_gap_campaign_b228d5 import review
 
@@ -177,7 +210,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                                                      "joint_initial_render_limit": 1,
                                                      "joint_elapsed_limit_seconds": seconds,
                                                      "joint_source_pool": {"base_sha256": "base"},
-                                                     "joint_checkpoint": checkpoint},
+                                                     "joint_checkpoint": checkpoint, **settings},
                           limit=maximum)
 
     def test_checkpoint_continues_bounded_search_and_retries_transient_render(self):
@@ -241,6 +274,34 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertEqual(receipt["best_feasible"]["normal_fit_comparison"]["reason"],
                          "verified_requirement_evidence_gain")
         self.assertEqual(receipt["probes"][0]["status"], "held")
+
+    def test_after_compaction_search_only_renders_proposals_screened_against_new_frontier(self):
+        def propose(pool, source, fit, *_):
+            if fit is self.fit:
+                return [self.proposal("layout", "compacted"), self.proposal("stale", "obsolete edit")]
+            return [self.proposal("joint", "combined")]
+
+        receipt = self.run_review(propose)
+        self.assertEqual(self.requests, ["compacted", "combined"])
+        self.assertEqual(receipt["best_feasible"]["signature"], "joint")
+
+    def test_score_neutral_support_only_skill_addition_cannot_win(self):
+        from docx import Document
+        from unittest.mock import patch
+
+        extra_skills = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Inkscape"]}]}
+        proposal = {**self.proposal("more-skills", "Original evidence"), "skills": extra_skills}
+        def render(projects, skills, _):
+            fit = self.make_fit("extra-skill", projects, 3)
+            doc = Document()
+            doc.add_paragraph("Tools: SQL, Inkscape")
+            doc.save(fit["docx_path"])
+            return {**fit, "tailored_skills_used": skills}
+
+        with patch.object(self, "render", side_effect=render):
+            receipt = self.run_review(lambda *_: [proposal], adaptive_skills_mode="full_pool_optimized")
+        self.assertIsNone(receipt["best_feasible"])
+        self.assertEqual(receipt["probes"][0]["reason"], "skill_only_no_distinct_jd_relevance_gain")
 
     def test_progresses_past_equivalent_rounds_with_unexplored_combinations(self):
         def propose(*_):

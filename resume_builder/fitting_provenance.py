@@ -11,7 +11,7 @@ from typing import Any
 # intentionally separate from both the evidence-reduction contract and the
 # render-state fingerprint: identical layout states remain render-cacheable.
 PHASE6C_SEARCH_ALGORITHM_VERSION = (
-    "phase6c-bounded-coarse-exact-fitting-v1"
+    "phase6c-bounded-coarse-exact-fitting-v1+canonical-skill-priorities-v1"
 )
 
 # Historical Phase 6C.1 results used an exhaustive lowest-tier tournament and

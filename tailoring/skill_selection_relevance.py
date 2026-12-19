@@ -10,7 +10,7 @@ from tailoring import application_development_evidence_v312b219c as application
 from tailoring import technology_database_evidence_v312b219b as technology
 from taxonomy_discovery.technology_registry import get_default_registry
 
-VERSION = "b228-skill-selection-relevance-v1"
+VERSION = "b228-skill-selection-relevance-v2"
 _CORE = {"required", "core", "deal_breaker"}
 _WEB_CAPABILITIES = {"fullstack.integration", "frontend.ui_development", "backend.api_development"}
 _BUILD_CAPABILITIES = {"devops.ci_cd", "devops.containerisation", "devops.kubernetes"}
@@ -39,7 +39,7 @@ def _registry_index():
     return {alias: next(iter(rows.values())) for alias, rows in aliases.items() if len(rows) == 1}
 
 
-def _classify(skill, entry, approved_capability, row, spec):
+def _classify(skill, entry, intrinsic, approved_capability, row, spec):
     text = technology.norm(spec["text"])
     capability = spec.get("capability_id") or ""
     label = technology.norm(skill)
@@ -63,6 +63,11 @@ def _classify(skill, entry, approved_capability, row, spec):
     aliases = [label, *[technology.norm(alias) for alias in (entry or {}).get("aliases", [])]]
     if entry and any(technology.has(text, alias) for alias in aliases):
         return "exact_named_jd_technology", "approved_technology_registry"
+    if intrinsic and technology.has(text, label):
+        # Some supported technologies have an established display category
+        # without a registry relationship. A literal JD name is a selection
+        # signal only and cannot confer an inferred capability or score.
+        return "exact_named_jd_technology", "literal_jd_name_with_intrinsic_category"
     if capability == "quality.qa_testing" and (label in _TEST_LABELS or approved_capability == capability):
         return "capability_related_supporting_skill", "quality.qa_testing"
     if capability == "operations.configuration" and re.search(r"\b(?:build automation|integration|deploy\w*)\b", text):
@@ -84,6 +89,8 @@ def _classify(skill, entry, approved_capability, row, spec):
 
 def recognize_skill_relevance(ranked, stable_analysis):
     """Produce selection explanations only. The scoring input stays immutable."""
+    from tailoring.technology_display import intrinsic_category
+
     specs = []
     for requirement in stable_analysis.get("canonical_requirements") or []:
         if (requirement.get("score_eligible") is False or requirement.get("evidence_eligible") is False
@@ -100,11 +107,12 @@ def recognize_skill_relevance(ranked, stable_analysis):
     for row in result:
         skill = row["skill"]
         entry = registry.get(technology.norm(skill))
+        intrinsic = intrinsic_category(skill) if not entry else None
         capability = next((link.get("capability_id") for link in (entry or {}).get("capability_relationships", [])
                            if link.get("status") == "approved"), None)
         associations = []
         for spec in specs:
-            match = _classify(skill, entry, capability, row, spec)
+            match = _classify(skill, entry, intrinsic, capability, row, spec)
             if match:
                 kind, rule = match
                 associations.append({"requirement_id": spec["requirement_id"], "text": spec["text"],

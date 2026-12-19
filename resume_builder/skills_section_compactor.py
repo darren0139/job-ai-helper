@@ -12,6 +12,8 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from tailoring.technology_display import display_key
+
 
 def _clean_text(value: Any) -> str:
     return " ".join(str(value or "").split()).strip()
@@ -20,7 +22,7 @@ def _clean_text(value: Any) -> str:
 def _normalise_key(value: Any) -> str:
     return "".join(
         character.lower()
-        for character in _clean_text(value)
+        for character in display_key(value)
         if character.isalnum() or character in "+#"
     )
 
@@ -264,6 +266,16 @@ def restore_skill_change(
         }
 
     rows = restored.get("skill_lines", []) or []
+    if _normalise_key(removed_skill) in {
+        _normalise_key(item) for row in rows if isinstance(row, dict)
+        for item in row.get("items") or []
+    }:
+        return restored, False, {
+            "section": "skills",
+            "change_type": "restore_unavailable",
+            "reason": "The skill is already present.",
+        }
+
     target_row = next(
         (
             row
@@ -290,13 +302,6 @@ def restore_skill_change(
         for item in target_row.get("items", []) or []
         if _clean_text(item)
     ]
-
-    if _normalise_key(removed_skill) in {_normalise_key(item) for item in items}:
-        return restored, False, {
-            "section": "skills",
-            "change_type": "restore_unavailable",
-            "reason": "The skill is already present.",
-        }
 
     insert_index = int(change.get("removed_skill_index", len(items)) or 0)
     insert_index = max(0, min(insert_index, len(items)))

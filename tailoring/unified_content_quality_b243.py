@@ -31,7 +31,9 @@ def real_skill_match(row):
     raw=row.get("b243_jd_relevance")
     if raw is None:
         raw=max(0,float(row.get("jd_relevance") or 0)-3)
-    return bool(row.get("matched_requirement_ids") or row.get("requirement_match_details") or row.get("required_match") or row.get("preferred_match") or raw>0)
+    return bool(row.get("selection_requirement_associations") or row.get("matched_requirement_ids")
+                or row.get("requirement_match_details") or row.get("required_match")
+                or row.get("preferred_match") or raw>0)
 
 def header_keys(projects):
     return {key(t) for p in projects.get("recommended_projects",[]) for t in (p.get("resume_header_tools") or p.get("header_tools") or []) if isinstance(t,str)}
@@ -87,10 +89,12 @@ def audit(projects,skills,analysis):
         overlap+=n
         if n:issues.append({"kind":"generic_migration_overlap","project":title,"count":n})
         duplicates+=len(ts)-len(set(map(key,ts)))
-    ranked={key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
+    from tailoring.technology_display import display_key
+
+    ranked={display_key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
     visible={key(t):t for g in skills.get("skill_lines",[]) for t in g.get("items",[]) if isinstance(t,str)}
-    good=sum(requested(t,analysis) or real_skill_match(ranked.get(k,{})) for k,t in visible.items())
-    redundant=sorted(t for k,t in visible.items() if redundant_skill(t,projects,analysis,ranked.get(k)))
+    good=sum(requested(t,analysis) or real_skill_match(ranked.get(display_key(t),{})) for t in visible.values())
+    redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t))))
     # Native match and marginal activity protection remain independent gates.
     # Repeated technologies are diagnostic only; supported breadth is positive.
     # Native evidence and the marginal tradeoff gate govern any skill loss.
@@ -117,8 +121,11 @@ def skill_map(skills, identity=None):
             if isinstance(t,str) and t.strip()}
 
 def skill_relevance(term,skills,analysis):
+    from tailoring.technology_display import display_key
+
+    identity = display_key(term)
     row=next((r for r in skills.get("deterministic_skill_ranking",[])
-              if isinstance(r,dict) and key(r.get("skill"))==key(term)),{})
+              if isinstance(r,dict) and display_key(r.get("skill"))==identity),{})
     if requested(term,analysis): return 3
     if real_skill_match(row): return 2
     # Support-only skills have positive breadth utility, not negative relevance.

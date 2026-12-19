@@ -105,10 +105,16 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         rid: {clean(ev.get("text")).casefold() for ev in base_rows[rid].get("evidence", [])}
         for rid in lost
     }
-    ranked = build_deterministic_skills_result(
+    skill_result = build_deterministic_skills_result(
         raw_result={}, resume_profile=pool["base_profile"], evidence_items=pool["library"],
         stable_analysis=normal, selected_projects_result=projects,
-    )["deterministic_skill_ranking"]
+    )
+    ranked = skill_result["deterministic_skill_ranking"]
+    if full_pool:
+        from tailoring.skill_project_support import reconcile_skill_project_support
+        from tailoring.skill_selection_relevance import recognize_skill_relevance
+
+        ranked = recognize_skill_relevance(reconcile_skill_project_support(skill_result, projects), normal)
     # Current native rules own scoped skill matches. Historical lists are audit data.
     ranked_by_key = {_key(row["skill"]): row for row in ranked}
 
@@ -169,7 +175,13 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
             seen_identities.add(identity)
         skill_rows.append({"key": key, "text": text, "category": row["category"],
                            "sources": row["skill_sources"], "selected_project_support": row["selected_project_support"],
-                           "previously_shortlisted": key in historical, "hits": hits, "admission": reason})
+                           "previously_shortlisted": key in historical, "hits": hits, "admission": reason,
+                           "selection_relevance_band": row.get("selection_relevance_band"),
+                           "selection_associations": row.get("selection_requirement_associations", []),
+                           "relevance_classification": row.get("relevance_classification"),
+                           "priority": row.get("deterministic_priority_score"),
+                           "priority_components": row.get("priority_components"),
+                           "project_evidence": row.get("supporting_project_evidence", [])})
 
     for old in skills.get("deterministic_skill_ranking", []):
         if not old.get("skill"):

@@ -125,7 +125,7 @@ def audit_docx_display(path, fit, *, expected_sha256):
     planned = (fit.get("tailored_skills_used") or {}).get("skill_lines", [])
     expected_skills = {_identity(label, entries) for row in planned for label in row.get("items", [])}
     seen = set()
-    duplicates, categories, unexpected = [], [], []
+    duplicates, categories, unexpected, rendered = [], [], [], []
     in_skills = False
     data = Path(path).read_bytes()
     if sha256(data).hexdigest() != expected_sha256:
@@ -167,6 +167,7 @@ def audit_docx_display(path, fit, *, expected_sha256):
             if identity in seen:
                 duplicates.append(label)
             seen.add(identity)
+            rendered.append({"skill": label, "identity": identity, "category": category})
             intrinsic = intrinsic_category(label, entries=entries)
             if intrinsic and category != intrinsic and not (
                     category == "Languages & Frontend" and intrinsic == "Programming"):
@@ -175,8 +176,80 @@ def audit_docx_display(path, fit, *, expected_sha256):
                 unexpected.append(label)
     if _identity("Kubernetes", entries) in seen and "kubernetes deployment" in seen:
         duplicates.append("Kubernetes deployment")
-    return {"version": VERSION, "duplicates": duplicates, "category_observations": categories,
-            "skills_outside_selected_payload": unexpected, "project_metadata": metadata}
+    payload = fit.get("tailored_skills_used") or {}
+    fitted_decisions = {
+        display_key(row["skill"]): row for row in (fit.get("skill_fit_receipt") or {}).get("skills", [])
+        if row.get("skill")
+    }
+    selection = payload.get("adaptive_fit_selection") or {}
+    selected_keys = set(selection.get("selected_skill_keys") or [])
+    eligible_keys = set(selection.get("eligible_skill_keys") or [])
+    aliases = {row["skill"]: row["retained_label"] for row in selection.get("exclusion_reasons", [])
+               if row.get("reason") == "equivalent_alias" and row.get("retained_label")}
+    candidates = {}
+    for row in payload.get("unsupported_jd_skills") or []:
+        source = row if isinstance(row, dict) else {"skill": row}
+        if isinstance(source.get("skill"), str) and source["skill"].strip():
+            candidates[source["skill"]] = {**source, "unsupported": True}
+    for row in [*(payload.get("adaptive_fit_original_skill_ranking") or []),
+                *(payload.get("deterministic_skill_ranking") or [])]:
+        if isinstance(row, dict) and row.get("skill"):
+            candidates[row["skill"]] = row
+
+    from tailoring.adaptive_skill_selection_v2 import _key
+
+    outcomes = []
+    for label, row in candidates.items():
+        identity = _identity(label, entries)
+        key = _key(row.get("skill_key") or label)
+        decision = fitted_decisions.get(display_key(label), {})
+        fallback_alias = aliases.get(label)
+        present = identity in seen
+        planned_presence = identity in expected_skills
+        if fallback_alias:
+            reason = "equivalent_alias"
+        elif present:
+            reason = "retained"
+        elif planned_presence:
+            reason = "missing_from_rendered_document"
+        elif row.get("unsupported"):
+            reason = "unsupported_by_saved_evidence"
+        elif any(change.get("change") == "remove_skill" and change.get("selected") is True
+                 for change in decision.get("fit_decisions", [])):
+            reason = "removed_during_fitting"
+        elif key in selected_keys:
+            reason = "omitted_after_initial_selection"
+        elif key in eligible_keys:
+            reason = "deferred_by_initial_allocation"
+        elif eligible_keys:
+            reason = "outside_selection_mode_eligible_pool"
+        else:
+            reason = "selection_decision_unavailable"
+        entry = entries.get(normalise(label), {})
+        outcomes.append({
+            "skill": label, "identity": identity, "entry_kind": entry.get("entry_kind"),
+            "category": intrinsic_category(label, entries=entries) or row.get("category"),
+            "sources": row.get("skill_sources", []),
+            "project_evidence": row.get("supporting_project_evidence", []),
+            "final_retained_project_support": decision.get("final_retained_project_support"),
+            "final_retained_project_evidence": decision.get("final_retained_project_evidence", []),
+            "requirement_matches": row.get("requirement_match_details", []),
+            "selection_associations": row.get("selection_requirement_associations", []),
+            "priority": row.get("deterministic_priority_score"), "priority_components": row.get("priority_components"),
+            "relevance_classification": row.get("relevance_classification"),
+            "eligible_for_selection": key in eligible_keys if eligible_keys else None,
+            "initially_selected": key in selected_keys if selected_keys else None,
+            "restoration_shortlisted": decision.get("restoration_shortlisted"),
+            "fit_decisions": decision.get("fit_decisions", []), "rendered": present,
+            "alias_representative": fallback_alias, "decision": reason,
+            "saved_reason": row.get("reason"),
+        })
+    return {"version": VERSION, "document_sha256": expected_sha256,
+            "duplicates": duplicates, "category_observations": categories,
+            "skills_outside_selected_payload": unexpected,
+            "selected_skills_missing_from_document": sorted(expected_skills - seen),
+            "rendered_skills": rendered, "skill_selection_outcomes": outcomes,
+            "project_metadata": metadata}
 
 
 def enforce_display_uniqueness(fit):

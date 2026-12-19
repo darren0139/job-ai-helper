@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c"
+VERSION = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -117,11 +117,21 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     protected_skills = {_key(item) for item in (skills.get("adaptive_fit_selection") or {}).get("protected_skill_keys", [])}
     witnesses = {str(ev.get("text") or "").strip() for requirement in normal["canonical_requirements"]
                  if requirement.get("match_label") != "none" for ev in requirement.get("evidence", [])}
+    full_pool = settings.get("adaptive_skills_mode") == "full_pool_optimized"
+    if full_pool:
+        from tailoring.technology_display import display_key
+        from tailoring.unified_content_quality_b243 import skill_relevance
+    else:
+        display_key = _key
+    ranked_by_display = {display_key(row["skill"]): row for row in ranking.values()}
+    visible_ranking = {key: ranked_by_display.get(display_key(text)) for key, text in visible_skills.items()}
+    witness_keys = {display_key(text) for text in witnesses}
     skill_donors = sorted(
         ((key, text) for key, text in visible_skills.items()
-         if key in ranking and key not in protected_skills and text not in witnesses),
-        key=lambda item: (ranking[item[0]]["jd_relevance"], -len(item[1]), item[0]),
+         if visible_ranking[key] and key not in protected_skills and display_key(text) not in witness_keys),
+        key=lambda item: (visible_ranking[item[0]]["jd_relevance"], -len(item[1]), item[0]),
     )
+    outgoing_relevance = {key: skill_relevance(text, skills, normal) for key, text in skill_donors} if full_pool else {}
     coverage = Counter(rid for row in rows for meta in (_meta(row) or {}).values()
                        for rid in meta.get("supported_requirement_ids", []))
     bullet_donors = {}
@@ -162,7 +172,6 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
 
-    full_pool = settings.get("adaptive_skills_mode") == "full_pool_optimized"
     from resume_builder.pdf_layout_geometry import estimate_skill_line_cost
 
     skill_moves, project_moves, standalone, jointly = [], [], [], []
@@ -310,11 +319,23 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 **({"b239b_method": "combined_source_consolidations"} if left.get("b239b_method") or right.get("b239b_method") else {}),
                 density_improvement=True, edit_count=2))
     skill_items = [item for item in admission["skills"] if item["admission"] == "eligible"
-                   and (item["hits"] or (full_pool and int(ranking[item["key"]].get("evidence_strength") or 0) >= 4))]
+                   and (item["hits"] or (full_pool and (item["selection_associations"]
+                        or int(ranking[item["key"]].get("evidence_strength") or 0) >= 4)))]
     for item in skill_items:
-        item = {**item, "ranking": ranking[item["key"]]}
-        for donor in [(None, None), *(skill_donors if item["hits"] else [])]:
-            key, text = donor
+        row = ranking[item["key"]]
+        item = {**item, "ranking": row}
+        incoming_relevance = skill_relevance(
+            item["text"], {"deterministic_skill_ranking": [row]}, normal
+        ) if full_pool else 0
+        fit_cost = estimate_skill_line_cost(fit.get("layout_geometry") or {}, item["category"], item["text"])
+        donors = skill_donors if item["hits"] else [
+            (key, text) for key, text in skill_donors if incoming_relevance > outgoing_relevance.get(key, 0)
+        ] if full_pool else []
+        for key, text in [(None, None), *donors]:
+            # A support-only addition can compete for a compatible line. A
+            # standalone addition that would consume a line needs JD value.
+            if full_pool and not (key or item["hits"] or incoming_relevance > 1 or fit_cost == 0):
+                continue
             for compact in (False, True) if item["hits"] and settings.get("allow_skills_compaction") else (False,):
                 result = _skill_variant(skills, item, key, compact)
                 if len({_key(x) for _, values in _skill_lines(result) for x in values}) < minimum_skills:
@@ -322,10 +343,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 skill_moves.append(trial("exchange_skill" if key else "restore_skill", s=result,
                                          hits=item["hits"], skill_added=item["text"], skill_removed=text,
                                          skill_compacted=compact, edit_count=1 + bool(key),
-                                         density_improvement=full_pool and key is None,
-                                         horizontal_fit_hint=estimate_skill_line_cost(
-                                             fit.get("layout_geometry") or {}, item["category"], item["text"]
-                                         ) if full_pool and key is None else None))
+                                         density_improvement=full_pool,
+                                         horizontal_fit_hint=fit_cost if full_pool and key is None else None))
     for key, text in skill_donors:
         if len(visible_skills) > minimum_skills:
             standalone.append(trial("trim_skill", s=_skill_variant(skills, removed=key),
@@ -572,6 +591,44 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 content_trials += 1
         # Header repetition alone never constructs a skill-removal trial.
         # Existing trim/exchange moves remain subject to native tradeoff checks.
+    if full_pool:
+        # All evidence has been screened above. Pair the existing evidence
+        # moves with a bounded set of line-saving, lower-relevance Skills edits.
+        savings = beam(
+            [move for move in [*standalone, *skill_moves]
+             if move["layout_line_estimate_delta"] < 0 and move.get("skill_removed")
+             and outgoing_relevance.get(_key(move["skill_removed"])) == 1],
+            lambda move: (move["skill_removed"], move.get("skill_added")),
+        )
+        evidence_moves = beam(
+            [move for move in [*project_moves, *jointly]
+             if move["skills"] is skills and (move["gap_hits"] or move.get("b239g1_marginal"))],
+            lambda move: (move.get("project"), move.get("project_added"), move.get("bullet_added"),
+                          tuple(move.get("bullets_added", [])), move.get("bullet_removed")),
+        )
+        for saving, evidence in product(savings, evidence_moves):
+            combined = combine(saving, evidence, family="reinvest_skill_space")
+            combined["density_improvement"] = True
+            for field in ("b234_consolidation", "b239g1_marginal", "b239b_method",
+                          "b241b1_quality_delta", "b241b1_new_facets", "donor_project"):
+                if field in evidence:
+                    combined[field] = evidence[field]
+            jointly.append(combined)
+        compactors = beam(
+            [move for move in consolidation_moves if move["layout_line_estimate_delta"] < 0],
+            lambda move: move.get("project"),
+        )
+        for addition, compactor in product(skill_beam, compactors):
+            if not (addition["gap_hits"] or any(
+                item["selection_associations"] for item in skill_items if item["text"] == addition["skill_added"]
+            )):
+                continue
+            combined = combine(addition, compactor, family="reinvest_project_space")
+            combined["density_improvement"] = True
+            for field in ("b234_consolidation", "b239b_method", "narrative_method"):
+                if field in compactor:
+                    combined[field] = compactor[field]
+            jointly.append(combined)
     pair_diagnostics = {"constructed": 0, "coverage_losses": 0}
     from tailoring.paired_witness_p3c2d1b import requirements, pairs, losses
     pair_scope = requirements(normal) if NATIVE_POLICY_ACTIVE else []
@@ -609,8 +666,9 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         before_content = content_quality(projects, skills, normal)
         for candidate in raw:
             after_content = content_quality(candidate["projects"], candidate["skills"], normal)
-            candidate["b239_content_quality_delta"] = [b-a for a,b in zip(before_content, after_content)]
-            if after_content > before_content:
+            changes = [b-a for a,b in zip(before_content, after_content)]
+            candidate["b239_content_quality_delta"] = changes[:5] + changes[6:]
+            if tuple(candidate["b239_content_quality_delta"]) > (0,) * len(candidate["b239_content_quality_delta"]):
                 candidate["b239_content"] = True
                 candidate["density_improvement"] = True
                 if candidate.get("b239b_method") or candidate.get("strategy") in {

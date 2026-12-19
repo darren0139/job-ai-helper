@@ -69,9 +69,10 @@ class GuardTests(unittest.TestCase):
 
 class FullPoolOptimizedPolicyTests(unittest.TestCase):
     def test_screens_dynamic_pools_and_deduplicates_only_equivalent_skill_names(self):
-        from tailoring.adaptive_skill_selection_v2 import apply_adaptive_skill_selection
+        from tailoring.adaptive_skill_selection_v2 import apply_adaptive_skill_selection, full_pool_skill_identity
 
-        labels = ["C", "C#", "C++", "Python", "Kotlin", "GitHub", "GitHub Actions", "GitHub Actions (CI)"]
+        programming = ["C", "C#", "C++", "Python", "Kotlin"]
+        labels = [*programming, "GitHub", "GitHub Actions", "GitHub Actions (CI)"]
         for count in (71, 131, 256, 500, 641):
             with self.subTest(count=count):
                 names = labels + [f"Skill {i}" for i in range(count - len(labels))]
@@ -85,5 +86,21 @@ class FullPoolOptimizedPolicyTests(unittest.TestCase):
                 self.assertEqual(receipt["screened_skill_count"], count)
                 self.assertEqual(receipt["eligible_skill_count"], count - 1)
                 self.assertEqual(len(receipt["restoration_eligible_skill_keys"]), count - 1)
-                self.assertEqual([r["skill"] for r in receipt["exclusion_reasons"]], ["GitHub Actions (CI)"])
-                self.assertEqual(set(chosen["skill_lines"][0]["items"]), {*labels[:-1], "Skill 0"})
+                self.assertEqual(receipt["exclusion_reasons"], [{
+                    "skill": "GitHub Actions (CI)",
+                    "reason": "equivalent_alias",
+                    "retained_label": "GitHub Actions",
+                }])
+                selected = [item for line in chosen["skill_lines"] for item in line["items"]]
+                self.assertCountEqual(selected, [*labels[:-1], "Skill 0"])
+                self.assertCountEqual(
+                    [item for line in chosen["skill_lines"] if line["category"] == "Programming"
+                     for item in line["items"]],
+                    programming,
+                )
+                self.assertCountEqual(
+                    [item for line in chosen["skill_lines"] if line["category"] == "Tools"
+                     for item in line["items"]],
+                    ["GitHub", "GitHub Actions", "Skill 0"],
+                )
+                self.assertEqual(len({full_pool_skill_identity(label) for label in selected}), len(selected))

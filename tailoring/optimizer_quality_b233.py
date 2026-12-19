@@ -77,7 +77,10 @@ def compatible_draft_reasons(previous, current, *, context_matches, lifecycle):
 
 def compatible_search_policy_revision(previous, current):
     """Only recognized search-only version revisions, never unknown policies."""
-    known = {'b228d6-live-joint-v2+'+v for v in (
+    from tailoring.b228_live_joint import VERSION as live_version
+    from tailoring.b228h_candidate_search import VERSION as current_search_version
+
+    known = {live_version + '+' + v for v in (
         'b228h-complete-pool-search-v7-b236a',
         'b228h-complete-pool-search-v8-b239b',
         'b228h-complete-pool-search-v9-b239b1',
@@ -91,5 +94,6 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v17-b2431-marginal-utility',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248',
-        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c')}
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c',
+        current_search_version)}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current

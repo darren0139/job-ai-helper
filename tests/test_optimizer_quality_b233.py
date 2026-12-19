@@ -35,6 +35,15 @@ class QualityB233Tests(unittest.TestCase):
         p["recommended_projects"].append(deepcopy(p["recommended_projects"][0]))
         self.assertEqual(protect_base_witnesses(p,b),(p,[]))
 
+    def test_current_search_can_reverify_a_known_same_scope_historical_policy(self):
+        from tailoring.b228_live_joint import VERSION as live
+        from tailoring.b228h_candidate_search import VERSION as current
+        from tailoring.optimizer_quality_b233 import compatible_search_policy_revision
+
+        previous = "b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c"
+        self.assertTrue(compatible_search_policy_revision(f"{live}+{previous}", f"{live}+{current}"))
+        self.assertFalse(compatible_search_policy_revision(f"{live}+unrecognized", f"{live}+{current}"))
+
     def test_compatibility_reasons(self):
         def gen(gid):
             return {"generation_id":gid,"application_id":162,"status":"draft","projects":{"adaptive_fit_original_projects":[]},"skills":{"adaptive_fit_original_skill_ranking":[]},"life":{"generation_input_fingerprint":"abc","fit":{"status":"completed","settings":{"adaptive_skills_mode":"full_pool_optimized","adaptive_projects_mode":"portfolio_quality"}}}}
