@@ -49,6 +49,7 @@ from tailoring.jd_user_input_overrides import (
     apply_application_session_jd_user_inputs,
 )
 from tailoring.phase9e_blueprint_selection import Phase9EDecisionError
+from tests.fitted_resume_test_support import write_fitted_fixture_docx
 from tests.phase9e_test_support import seed_phase9e_database
 
 
@@ -267,11 +268,16 @@ class ApplicationBlueprintManagerTests(unittest.TestCase):
     def test_legacy_approval_verification_and_candidate_rows_remain_accessible(self):
         generation_id = "legacy-approved-generation"
         docx_path = Path(self.temporary.name) / "legacy-fitted.docx"
-        docx_path.write_bytes(b"legacy fitted fixture")
+        bullet = "Built a searchable index for archived imports."
+        write_fitted_fixture_docx(
+            docx_path,
+            {"projects": [{"title": "Legacy project", "bullets": [bullet]}],
+             "skills": {"Tools": ["Legacy skill"]}},
+        )
         save_application_tailoring_generation(
             application_id=94,
             generation_id=generation_id,
-            projects={"recommended_projects": [{"title": "Legacy project"}]},
+            projects={"recommended_projects": [{"title": "Legacy project", "draft_bullets": [bullet]}]},
             skills={"skill_lines": ["Legacy skill"]},
             fit_result={"fit_one_page": True, "docx_path": str(docx_path)},
             docx_path=docx_path,
