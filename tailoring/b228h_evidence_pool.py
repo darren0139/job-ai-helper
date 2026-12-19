@@ -78,7 +78,8 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     skills = fit["tailored_skills_used"]
     current_rows = projects.get("recommended_projects", [])
     originals = source_projects.get("recommended_projects", [])
-    full_pool = settings.get("adaptive_skills_mode") == "full_pool_optimized"
+    full_pool = (settings.get("adaptive_skills_mode") == "full_pool_optimized"
+                 or settings.get("final_density_restoration") is True)
     if full_pool:
         from tailoring.adaptive_skill_selection_v2 import full_pool_skill_identity
     else:

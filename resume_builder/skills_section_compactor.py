@@ -162,6 +162,7 @@ def compact_skills_one_step(
                     "item_index": item_index,
                     "skill": skill,
                     "skill_priority_score": value_score,
+                    "selection_relevance_band": int(priority.get("selection_relevance_band") or 0),
                     "category_item_count": len(items),
                 }
             )
@@ -181,6 +182,7 @@ def compact_skills_one_step(
         candidates,
         key=lambda row: (
             int(row["skill_priority_score"]),
+            row["selection_relevance_band"] if adaptive else 0,
             -int(row["category_item_count"]),
             -len(str(row["skill"]).split()),
             str(row["category"]).lower(),
@@ -206,6 +208,7 @@ def compact_skills_one_step(
         "removed_skill": removed_skill,
         "removed_skill_index": target["item_index"],
         "skill_priority_score": target["skill_priority_score"],
+        "selection_relevance_band": target["selection_relevance_band"],
         "category_item_count_before": target["category_item_count"],
     }
 

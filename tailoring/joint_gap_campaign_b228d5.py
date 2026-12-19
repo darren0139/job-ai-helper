@@ -310,11 +310,12 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     from resume_builder.docx_projects_skills_replacer import count_pdf_pages
     from docx import Document
     complete = settings.get("joint_screening_mode") == "complete"
-    full_pool = complete and settings.get("adaptive_skills_mode") == "full_pool_optimized"
+    final_density = complete and settings.get("final_density_restoration") is True
+    full_pool = complete and (settings.get("adaptive_skills_mode") == "full_pool_optimized" or final_density)
     if full_pool:
         from tailoring.adaptive_skill_selection_v2 import full_pool_skill_identity
         from tailoring.phase9f_bullet_redundancy import repeated_achievements
-    automatic_consolidation = full_pool and settings.get("allow_bullet_fusion") is True
+    automatic_consolidation = full_pool and (settings.get("allow_bullet_fusion") is True or final_density)
     if automatic_consolidation:
         from tailoring.optimizer_consolidation_b234 import consolidation_credit, reintroduced_sources
         from tailoring.canonical_achievement_b235 import conflict_set, introduced_conflicts
@@ -380,7 +381,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return v,s,b,digest
     from tailoring.phase9f_native_bonus_v312b220 import preserves_native_bonus as bonus_safe
 
-    def rank(s, fit):
+    def rank(s, fit, density_skill_priority=0):
         rows = s['requirements'].values()
         hard = sum(RANK.get(r['label'], -1) * 10 + r['strength'] for r in rows if r['importance'] in HARD)
         other = sum(RANK.get(r['label'], -1) * 10 + r['strength']
@@ -426,7 +427,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             rank += (-(len(skill_identities) - len(unique_skills)),)
             if automatic_consolidation:
                 rank += narrative_quality(fit['tailored_projects_used'])
-        return rank
+        return (*rank, density_skill_priority) if final_density else rank
     try:
         basev,bases,baseb,basehash=bound(incumbent_fit)
     except Exception as exc:
@@ -435,6 +436,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return receipt
     current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs, incumbent_fit)
     receipt['incumbent_rank']=best_rank
+    density_priority = 0
     if full_pool and automatic_consolidation:
         from tailoring.unified_content_quality_b243 import audit as content_audit
         receipt['b243_incumbent_content_audit'] = content_audit(incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],basev['after_stable_analysis'])
@@ -541,6 +543,17 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"],
                              current_projects=current["tailored_projects_used"] if automatic_consolidation else None)
             receipt["candidate_selection_policy"] = "b2431-marginal-utility-refinement-v1" if automatic_consolidation else "b241b-b239g-candidate-quality-v1"
+            if final_density:
+                families = ("restore_distinct_achievement", "restore_inline_skill",
+                            "restore_achievement_and_inline_skills", "restore_inline_skill_pack")
+                attempts = Counter(probe["strategy"] for probe in receipt["probes"])
+                reserved = []
+                for strategy in sorted(families, key=lambda value: attempts[value]):
+                    candidate = next((move for move in pending if move["strategy"] == strategy), None)
+                    if candidate:
+                        reserved.append(candidate)
+                wave = (reserved + [move for move in wave if move not in reserved])[:size]
+                receipt["candidate_selection_policy"] = "b250ef1-additive-restoration-lanes"
             callback = settings.get("joint_search_progress")
             if callback and diagnostic:
                 callback(f'Joint optimization: screened {diagnostic["counts"]["skills"]["total"]} skills and '
@@ -713,14 +726,37 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         _, actual_hash = read_fitted_projects(f, Path(f['docx_path']).read_bytes())
                         if actual_hash != digest:
                             raise ValueError('b239_content_readback_failed')
-                candidate_rank = rank(s, f)
+                credit = 0
+                if final_density:
+                    from resume_builder.docx_projects_skills_replacer import _PAGE_DENSITY_MAX_FILL
+                    from resume_builder.horizontal_skill_packing_b231a import horizontal_layout_preserved
+
+                    mode = settings["page_density_mode"]
+                    target = _PAGE_DENSITY_MAX_FILL[mode]
+                    fill = f.get("page_fill_ratio")
+                    if (target is None or f.get("page_density_mode") != mode or f.get("density_target_max") != target
+                            or type(fill) not in (int, float) or not 0 < fill <= target):
+                        raise ValueError("final_density_target_not_verified")
+                    if v.get("approval_ready") is not True:
+                        raise ValueError("final_density_approval_not_ready")
+                    component = component_floors(basev["after_stable_analysis"], cv["after_stable_analysis"], after)
+                    if component or not bonus_safe(cb, b):
+                        raise ValueError("final_density_native_floor:" + (component or "bonus"))
+                    if c.get("skills_added") and not horizontal_layout_preserved(
+                        current.get("layout_geometry"), f.get("layout_geometry")
+                    ):
+                        raise ValueError("final_density_skills_wrapped")
+                    credit = max(density_priority, c.get("density_skill_priority", 0))
+                    p["final_density_verified"] = {"mode": mode, "fill": fill, "target": target,
+                                                   "horizontal_lines_preserved": bool(c.get("skills_added"))}
+                candidate_rank = rank(s, f, credit)
                 if full_pool and previous["status"] not in {"equivalent", "improved"}:
                     raise ValueError("current_frontier:" + previous["reason"])
                 skill_only = (
                     full_pool and _project_signature(f["tailored_projects_used"])
                     == _project_signature(current["tailored_projects_used"])
                 )
-                if skill_only and normal["status"] == "equivalent":
+                if skill_only and normal["status"] == "equivalent" and not final_density:
                     from tailoring.unified_content_quality_b243 import skill_map, skill_relevance
 
                     old_skills, new_skills = current["tailored_skills_used"], f["tailored_skills_used"]
@@ -761,8 +797,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         or (score_neutral_quality and previous['status'] == 'equivalent')
                         ) and bonus_safe(cb,b) and candidate_rank > best_rank:
                     best_rank=candidate_rank;winner=(f,v,s,b)
+                    if final_density:
+                        winner_density_priority = credit
                     checkpoint_frontier = c
-                    if automatic_consolidation and (general_quality(f['tailored_projects_used'])[:5] > general_quality(current['tailored_projects_used'])[:5]
+                    if automatic_consolidation and not final_density and (general_quality(f['tailored_projects_used'])[:5] > general_quality(current['tailored_projects_used'])[:5]
                             or tuple(p.get('b239_content_quality_after') or ()) > tuple(p.get('b239_content_quality_before') or ())):
                         # Adopt the verified quality frontier immediately;
                         # re-screen next round on its actual recovered space.
@@ -800,6 +838,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if winner:
             stagnant=0
             current,cv,cs,cb=winner
+            if final_density:
+                density_priority = winner_density_priority
         elif complete:
             if neutral:
                 current,cv,cs,cb=neutral

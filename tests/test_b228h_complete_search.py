@@ -117,6 +117,29 @@ class CompletePoolTests(unittest.TestCase):
         self.assertTrue(any(move["strategy"] == "exchange_skill" and move["skill_added"] == "PostgreSQL"
                             and move["skill_removed"] == "Inkscape" for move in moves))
 
+    def test_final_density_uses_authenticated_inline_skills_and_distinct_achievements(self):
+        skills = self.fit["tailored_skills_used"]
+        skills["skill_lines"].append({"category": "Backend & Database", "items": ["SQLite"]})
+        profile = self.pool["base_profile"]
+        profile["skills"]["Tools"].extend(["PostgreSQL", "Inkscape"])
+        self.fit["layout_geometry"] = {"pages": [{
+            "skill_categories": {"Backend & Database": {"line_count": 1, "last_line": {
+                "width_pt": 100, "characters": 20, "right_slack_pt": 300}}},
+        }]}
+        options = {**self.settings, "adaptive_skills_mode": "full_pool_optimized",
+                   "final_density_restoration": True}
+        moves, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        joint = next(move for move in moves if move["strategy"] == "restore_achievement_and_inline_skills"
+                     and move["bullet_added"] == self.migration)
+        self.assertIn("PostgreSQL", joint["skills_added"])
+        self.assertTrue(all("Inkscape" not in move.get("skills_added", []) for move in moves))
+        original = self.projects["recommended_projects"][0]["draft_bullets"]
+        self.assertEqual(joint["projects"]["recommended_projects"][0]["draft_bullets"], [*original, self.migration])
+        self.assertTrue(all(not move.get("skill_removed") and not move.get("bullet_removed") for move in moves))
+        locked, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base,
+                                     {**options, "lock_projects": True})
+        self.assertEqual(locked, [])
+
     def test_exclusions_and_manual_selection_are_reported(self):
         result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, {
             **self.settings, "excluded_skill_keys": ["Linux CLI"],
@@ -302,6 +325,54 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
             receipt = self.run_review(lambda *_: [proposal], adaptive_skills_mode="full_pool_optimized")
         self.assertIsNone(receipt["best_feasible"])
         self.assertEqual(receipt["probes"][0]["reason"], "skill_only_no_distinct_jd_relevance_gain")
+
+    def test_final_density_holds_wrapped_skills_and_preserves_the_exact_native_floor(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tests.fitted_resume_test_support import write_fitted_fixture_docx
+
+        self.analysis.update(required_core_coverage_score=50, preferred_coverage_score=0, evidence_strength_score=40)
+        expected = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Inkscape"]}]}
+        proposal = {**self.proposal("restore-supported", "Original evidence"),
+                    "strategy": "restore_inline_skill", "skills": expected, "skills_added": ["Inkscape"],
+                    "density_skill_priority": 1500}
+        self.fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": 1}}
+        native_verify = self.verify
+
+        def verify(fit):
+            result = native_verify(fit)
+            selected_base = deepcopy(self.analysis)
+            selected_base["canonical_requirements"][0].update(match_label="none", evidence_strength=0)
+            result["selected_base_analysis"] = {"stable_analysis": selected_base}
+            result["approval_ready"] = True
+            return result
+
+        def render(projects, skills, _):
+            fit = self.make_fit("restored-skills", projects, 2)
+            path = Path(fit["docx_path"])
+            write_fitted_fixture_docx(path, {
+                "projects": [{"title": "Project Alpha", "bullets": ["Original evidence"]}],
+                "skills": {"Tools": ["SQL", "Inkscape"]},
+            })
+            fit["docx_sha256"] = sha256(path.read_bytes()).hexdigest()
+            fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": lines}}
+            return {**fit, "tailored_skills_used": skills, "page_density_mode": "maximize",
+                    "density_target_max": 0.97, "page_fill_ratio": 0.95}
+
+        with patch.object(self, "render", side_effect=render), patch.object(self, "verify", side_effect=verify):
+            lines = 2
+            blocked = self.run_review(lambda *_: [proposal], maximum=1,
+                                      final_density_restoration=True, page_density_mode="maximize")
+            self.assertEqual(blocked["probes"][0]["reason"], "final_density_skills_wrapped")
+            self.assertIsNone(blocked["best_feasible"])
+            lines = 1
+            passed = self.run_review(lambda *_: [proposal], maximum=1,
+                                     final_density_restoration=True, page_density_mode="maximize")
+        self.assertIsNotNone(passed["best_feasible"])
+        self.assertTrue(passed["best_feasible"]["final_density_verified"]["horizontal_lines_preserved"])
+        self.assertEqual(passed["best_feasible"]["native"]["score_delta"], 0)
 
     def test_progresses_past_equivalent_rounds_with_unexplored_combinations(self):
         def propose(*_):

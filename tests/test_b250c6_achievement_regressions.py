@@ -450,6 +450,23 @@ class TechnologyDisplayTests(unittest.TestCase):
                                     stop_reason="fixture", budget=0, used=0)
         self.assertTrue(receipt["skills"][0]["retained"])
 
+    def test_adaptive_compaction_breaks_equal_priority_by_relevance_band(self):
+        from resume_builder.skills_section_compactor import compact_skills_one_step
+
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["C++", "Kotlin"]}],
+            "skill_priorities": [
+                {"skill": "C++", "jd_relevance": 3, "evidence_strength": 5, "selection_relevance_band": 6},
+                {"skill": "Kotlin", "jd_relevance": 3, "evidence_strength": 5, "selection_relevance_band": 1},
+            ],
+            "adaptive_fit_selection": {"rendered_selection_policy_version": "fixture"},
+        }
+        result, changed, removal = compact_skills_one_step(skills, minimum_total_items=1)
+        self.assertTrue(changed)
+        self.assertEqual(removal["skill_priority_score"], 400)
+        self.assertEqual(removal["removed_skill"], "Kotlin")
+        self.assertEqual(result["skill_lines"][0]["items"], ["C++"])
+
     def test_skill_audit_distinguishes_allocation_from_rendering_and_unsupported(self):
         from tailoring.technology_display import audit_docx_display
 

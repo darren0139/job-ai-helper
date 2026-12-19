@@ -4273,7 +4273,7 @@ def run_phase9f_normal_fit(
         verify_normal_fit = _normal_fit_verifier(
             execution=execution, artifact=artifact, target=target, projects=projects, skills=skills,
         )
-        def render_exact_slate(alternative_projects, alternative_skills, header_layout):
+        def render_exact_slate(alternative_projects, alternative_skills, header_layout, density_mode="none"):
             if header_layout != prepared_input.active_project_header_layout:
                 raise ValueError("b246_project_header_layout_locked")
             if not fitter_payload["lock_skills"]:
@@ -4284,7 +4284,7 @@ def run_phase9f_normal_fit(
             payload.update(tailored_projects=deepcopy(alternative_projects),
                            tailored_skills=deepcopy(alternative_skills),
                            lock_projects=True, lock_skills=True,
-                           page_density_mode="none", allow_margin_compaction=False,
+                           page_density_mode=density_mode, allow_margin_compaction=False,
                            project_header_layout=header_layout)
             prep = prepare_fitting_input_snapshot(**{
                 name: deepcopy(value) for name, value in payload.items()
@@ -4489,7 +4489,8 @@ def run_phase9f_normal_fit(
                     if accepted_manual_wording:
                         joint_settings["lock_projects"] = True
                     source_pool_error = None
-                    if (joint_settings.get("joint_screening_mode") == "complete"
+                    complete_search = joint_settings.get("joint_screening_mode") == "complete"
+                    if ((complete_search or joint_settings["page_density_mode"] != "none")
                             and not joint_settings.get("lock_projects") and not joint_settings.get("lock_skills")
                             and canonical_fit.get("adaptive_projects_mode") != "manual"
                             and canonical_fit.get("adaptive_skills_mode") != "manual"
@@ -4541,7 +4542,7 @@ def run_phase9f_normal_fit(
                         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                             print("[Optimizer] Checkpoint unavailable:", str(exc), flush=True)
                             joint_settings.pop("joint_checkpoint", None)
-                    if source_pool_error is not None:
+                    if complete_search and source_pool_error is not None:
                         chosen_joint, joint_receipt = fit_result, {
                             "effort": joint_effort, "status": "hold_incumbent", "adopted": False,
                             "reason": "joint_source_pool_unavailable", "detail": source_pool_error,
@@ -4552,6 +4553,7 @@ def run_phase9f_normal_fit(
                             source_projects=projects, incumbent_fit=fit_result,
                             render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
                             settings=joint_settings, effort=joint_effort, progress=joint_progress,
+                            restore_render=render_exact_slate,
                         )
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
