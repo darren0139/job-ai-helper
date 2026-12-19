@@ -32,6 +32,35 @@ def make_report():
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_policy_identity_and_canonical_scope_are_frozen(self):
+        c,b,base,final,r=fixture();identity=m.validate(c,b,base,final,r)
+        self.assertEqual(identity['canonical_requirement_scope_sha256'],m.sha(m.canonical(m.scope(b['analysis_report']['stable_analysis']))))
+        self.assertEqual(identity['scoring_policy_identity']['scoring_version'],'fixture-v1')
+        self.assertTrue(identity['evidence_pool_sha256'])
+        self.assertTrue(identity['selected_projects_sha256'])
+        self.assertTrue(identity['selected_skills_sha256'])
+
+    def test_requirement_deltas_include_identity_importance_and_witnesses(self):
+        c,b,base,final,r=fixture();before=b['analysis_report']['stable_analysis'];after=deepcopy(before)
+        row=after['canonical_requirements'][0];row['match_label']='transferable';row['evidence_strength']=3
+        row['evidence']=[{'text':'Different witness'}]
+        delta=m.requirement_deltas(before,after)
+        self.assertEqual(len(delta),1);self.assertEqual(delta[0]['requirement_id'],'r')
+        self.assertEqual(delta[0]['importance'],'core');self.assertEqual(delta[0]['after']['match_label'],'transferable')
+
+    def test_candidate_selection_requires_exact_best_receipt_hash(self):
+        final='a'*64
+        fit={'b228_live_joint':{'version':'joint-v1','status':'adopted_verified_challenger','adopted':True,
+            'adopted_docx_sha256':final,'campaign':{'best_feasible':{'status':'verified_feasible','docx_sha256':'b'*64}},
+            'final_restoration':{'status':'adopted_verified_challenger','adopted':True,
+                'campaign':{'best_feasible':{'status':'verified_feasible','docx_sha256':final}}}}}
+        result=m.candidate_selection_diagnostics(fit,final)
+        self.assertEqual(result['status'],'final_matches_saved_best_verified_feasible_receipt')
+        self.assertTrue(result['final_matches_restoration_best_feasible'])
+        self.assertFalse(result['candidate_artifacts_replayed_independently'])
+        fit['b228_live_joint']['final_restoration']['campaign']['best_feasible']['docx_sha256']='c'*64
+        self.assertEqual(m.candidate_selection_diagnostics(fit,final)['status'],'not_demonstrated_by_saved_best_feasible_hash')
+
     def test_exact_binding_and_wrong_receipt(self):
         c,b,base,final,r=fixture();self.assertEqual(m.validate(c,b,base,final,r)['saved_final_score'],50)
         with self.assertRaises(m.Blocked):m.validate(c,b,base,final+b'changed',r)
@@ -46,7 +75,10 @@ class BenchmarkTests(unittest.TestCase):
                 paths={'bundle':d/'bundle.json','base_docx':d/'base.docx','final_docx':d/'final.docx','phase8':d/'phase8.json'}
                 paths['bundle'].write_text(json.dumps(b));paths['base_docx'].write_bytes(base);paths['final_docx'].write_bytes(final);paths['phase8'].write_text(json.dumps(r));cases.append({**c,**{k:str(v) for k,v in paths.items()}})
             spec=root/'spec.json';spec.write_text(json.dumps({'version':m.VERSION,'cases':cases}));packet=root/'packet'
-            self.assertEqual(m.freeze(spec,packet,repo)['status'],'FROZEN');self.assertTrue(m.packet_cases(packet)[0]['complete'])
+            self.assertEqual(m.freeze(spec,packet,repo)['status'],'FROZEN')
+            manifest,loaded=m.packet_cases(packet)
+            self.assertTrue(manifest['complete'])
+            self.assertTrue(loaded[0][0]['identity']['canonical_jd_identity_sha256'])
             (packet/'keith25/final_docx.docx').write_bytes(b'changed')
             with self.assertRaises(m.Blocked):m.packet_cases(packet)
     def test_missing_cases_block_full_freeze(self):
@@ -72,6 +104,77 @@ class BenchmarkTests(unittest.TestCase):
     def test_reference_checkpoint_and_same_policy_mismatch(self):
         a=make_report();a['code']['head']='other';a['cases']['darren162_new']['saved_same_policy_mismatch']=True
         r=m.compare(m.seal(a),m.seal(a));self.assertIn('reference_not_clean_c4ec2a45_checkpoint',r['issues']);self.assertIn('darren162_new:reference_does_not_reproduce_saved_same_policy_score',r['issues'])
+    def test_additional_cases_can_extend_the_complete_anchor_comparison(self):
+        before=make_report();after=make_report()
+        before['cases']['darren156_ai_software']=deepcopy(before['cases']['darren162_old'])
+        after['cases']['darren156_ai_software']=deepcopy(after['cases']['darren162_old'])
+        result=m.compare(m.seal(before),m.seal(after))
+        self.assertEqual(result['status'],'PASS_FIXED_DOCUMENT_AND_SCREENING_ONLY')
+        self.assertIn('darren156_ai_software',result['details'])
+
+    def test_additional_case_requires_matching_database_identity(self):
+        case,bundle,base,final,receipt=fixture()
+        case.update(case_id='darren156_ai_software',profile='darren',application_id=156,
+                    generation_id='a'*32)
+        bundle['debug_meta']['application_id']=156
+        fit=bundle['one_page_fitting_result'];fit['generation_id']='a'*32
+        fit.pop('b228_base_preservation',None)
+        jd_sha=m.sha(bundle['analysis_report']['raw_jd_text'].encode())
+        binding={'version':'b250g1-readonly-generation-binding-v1','database_sha256':m.sha(b'db'),
+                 'generation_row_id':4,'application_id':156,'generation_id':'a'*32,
+                 'selected_base_docx_sha256':m.sha(base),'final_docx_sha256':m.sha(final),
+                 'jd_sha256':jd_sha,'page_count':1,'final_artifact_authority':'database_docx_path_bytes',
+                 'saved_final_score':None,'saved_score_authority':'exact_final_score_not_saved'}
+        case['database_binding']=binding
+        identity=m.validate(case,bundle,base,final,allow_additional=True)
+        self.assertEqual(identity['receipt_source'],'read_only_database_generation')
+        self.assertIsNone(identity['saved_final_score'])
+        broken=deepcopy(case);broken['database_binding']['final_docx_sha256']=m.sha(b'other')
+        with self.assertRaisesRegex(m.Blocked,'does not match'):
+            m.validate(broken,bundle,base,final,allow_additional=True)
+
+    def test_database_binding_freezes_an_exact_extra_case_read_only(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td);repo=root/'repo';repo.mkdir();case_dir=root/'source';case_dir.mkdir()
+            case,bundle,base,final,_=fixture()
+            case.update(case_id='darren156_ai_software',profile='darren',application_id=156,
+                        generation_id='b'*32,protected_claims=[],protected_skills=[],screening_required=False)
+            bundle['debug_meta']['application_id']=156
+            fit=bundle['one_page_fitting_result'];fit['generation_id']='b'*32
+            fit.pop('b228_base_preservation',None)
+            paths={name:case_dir/name for name in ('bundle.json','base.docx','final.docx')}
+            paths['bundle.json'].write_text(json.dumps(bundle),encoding='utf-8')
+            paths['base.docx'].write_bytes(base);paths['final.docx'].write_bytes(final)
+            db=case_dir/'source.db';saved_fit=json.loads(json.dumps(fit))
+            saved_fit['fitting_input_snapshot']['source_artifact']['sha256']=m.sha(base)
+            saved_fit['fitting_input_snapshot']['source_artifact']['byte_size']=len(base)
+            con=sqlite3.connect(db)
+            try:
+                con.execute('CREATE TABLE applications(id INTEGER PRIMARY KEY, report_json TEXT NOT NULL)')
+                con.execute('CREATE TABLE application_tailoring_versions(id INTEGER PRIMARY KEY, application_id INTEGER, generation_id TEXT, docx_path TEXT, fit_result_json TEXT)')
+                con.execute('CREATE TABLE application_tailoring_verifications(id INTEGER, application_id INTEGER, generation_id TEXT, result_json TEXT)')
+                con.execute('INSERT INTO applications VALUES(?,?)',(156,json.dumps(bundle['analysis_report'])))
+                con.execute('INSERT INTO application_tailoring_versions VALUES(?,?,?,?,?)',
+                    (4,156,'b'*32,str(paths['final.docx']),json.dumps(saved_fit)))
+                con.commit()
+            finally:
+                con.close()
+            db_before=m.file_sha(db)
+            spec=case_dir/'spec.json'
+            spec_case={**case,'database':str(db),'bundle':str(paths['bundle.json']),
+                       'base_docx':str(paths['base.docx']),'final_docx':str(paths['final.docx'])}
+            spec.write_text(json.dumps({'version':m.VERSION,'cases':[spec_case]}),encoding='utf-8')
+            packet=root/'packet'
+            frozen=m.freeze(spec,packet,repo,partial=True,allow_additional=True)
+            self.assertEqual(frozen['status'],'FROZEN_PARTIAL')
+            manifest,loaded=m.packet_cases(packet,allow_additional=True)
+            self.assertFalse(manifest['complete'])
+            self.assertEqual(len(loaded),1)
+            self.assertTrue(manifest['cases'][0]['database_binding']['database_sha256'])
+            self.assertFalse(list(packet.rglob('*.db')))
+            self.assertEqual(db_before,m.file_sha(db))
+
     def test_guard_report_tampering(self):
         a=m.seal(make_report());a['cases']['keith25']['skills']=[]
         with self.assertRaises(m.Blocked):m.compare(a,a)
