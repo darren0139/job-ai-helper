@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from contextlib import nullcontext
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -13,6 +14,12 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, RANK, _gap_hits, _key, _me
 from tailoring.project_section_tailor import build_project_candidate_pool
 from tailoring.project_title_resolution_v1 import clean, full_title, mutually_resolve_project, parts, title_key
 from tailoring.stable_tailoring_ranking import build_deterministic_skills_result
+
+
+# Scope persistence to the data-activity matcher on substantial source bullets.
+# Short skill labels and other cheap checks keep the existing evaluator memo.
+_PERSISTENT_DATA_KINDS = frozenset({"integration", "etl", "pipeline", "pipeline_operations"})
+_MIN_PERSISTENT_BULLET_CHARS = 120
 
 
 def build_source_pool(*, base_path, base_sha256, resume_profile, evidence_items, evidence_cache=None, control=None):
@@ -78,6 +85,12 @@ def _scope_rows(analysis):
 
 def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=None):
     """Screen all authorized source rows. Potential coverage is a retrieval signal."""
+    cache = settings.get("requirement_screening_cache")
+    with cache.execution() if cache is not None else nullcontext():
+        return _screen_pool(pool, fit, normal, base, source_projects, settings, cache, control)
+
+
+def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, control):
     projects = fit["tailored_projects_used"]
     skills = fit["tailored_skills_used"]
     current_rows = projects.get("recommended_projects", [])
@@ -129,26 +142,43 @@ def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=N
     # Current native rules own scoped skill matches. Historical lists are audit data.
     ranked_by_key = {_key(row["skill"]): row for row in ranked}
 
-    from tailoring.performance_b238_b241 import native_hint as cached_native_hint, json_bytes
+    from tailoring.performance_b238_b241 import evaluate_native_hint, json_bytes, native_hint, native_hint_memo
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE
     # Serialize each exact row once per frontier, not once per bullet/skill.
     serialized_rows = {}
+    persist_rows = {}
     for rid,row in normal_rows.items():
         check()
         try:
             serialized_rows[rid] = json_bytes(row)
         except (ValueError,TypeError,OverflowError):
             pass
-    cache_before = cached_native_hint.cache_info()
+        else:
+            if cache is not None and row.get("b229_context_version"):
+                spec = b229_recognition.requirement(row)
+                if spec and spec.kind in _PERSISTENT_DATA_KINDS:
+                    persist_rows[rid] = sha256(serialized_rows[rid]).hexdigest()
+    cache_before = native_hint.cache_info()
 
-    def potential(text, signals, *, experience):
+    @native_hint_memo
+    def persistent_hint(rid, evidence_key, text, experience):
+        args = serialized_rows[rid], text, experience, DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE
+        return cache.evaluate(persist_rows[rid], evidence_key, text, experience,
+                              DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE,
+                              lambda: evaluate_native_hint(*args), control=control)
+
+    def potential(text, signals, *, experience, evidence_key=None):
         hits = {}
         for rid, row in normal_rows.items():
             check()
             if rid in serialized_rows:
-                recognized, native_hint = cached_native_hint(serialized_rows[rid], text, experience,
-                                                            DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
-                if recognized and native_hint[0] == "none":
+                if evidence_key is not None and rid in persist_rows:
+                    recognized, hint = persistent_hint(rid, evidence_key, text, experience)
+                else:
+                    recognized, hint = native_hint(serialized_rows[rid], text, experience,
+                                                   DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
+                native_match = hint
+                if recognized and native_match[0] == "none":
                     continue
             else:
                 from tailoring.technical_evidence_linking_p3c2c1 import evaluate as technical_evaluate
@@ -156,20 +186,20 @@ def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=N
                 if technical is not None:
                     if technical[0] == "none":
                         continue
-                    native_hint = technical
+                    native_match = technical
                 else:
                     scoped = b229_recognition.evidence_requirement(row)
-                    native_hint = b229_recognition.evaluate(scoped, text, experience=experience)
-            label = (native_hint or (signals.get(rid),))[0]
+                    native_match = b229_recognition.evaluate(scoped, text, experience=experience)
+            label = (native_match or (signals.get(rid),))[0]
             restore = rid in lost and (
                 clean(text).casefold() in base_witnesses[rid]
-                or bool(native_hint and RANK[native_hint[0]] >= RANK.get(base_rows[rid].get("match_label"), 0))
+                or bool(native_match and RANK[native_match[0]] >= RANK.get(base_rows[rid].get("match_label"), 0))
             )
             if restore or RANK.get(label, 0) > RANK.get(row.get("match_label"), 0):
                 hits[rid] = {
                     "requirement_id": rid, "importance": row["importance"], "restores_base": restore,
                     "reason": "literal_base_witness" if restore and clean(text).casefold() in base_witnesses[rid]
-                    else native_hint[1] if native_hint else "retrieval_signal",
+                    else native_match[1] if native_match else "retrieval_signal",
                     "proposed_label": label,
                 }
         return list(hits.values())
@@ -225,6 +255,12 @@ def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=N
         project_rows.append(info)
         old_metadata = _meta(original) if original else {}
         old_metadata = old_metadata or {}
+        library_owners = []
+        if persist_rows and not project_lock and reason != "user_excluded" and source.get("evidence_library_evidence"):
+            stem = parts(title)[0]
+            library_owners = [row for row in pool["library"]
+                              if str(row.get("category", "")).strip().casefold() == "project"
+                              and parts(full_title(row))[0] == stem]
         for item in evidence:
             check()
             text = item["text"]
@@ -233,7 +269,21 @@ def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=N
                 meta = refresh_bullet(text, meta, technical_scope,
                                       original.get("requirement_matches", []) if original else [])
             signals = {hit["requirement_id"]: "direct" for hit in _gap_hits(text, meta, normal_rows.values())}
-            hits = potential(text, signals, experience=True)
+            evidence_key = None
+            if (persist_rows and len(text) >= _MIN_PERSISTENT_BULLET_CHARS
+                    and not project_lock and reason != "user_excluded"
+                    and ("library" not in item["sources"] or library_owners)):
+                # Exact source provenance, computed once for the bullet. Admission
+                # and recovery still use the current fitted slate and settings.
+                owners = [source.get("resume_evidence") if "base" in item["sources"] else None,
+                          library_owners if "library" in item["sources"] else None]
+                try:
+                    evidence_key = sha256(json_bytes([
+                        title, item, owners, pool.get("base_sha256") if "base" in item["sources"] else None,
+                    ])).hexdigest()
+                except (TypeError, ValueError, OverflowError):
+                    pass
+            hits = potential(text, signals, experience=True, evidence_key=evidence_key)
             info["hits"].extend(hit for hit in hits if hit not in info["hits"])
             admission = reason if reason not in {"retained_project", "eligible_substitution"} else (
                 "already_visible" if clean(text).casefold() in present_bullets else "eligible")
@@ -259,9 +309,13 @@ def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=N
         }),
         "limitations": pool.get("limitations", []),
         "b241_screening_hint_cache": {
-            "hits": cached_native_hint.cache_info().hits - cache_before.hits,
-            "misses": cached_native_hint.cache_info().misses - cache_before.misses,
+            "hits": native_hint.cache_info().hits - cache_before.hits,
+            "misses": native_hint.cache_info().misses - cache_before.misses,
             "scope": "exact_row_process_local",
+            **({"requirement_screening": {**cache.receipt(),
+                "evaluator_memo_hits": persistent_hint.cache_info().hits,
+                "evaluator_memo_misses": persistent_hint.cache_info().misses}}
+               if cache is not None else {}),
         },
     }, ranked_by_key
 

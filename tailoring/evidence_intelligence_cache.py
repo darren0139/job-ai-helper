@@ -71,7 +71,9 @@ class _Execution:
         store.stats["persistent_lookups"] += 1
         store.stats["persistent_prefetches"] += 1
         try:
-            rows = self.read().execute(f"""SELECT key, source, policy,
+            con = self.read()
+            store.stats["sqlite_read_queries"] += 1
+            rows = con.execute(f"""SELECT key, source, policy,
                 CASE WHEN length(payload)<=? THEN payload END, digest, written
                 FROM {store.table} WHERE profile=? LIMIT ?""",
                 (store.prefetch_payload_chars, store.profile, store.max_rows + 1)).fetchall()
@@ -129,6 +131,22 @@ def relationship_policy():
     )
 
 
+@lru_cache(maxsize=1)
+def requirement_screening_policy():
+    return _policy_fingerprint(
+        "tailoring/performance_b238_b241.py",
+        "tailoring/phase9f_scoring_policy_registry_v312b2190.py",
+        "tailoring/technical_evidence_linking_p3c2c1.py",
+        "tailoring/fullstack_direct_evidence_v312a14.py",
+        "tailoring/software_testing_evidence_v312b219a.py",
+        "analysis_stability/b229_recognition.py",
+        "analysis_stability/b229_interpersonal.py",
+        "analysis_stability/technical_recognition_p3c2d.py",
+        "analysis_stability/qualification_duration_p3c2a.py",
+        "analysis_stability/context_stack_p3c2.py",
+    )
+
+
 def _policy_fingerprint(*inputs):
     root = Path(__file__).resolve().parents[1]
     return _json_hash([list(sys.version_info[:3]),
@@ -162,7 +180,7 @@ class _EvidenceStore:
         self.stats = Counter(dict(hits=0, misses=0, computations=0, stores=0,
                                   incompatible=0, invalid=0, errors=0, bypassed=0,
                                   local_hits=0, persistent_lookups=0, persistent_prefetches=0, connections_opened=0,
-                                  write_transactions=0, evaluation_seconds=0.0))
+                                  sqlite_read_queries=0, write_transactions=0, evaluation_seconds=0.0))
 
     @contextmanager
     def execution(self):
@@ -210,11 +228,13 @@ class _EvidenceStore:
 
     def _lookup(self, con, key, source, cutoff, valid):
         self.stats["persistent_lookups"] += 1
+        self.stats["sqlite_read_queries"] += 1
         cached = con.execute(f"""SELECT payload, digest, written FROM {self.table}
                                 WHERE key=? AND profile=? AND policy=?""",
                              (key, self.profile, self.policy)).fetchone()
         if cached:
             return self._validate_row(cached, key, cutoff, valid)
+        self.stats["sqlite_read_queries"] += 1
         if con.execute(f"SELECT 1 FROM {self.table} WHERE profile=? AND source=? LIMIT 1",
                        (self.profile, source)).fetchone():
             self.stats["incompatible"] += 1
@@ -397,6 +417,55 @@ class EvidenceIntelligenceCache(_EvidenceStore):
             return EvidenceRelationshipCache(profile=self.profile, policy=_json_hash([self.policy, relationship_policy()]), path=self.path)
         except OSError:
             return None
+
+    def requirement_screening(self):
+        # Cold writes dominate the sampled workload and warm reuse is close to
+        # the evaluator memo. Leave persistent screening available for opt-in.
+        if os.environ.get("JOB_AI_HELPER_REQUIREMENT_SCREENING_CACHE") != "1":
+            return None
+        try:
+            return RequirementScreeningCache(
+                profile=self.profile, policy=requirement_screening_policy(), path=self.path)
+        except OSError:
+            return None
+
+
+class RequirementScreeningCache(_EvidenceStore):
+    """Exact single-evidence retrieval hints, without scoring authority."""
+
+    schema_version = "requirement-screening-v1"
+    table = "requirement_screening_v1"
+    index_prefix = "requirement_screening"
+    max_rows = 4096
+    max_item_bytes = 4096
+
+    def receipt(self):
+        return {**super().receipt(), "authority": "single_evidence_retrieval_hint",
+                "entry_limit": self.max_rows, "max_item_bytes": self.max_item_bytes,
+                "dependency_identity": ["canonical_requirement_row", "evidence_provenance", "exact_evidence_text",
+                                        "experience", "native_scorer", "native_policy_active"]}
+
+    def evaluate(self, requirement_key, evidence_key, text, experience, policy, active, compute, *, control=None):
+        def encode():
+            recognized, hint = compute()
+            return [recognized, list(hint) if hint is not None else None]
+
+        recognized, hint = self._remember(
+            [requirement_key, evidence_key, text, experience, policy, active], encode,
+            kind="requirement_screening", source_identity=evidence_key,
+            valid=self._valid_hint, control=control, source_in_row=True,
+        )
+        return recognized, tuple(hint) if hint is not None else None
+
+    @staticmethod
+    def _valid_hint(value):
+        if type(value) is not list or len(value) != 2 or type(value[0]) is not bool:
+            return False
+        recognized, hint = value
+        if hint is None:
+            return not recognized
+        return (type(hint) is list and len(hint) == 2
+                and hint[0] in ("none", "weak", "transferable", "direct") and type(hint[1]) is str)
 
 
 class EvidenceRelationshipCache(_EvidenceStore):

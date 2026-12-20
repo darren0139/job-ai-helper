@@ -68,8 +68,11 @@ class ExactVerificationMemo:
         while len(self.entries)>self.limit: self.entries.popitem(last=False)
         return result
 
-@lru_cache(maxsize=8192)
-def native_hint(row_json,text,experience,policy,active):
+def native_hint_memo(evaluate):
+    return lru_cache(maxsize=8192)(evaluate)
+
+
+def evaluate_native_hint(row_json,text,experience,policy,active):
     # Exact row JSON includes scope/provenance/eligibility. Match-dependent
     # recovery and ranking remain outside this cache. Process-local only.
     from tailoring.technical_evidence_linking_p3c2c1 import evaluate
@@ -78,6 +81,9 @@ def native_hint(row_json,text,experience,policy,active):
     technical=evaluate(row,text,experience=experience) if active else None
     if technical is not None: return True, technical
     return False, b229_recognition.evaluate(b229_recognition.evidence_requirement(row),text,experience=experience)
+
+
+native_hint = native_hint_memo(evaluate_native_hint)
 
 def dominated_estimate(candidate):
     """Defer only no-hit, non-saving candidates with a known quality loss.

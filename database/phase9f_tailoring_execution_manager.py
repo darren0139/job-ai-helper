@@ -4624,6 +4624,9 @@ def run_phase9f_normal_fit(
                     relationship_cache = evidence_cache.relationships() if evidence_cache is not None else None
                     if relationship_cache is not None:
                         joint_settings["relationship_cache"] = relationship_cache
+                    requirement_cache = evidence_cache.requirement_screening() if evidence_cache is not None else None
+                    if requirement_cache is not None:
+                        joint_settings["requirement_screening_cache"] = requirement_cache
                     if complete_search and source_pool_error is not None:
                         chosen_joint, joint_receipt = fit_result, {
                             "effort": joint_effort, "status": "hold_incumbent", "adopted": False,
@@ -4642,6 +4645,8 @@ def run_phase9f_normal_fit(
                         joint_receipt["evidence_intelligence_cache"] = evidence_cache.receipt()
                         if relationship_cache is not None:
                             joint_receipt["evidence_intelligence_cache"]["relationships"] = relationship_cache.receipt()
+                        if requirement_cache is not None:
+                            joint_receipt["evidence_intelligence_cache"]["requirement_screening"] = requirement_cache.receipt()
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])
