@@ -712,6 +712,25 @@ def inventory(db,app):
             out.append({'row_id':row['id'],'generation_id':row['generation_id'],'docx_path':row['docx_path'],'saved_page_count':fit.get('page_count'),'historical_score':d.get('after_score'),'final_sha256':d.get('candidate_docx_sha256'),'base_sha256':d.get('base_docx_sha256'),'scoring_version':(d.get('native_identity') or {}).get('scoring_version')})
     return {'database':str(p),'application_id':app,'generations':out,'note':'Inventory only. Export exact matching debug bundle and receipt; do not substitute latest application report for historical generation.'}
 
+def _score_native_replay(bundle, source, fit, document_sha):
+    from tailoring.phase8_verification import build_phase8_verification
+    from tailoring.phase9f_v364_document_reverify import build_frozen_selected_base_document_report
+
+    report = bundle["analysis_report"]
+    jd = report["raw_jd_text"]
+    sealed, _ = build_frozen_selected_base_document_report(baseline_report=report, jd_text=jd, source_artifact=source)
+    fit = {**fit, "docx_path": str(fit["docx_path"]), "pdf_path": str(fit.get("pdf_path") or "")}
+    result = build_phase8_verification(baseline_report=sealed, generation_state=generation(bundle, fit), raw_jd_text=jd)
+    after = result["after_stable_analysis"]
+    actual = result.get("document_analysis") or {}
+    require(result.get("comparison_valid") is True
+            and actual.get("final_document_sha256") == document_sha
+            and (actual.get("final") or {}).get("jd_text_sha256") == sha(jd.encode("utf-8"))
+            and scope(after) == scope(sealed["stable_analysis"]), "Fresh Phase 8 identity or scope mismatch")
+    return {"status": "verified", "authority": "fresh_read_only_phase8", "version": after.get("scoring_version"),
+            "metrics": scores(after)}
+
+
 def replay_native_fitter(packet, *, repo, output, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), scratch=None, allow_additional=False):
     """Replay the production fitter against frozen saved Projects/Skills, offline."""
     output=outside(output,repo); require(not output.exists(),'Output already exists')
@@ -720,6 +739,7 @@ def replay_native_fitter(packet, *, repo, output, case_ids=(), application_ids=(
     require(work.is_relative_to(root/'.private-replay'/'b250g2'),'Fitter scratch must be in ignored .private-replay\\\\b250g2')
     work.mkdir(parents=True,exist_ok=True); sys.path.insert(0,str(root)); sys.dont_write_bytecode=True
     import inspect,socket
+    from resume_builder.native_render_cache_b230 import active_render_cache, environment_identity
     from contextlib import ExitStack
     from copy import deepcopy
     from taxonomy_discovery.offline_execution import offline_execution
@@ -738,20 +758,93 @@ def replay_native_fitter(packet, *, repo, output, case_ids=(), application_ids=(
         lock=saved.get('section_locks') or {}; options['lock_projects']=bool(lock.get('lock_projects',invocation.get('lock_projects',False))); options['lock_skills']=bool(lock.get('lock_skills',invocation.get('lock_skills',False)))
         def denied(*args,**kwargs): raise RuntimeError('offline native fitter attempted SQLite/network access')
         seq=iter(range(81000,90000))
-        def safe_profile(prefix='jai-lo-'):
-            path=casework/(prefix+str(next(seq))); path.mkdir(exist_ok=True); return str(path)
-        with ExitStack() as stack:
-            stack.enter_context(offline_execution('B2.50g.2a frozen native fitter replay'))
-            stack.enter_context(patch.object(tempfile,'mkdtemp',safe_profile))
-            stack.enter_context(patch.object(writer,'_find_libreoffice_executable',lambda:r'C:\\Program Files\\LibreOffice\\program\\soffice.exe'))
-            for name in ('TAILORED_RESUME_DIR','PREVIEW_DIR','SAVED_RESUME_DIR'): stack.enter_context(patch.object(writer,name,casework/name.lower()))
-            for mod in (sqlite3,sqlite3.dbapi2): stack.enter_context(patch.object(mod,'connect',denied))
-            for method in ('connect','connect_ex'): stack.enter_context(patch.object(socket.socket,method,denied))
-            begin=time.perf_counter(); fit=writer.generate_tailored_resume_copy_fit_one_page(**options); elapsed=round(time.perf_counter()-begin,3)
-        docx=Path(fit.get('docx_path') or ''); pdf=Path(fit.get('pdf_path') or '')
-        require(docx.is_file() and pdf.is_file(),'Fitter did not produce DOCX and PDF: '+case['case_id'])
-        pages=writer.count_pdf_pages(pdf); records.append({'case_id':case['case_id'],'profile':case.get('profile'),'application_id':case['application_id'],'generation_id':case['generation_id'],'status':'completed','docx_sha256':file_sha(docx),'pdf_sha256':file_sha(pdf),'page_count':pages,'fit_one_page':pages==1,'elapsed_seconds':elapsed,'render_count':fit.get('candidate_states_rendered'),'reduction_render_count':fit.get('reduction_candidates_rendered'),'restoration_render_count':fit.get('restoration_candidates_rendered'),'stop_reason':fit.get('fitting_stop_reason') or fit.get('note'),'uniqueness':fit.get('achievement_uniqueness')})
-    result={'version':'b250g2-native-fit-v1','packet_digest':manifest['digest'],'cases':records,'elapsed_seconds':round(time.perf_counter()-started,3),'execution_constraints':{'network_access':'blocked','database_access':'blocked'},'provider_call_telemetry':'not_measured','replay_scope':'saved generated Projects/Skills plus exact fitter invocation; initial generation/source ranking and manager joint optimization are not replayed'}
+        def safe_profile(suffix=None, prefix=None, dir=None):
+            path = casework / f"{prefix or 'jai-lo-'}{next(seq)}{suffix or ''}"
+            path.mkdir()
+            return str(path)
+        renderer = writer._find_libreoffice_executable()
+        renderer_info = {"executable": renderer}
+        if renderer:
+            try:
+                renderer_info["environment_fingerprint"] = environment_identity(renderer)
+                renderer_info["executable_sha256"] = file_sha(Path(renderer))
+                if sys.platform == "win32":
+                    launcher = Path(renderer).with_suffix(".exe")
+                    escaped = str(launcher).replace("'", "''")
+                    command = f"(Get-Item -LiteralPath '{escaped}').VersionInfo.ProductVersion"
+                    version = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                             capture_output=True, text=True, timeout=10, check=False)
+                else:
+                    version = subprocess.run([renderer, "--version"], capture_output=True, text=True, timeout=10, check=False)
+                renderer_info["version"] = version.stdout.strip() if version.returncode == 0 else None
+            except (OSError, subprocess.SubprocessError) as exc:
+                renderer_info["identity_error"] = type(exc).__name__
+        row = {"case_id": case["case_id"], "profile": case.get("profile"), "application_id": case["application_id"],
+               "generation_id": case["generation_id"], "identity": {key: case["identity"][key] for key in
+               ("base_sha256", "jd_sha256", "evidence_pool_sha256")}, "renderer": renderer_info,
+               "saved_fitting_input_fingerprint": snap.get("fitting_input_fingerprint"),
+               "cache": {"persistent_available": active_render_cache() is not None}}
+        fit = {}
+        begin = time.perf_counter()
+        try:
+            with ExitStack() as stack:
+                stack.enter_context(offline_execution('B2.52 frozen native fitter replay'))
+                stack.enter_context(patch.object(tempfile,'mkdtemp',safe_profile))
+                for name in ('TAILORED_RESUME_DIR','PREVIEW_DIR','SAVED_RESUME_DIR'):
+                    stack.enter_context(patch.object(writer,name,casework/name.lower()))
+                for mod in (sqlite3,sqlite3.dbapi2):
+                    stack.enter_context(patch.object(mod,'connect',denied))
+                for method in ('connect','connect_ex'):
+                    stack.enter_context(patch.object(socket.socket,method,denied))
+                parameters = inspect.signature(writer.prepare_fitting_input_snapshot).parameters
+                prepared = writer.prepare_fitting_input_snapshot(**{k: v for k, v in options.items() if k in parameters})
+                actual = prepared.fitting_input_snapshot
+                row["fitting_input_fingerprint"] = actual["fitting_input_fingerprint"]
+                row["settings_fingerprint"] = sha(canonical(actual["fitter_invocation"]))
+                row["fitter_settings"] = actual["fitter_invocation"]
+                fit = writer.generate_tailored_resume_copy_fit_one_page(**options, prepared_fitting_input=prepared)
+                docx = Path(fit.get("docx_path") or "")
+                pdf = Path(fit.get("pdf_path") or "")
+                pages = writer.count_pdf_pages(pdf) if pdf.is_file() else None
+                row.update(docx_sha256=file_sha(docx) if docx.is_file() else None,
+                           pdf_sha256=file_sha(pdf) if pdf.is_file() else None,
+                           page_count=pages, fit_one_page=fit.get("fit_one_page") is True and pages == 1)
+                if row["fit_one_page"]:
+                    row["status"] = "completed"
+                    try:
+                        row["scoring"] = _score_native_replay(bundle, source, fit, row["docx_sha256"])
+                    except Exception as exc:
+                        row["scoring"] = {"status": "verification_unavailable", "error_type": type(exc).__name__}
+                elif pages and pages > 1:
+                    row["status"] = "multi_page"
+                elif pages is None and fit.get("render_verification_failed"):
+                    row["status"] = "renderer_timeout" if fit.get("libreoffice_timeout_count") else "renderer_failure"
+                else:
+                    row["status"] = "fit_verification_failed"
+        except Exception as exc:
+            row.update(status="execution_failed", error_type=type(exc).__name__)
+        row.update(elapsed_seconds=round(time.perf_counter()-begin,3), fit_status=fit.get("fit_status"),
+                   render_count=fit.get("candidate_states_rendered"),
+                   reduction_render_count=fit.get("reduction_candidates_rendered"),
+                   restoration_render_count=fit.get("restoration_candidates_rendered"),
+                   stop_reason=fit.get("fitting_stop_reason") or fit.get("note"),
+                   uniqueness=fit.get("achievement_uniqueness"),
+                   measurements=[{key: attempt[key] for key in ("attempt_type", "page_count",
+                       "page_fill_ratio", "quality_loss", "restoration_candidate", "render_cache_hit")
+                       if key in attempt} for attempt in fit.get("attempts", [])])
+        for key in ("render_cache_hits", "render_cache_misses", "libreoffice_elapsed_seconds",
+                    "libreoffice_timeout_count", "libreoffice_last_batch_return_code", "libreoffice_process_count", "restored_change_count",
+                    "permanently_rejected_restoration_count"):
+            row[key] = fit.get(key)
+        remaining = fit.get("remaining_active_reductions")
+        if isinstance(remaining, list):
+            row["remaining_reductions_by_type"] = dict(Counter(change.get("change_type") or "unknown"
+                                                               for change in remaining))
+        records.append(row)
+    result={'version':'b250g2-native-fit-v1','status': 'COMPLETE' if all(r["status"] == "completed" for r in records) else 'INCOMPLETE_OR_BLOCKED',
+            'packet_digest':manifest['digest'],'cases':records,'elapsed_seconds':round(time.perf_counter()-started,3),
+            'execution_constraints':{'network_access':'blocked','database_access':'blocked'},'provider_call_telemetry':'not_measured',
+            'replay_scope':'saved generated Projects/Skills plus exact fitter invocation; initial generation/source ranking and manager joint optimization are not replayed'}
     emit(output,result); return result
 
 def _safe_manager_summary(value):
@@ -794,7 +887,7 @@ def replay_private_manager(packet=None, *, repo, output, case_ids=(), applicatio
     require(isinstance(rows,list) and rows,'Private manager spec has no case list')
     manifest,packet_loaded=packet_cases(packet,allow_additional=allow_additional)
     require(spec.get('packet_digest')==manifest.get('digest'),'Private manager spec and packet digest differ')
-    packet_ids={c['case_id'] for c,_,_ in packet_loaded}
+    packet_cases_by_id={c['case_id']: c for c,_,_ in packet_loaded}
     keys=[]
     ids=set(case_ids); apps={int(x) for x in application_ids}; profs={str(x).casefold() for x in profiles}; contexts={str(x) for x in execution_contexts}
     for case in rows:
@@ -804,7 +897,7 @@ def replay_private_manager(packet=None, *, repo, output, case_ids=(), applicatio
         if apps and int(case.get('application_id',-1)) not in apps: continue
         if profs and str(case.get('profile','')).casefold() not in profs: continue
         if contexts and str(context) not in contexts: continue
-        require(key in packet_ids,'Private manager spec case is absent from its frozen packet')
+        require(key in packet_cases_by_id,'Private manager spec case is absent from its frozen packet')
         keys.append(key)
     require(bool(keys),'Manager spec selection matched no cases')
     require(len(keys)==len(set(keys)),'Duplicate case IDs in private manager spec selection')
@@ -825,6 +918,7 @@ def replay_private_manager(packet=None, *, repo, output, case_ids=(), applicatio
         except (json.JSONDecodeError,TypeError):
             try: runner_payload=json.loads(proc.stderr)
             except (json.JSONDecodeError,TypeError): runner_payload=None
+        row["source_generation_id"] = packet_cases_by_id[key].get("generation_id")
         safe_summary=_safe_manager_summary(runner_payload)
         if safe_summary: row['runner_summary']=safe_summary
         row['details_file']=detail_output.name
@@ -910,13 +1004,18 @@ def compare_reports(reference,candidate):
             for n in names:
                 if x.get(n) is not None: return x[n]
         ids={'base':(val(ai,'base_docx_sha256','base_sha256'),val(bi,'base_docx_sha256','base_sha256')),'jd':(val(ai,'jd_text_sha256','jd_sha256'),val(bi,'jd_text_sha256','jd_sha256')),'evidence':(val(ai,'evidence_pool_sha256','evidence_sha256'),val(bi,'evidence_pool_sha256','evidence_sha256'))}
+        # A manager replay's saved generation is an output; compare its input generation.
+        ids["source_generation"] = tuple(row.get("source_generation_id") or row.get("generation_id")
+                                         for row in (a, b))
         incompatible=[name for name,pair in ids.items() if all(pair) and pair[0]!=pair[1]]
         if incompatible: separated.append({'case_id':key,'status':'incompatible_context','different_identities':incompatible}); continue
         def score(c):
-            value=(c.get('scoring') or {}).get('current_policy_historical_final') or c.get('final') or {}
+            scoring = c.get("scoring") or {}
+            value = scoring.get("current_policy_historical_final") or scoring.get("metrics") or c.get("final") or {}
             return value.get('metrics') or value or ((c.get('final') or {}).get('native_metrics') or {}).get('metrics')
         av,bv=score(a),score(b); delta={k:bv[k]-av[k] for k in METRICS} if isinstance(av,dict) and isinstance(bv,dict) and all(isinstance(av.get(k),(int,float)) and isinstance(bv.get(k),(int,float)) for k in METRICS) else None
-        pa=(a.get('scoring') or {}).get('saved_policy_version'); pb=(b.get('scoring') or {}).get('saved_policy_version')
+        pa, pb = ((row.get("scoring") or {}).get("version") or (row.get("scoring") or {}).get("saved_policy_version")
+                  for row in (a, b))
         details[key]={'status':'compared','policy_relation':'same' if pa and pa==pb else 'different_or_unavailable','reference_policy':pa,'candidate_policy':pb,'score_delta':delta,'reference_uniqueness':a.get('achievement_uniqueness') or (a.get('fit_and_quality') or {}).get('achievement_uniqueness'),'candidate_uniqueness':b.get('achievement_uniqueness') or (b.get('fit_and_quality') or {}).get('achievement_uniqueness'),'reference_pages':a.get('page_count') or (a.get('fit_and_quality') or {}).get('native_page_count'),'candidate_pages':b.get('page_count') or (b.get('fit_and_quality') or {}).get('native_page_count')}
     return {'version':'b250g2-report-comparison-v1','status':'COMPARED_WITH_SEPARATIONS' if separated else 'COMPARED','reference_version':reference.get('version') or reference.get('schema_version'),'candidate_version':candidate.get('version') or candidate.get('schema_version'),'cases':details,'separated':separated,'note':'Unavailable legacy fields are not inferred.'}
 

@@ -199,7 +199,13 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     return list(moves.values()), admission
 
 
-def propose_complete(pool, source_projects, fit, normal, base, settings):
+def propose_complete(pool, source_projects, fit, normal, base, settings, *, control=None):
+    """Build deterministic proposals within the current campaign's execution limits."""
+    def check():
+        if control is not None:
+            control.check()
+
+    check()
     from tailoring.b228h_evidence_pool import screen_pool
 
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
@@ -208,7 +214,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         # Only the search view is changed. The incumbent receipt and exact
         # fitting snapshot retain their original bytes and identity.
         fit = {**fit, "tailored_projects_used": refresh_projects(fit["tailored_projects_used"], normal)}
-    admission, ranking = screen_pool(pool, fit, normal, base, source_projects, settings)
+    admission, ranking = screen_pool(pool, fit, normal, base, source_projects, settings, control=control)
+    check()
     projects, skills = fit["tailored_projects_used"], fit["tailored_skills_used"]
     rows = projects["recommended_projects"]
     if (settings.get("lock_projects") or settings.get("lock_skills")
@@ -222,6 +229,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     initial_key = signature(projects, skills, header)
     initial_cost = _geometry_cost(projects, skills, header)
     def trial(family, p=projects, s=skills, h=header, hits=(), *, edit_count=0, **details):
+        check()
         if NATIVE_POLICY_ACTIVE and p is not projects:
             p = refresh_projects(p, normal)
         cost = _geometry_cost(p, s, h) - initial_cost
@@ -260,6 +268,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                        for rid in meta.get("supported_requirement_ids", []))
     bullet_donors = {}
     for pos, row in enumerate(rows):
+        check()
         metadata = _meta(row)
         if not metadata:
             # Exact incumbent bullets may be preserved when older metadata is
@@ -436,6 +445,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                    and (item["hits"] or (full_pool and (item["selection_associations"]
                         or int(ranking[item["key"]].get("evidence_strength") or 0) >= 4)))]
     for item in skill_items:
+        check()
         row = ranking[item["key"]]
         item = {**item, "ranking": row}
         incoming_relevance = skill_relevance(
@@ -460,6 +470,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                                          density_improvement=full_pool,
                                          horizontal_fit_hint=fit_cost if full_pool and key is None else None))
     for key, text in skill_donors:
+        check()
         if len(visible_skills) > minimum_skills:
             standalone.append(trial("trim_skill", s=_skill_variant(skills, removed=key),
                                     skill_removed=text, edit_count=1))
@@ -483,6 +494,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
         standalone.append(trial("compact_project_headers", h="inline"))
 
     for pos, row in enumerate(rows):
+        check()
         metadata = _meta(row)
         if metadata is None:
             continue
@@ -530,6 +542,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
 
     substitutable = {row["title"] for row in admission["projects"] if row["admission"] == "eligible_substitution"}
     for source in pool["projects"]:
+        check()
         title = full_title(source)
         if title not in substitutable:
             continue
@@ -587,6 +600,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     multi_skill = []
     by_skill = {item["text"]: {**item, "ranking": ranking[item["key"]]} for item in skill_items}
     for left, right in combinations(skill_beam, 2):
+        check()
         a, b = left["skill_added"], right["skill_added"]
         left_drop, right_drop = left.get("skill_removed"), right.get("skill_removed")
         if a == b or (left_drop and left_drop == right_drop):
@@ -603,6 +617,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                                     edit_count=left["edit_count"] + right["edit_count"],
                                     density_improvement=horizontal_pack, horizontal_fit_hint=0 if horizontal_pack else None))
     for a, b in product([*skill_beam, *sorted(multi_skill, key=order)[:BEAM_WIDTH]], project_beam):
+        check()
         if (len({hit["requirement_id"] for hit in a["gap_hits"] + b["gap_hits"]}) > 1
                 or (full_pool and a.get("density_improvement") and b.get("density_improvement"))):
             combined = combine(a, b)
@@ -610,10 +625,12 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
                 combined["density_improvement"] = True
             jointly.append(combined)
     for layout in standalone:
+        check()
         if layout["signature"] != initial_key and layout["strategy"] in {"consolidate_skill_categories", "compact_project_headers"}:
             for b in project_beam:
                 jointly.append(combine(layout, b, h=layout["header_layout"], family="layout_and_project"))
     for left, right in combinations(project_beam, 2):
+        check()
         a, b = left.get("project"), right.get("project")
         if not a or not b or a == b or left["gap_hits"] == right["gap_hits"]:
             continue
@@ -747,6 +764,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     from tailoring.paired_witness_p3c2d1b import requirements, pairs, losses
     pair_scope = requirements(normal) if NATIVE_POLICY_ACTIVE else []
     for pos, row in enumerate(rows):
+        check()
         metadata = _meta(row)
         if not metadata or not pair_scope:
             continue
@@ -797,6 +815,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     same_work_blocks = Counter()
     admission["b249c_reinsertion"] = {"policy": same_work_policy, "blocked": 0, "strategies": {}}
     for candidate in sorted(raw, key=order):
+        check()
         if same_work_introduced(projects, candidate["projects"]):
             same_work_blocks[str(candidate.get("strategy", "unknown"))] += 1
             admission["b249c_reinsertion"]["blocked"] += 1
@@ -832,6 +851,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     dominated_deferred = 0
     from tailoring.performance_b238_b241 import dominated_estimate
     for move in distinct.values():
+        check()
         if full_pool and settings.get("allow_bullet_fusion") is True and dominated_estimate(move):
             dominated_deferred += 1
             deferred.append(move)
@@ -849,6 +869,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
     membership = defaultdict(set)
     layout_deferred = set()
     for moves, is_deferred in ((useful, False), (deferred, True)):
+        check()
         for move in moves:
             family = move["strategy"]
             for kind, single, multiple in (("skills", "skill_added", "skills_added"),
@@ -864,6 +885,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings):
             if move.get("project") and not is_deferred:
                 membership["projects", move["project"]].add(family)
     for group in ("skills", "bullets", "projects"):
+        check()
         for item in admission[group]:
             name = item.get("text") or item.get("title")
             families = sorted(membership[group, name])

@@ -3990,8 +3990,13 @@ def run_phase9f_normal_fit(
     fit_writer: Callable[..., dict[str, Any]] = generate_tailored_resume_copy_fit_one_page,
     fit_settings: dict[str, Any] | None = None,
     joint_progress: Callable[[str], None] | None = None,
+    cancel_requested: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
     """Fit one completed normal F generation without rerunning paid stages."""
+    from tailoring.fit_execution_control import FitExecutionControl
+
+    fit_control = FitExecutionControl(cancel_requested=cancel_requested)
+    fit_control.check()
     prepared_result = prepare_or_reuse_phase9f_tailoring_execution(
         application_id=int(application_id), actor_label=actor_label
     )
@@ -4325,7 +4330,9 @@ def run_phase9f_normal_fit(
         verify_normal_fit = _normal_fit_verifier(
             execution=execution, artifact=artifact, target=target, projects=projects, skills=skills,
         )
-        def render_exact_slate(alternative_projects, alternative_skills, header_layout, density_mode="none"):
+        def render_exact_slate(alternative_projects, alternative_skills, header_layout, density_mode="none", *, control=None):
+            if control is not None:
+                control.check()
             if header_layout != prepared_input.active_project_header_layout:
                 raise ValueError("b246_project_header_layout_locked")
             if not fitter_payload["lock_skills"]:
@@ -4342,7 +4349,14 @@ def run_phase9f_normal_fit(
                 name: deepcopy(value) for name, value in payload.items()
                 if name in inspect.signature(prepare_fitting_input_snapshot).parameters
             })
+            if control is not None:
+                control.check()
+                payload["control"] = control
             rendered = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(fit_writer, payload, prep)))
+            if control is not None:
+                control.check()
+            if rendered.get("fit_status") == "verification_failed":
+                return rendered
             snapshot = deepcopy(prep.fitting_input_snapshot)
             rendered["fitting_input_snapshot"] = snapshot
             rendered["fitting_input_fingerprint"] = str(snapshot["fitting_input_fingerprint"])
@@ -4370,9 +4384,13 @@ def run_phase9f_normal_fit(
                 except (OSError, ValueError, sqlite3.Error) as exc:
                     warm_diagnostics.append({"reasons":["warm_start_unavailable",type(exc).__name__,str(exc)]})
                     warm_fit = None
+            fit_control.check()
             if warm_fit is None:
+                initial_payload = dict(fitter_payload)
+                if native_selection_enabled and cancel_requested is not None:
+                    initial_payload["control"] = fit_control
                 fit_result = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(
-                    fit_writer, fitter_payload, prepared_input,
+                    fit_writer, initial_payload, prepared_input,
                 )))
             else:
                 fit_result = warm_fit
@@ -4535,7 +4553,9 @@ def run_phase9f_normal_fit(
                             selected_base_sha256=(execution.get("source_artifact") or {}).get("sha256"))
                     # Use requested layout controls and effective fitting ceiling, not
                     # the candidate's temporary locks as the user's section policy.
-                    joint_settings = {**fitter_payload, **canonical_fit}
+                    fit_control.check()
+                    joint_settings = {**fitter_payload, **canonical_fit, "cancel_requested": cancel_requested,
+                                      "joint_controlled_render": True}
                     # No layout-and-content exchange may implicitly override Auto.
                     joint_settings["project_header_layout"] = prepared_input.active_project_header_layout
                     if accepted_manual_wording:
@@ -4616,6 +4636,7 @@ def run_phase9f_normal_fit(
                     if warm_fit:
                         fit_result["optimizer_warm_start"] = warm_fit["optimizer_warm_start"]
                     fit_result["b228_live_joint"] = joint_receipt
+            fit_control.check()
             fit_result["fitting_input_fingerprint"] = fitting_input_fingerprint
             if native_selection_enabled:
                 previous = fit_result
@@ -4646,6 +4667,7 @@ def run_phase9f_normal_fit(
                 fitting_input_snapshot = deepcopy(fit_result["fitting_input_snapshot"])
                 fitting_input_fingerprint = str(fit_result["fitting_input_fingerprint"])
             fit_result["b239b1_warm_start_diagnostics"] = warm_diagnostics
+            fit_control.check()
         except Exception:
             lifecycle["fit"] = {
                 "status": "failed",
@@ -4750,6 +4772,14 @@ def run_phase9f_normal_fit(
                 "fitting_input_fingerprint": fitting_input_fingerprint,
             },
         )
+        if fit_result.get("fit_status") == "verification_failed":
+            timed_out = bool(fit_result.get("libreoffice_timeout_count"))
+            raise Phase9FFExecutionError(
+                "Native rendering timed out before page count could be verified." if timed_out
+                else "Native rendering did not produce a verifiable PDF.",
+                code="renderer_timeout" if timed_out else "renderer_failure",
+                stage="normal_fit",
+            )
         raise Phase9FFExecutionError(
             "The deterministic fitter did not produce a one-page résumé.",
             code="fit_one_page_failed",
@@ -4786,6 +4816,7 @@ def run_phase9f_normal_fit(
                             "content_fingerprint": content_identity.get("base_content_fingerprint")}
         lifecycle["content_identity"] = content_identity
     target_settings["phase9f_f_normal_lifecycle"] = lifecycle
+    fit_control.check()
     saved = _save_normal_generation(
         application_id=application_id,
         generation_id=str(target["generation_id"]),

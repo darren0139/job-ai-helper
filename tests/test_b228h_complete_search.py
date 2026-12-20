@@ -224,7 +224,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         from unittest.mock import patch
         from tailoring.joint_gap_campaign_b228d5 import review
 
-        def scan(*args):
+        def scan(*args, control=None):
             proposals = propose(*args)
             return proposals, {"constructed_candidate_count": len(proposals), "cheap_evaluation_count": len(proposals)}
         with patch("tailoring.b228h_candidate_search.propose_complete", side_effect=scan):
@@ -467,6 +467,59 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertEqual(sources["base_profile"]["skills"], {"Tools": ["Linux CLI", "SQL"]})
         with self.assertRaisesRegex(ValueError, "identity_mismatch"):
             build_source_pool(base_path=path, base_sha256="0" * 64, resume_profile={}, evidence_items=[])
+
+    def test_deadline_reaches_renderer_and_skips_verification_after_expiry(self):
+        from unittest.mock import patch
+
+        calls = []
+        clock = [100.0]
+        verify = self.verify
+
+        def render(projects, skills, header, *, control):
+            self.assertEqual(control.deadline, 105.0)
+            clock[0] = 106.0
+            return {}
+
+        def track(fit):
+            calls.append(fit)
+            return verify(fit)
+
+        self.render, self.verify = render, track
+        with patch("tailoring.fit_execution_control.perf_counter", side_effect=lambda: clock[0]), \
+             patch("tailoring.joint_gap_campaign_b228d5.perf_counter", side_effect=lambda: clock[0]):
+            result = self.run_review(lambda *_: [self.proposal("late", "combined")],
+                                     seconds=5, joint_controlled_render=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(result["best_feasible"])
+        self.assertEqual(result["stop_reason"], "elapsed_time_budget_exhausted")
+        self.assertEqual(result["probes"][0]["status"], "interrupted")
+
+    def test_cancellation_preserves_verified_candidate_and_leaves_inflight_retryable(self):
+        from threading import Event
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+
+        cancelled = Event()
+        checkpoint = SearchCheckpoint(self.root / "cancelled.db", "cancelled")
+        render = self.render
+        first, second = self.proposal("verified", "combined"), self.proposal("cancelled", "other")
+
+        def stop_during_second(projects, skills, header, *, control):
+            if self.requests:
+                cancelled.set()
+                control.check()
+            return render(projects, skills, header)
+
+        self.render = stop_during_second
+        result = self.run_review(lambda *_: [first, second], checkpoint=checkpoint,
+                                 cancel_requested=cancelled.is_set, joint_controlled_render=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(result["status"], "review_available")
+        self.assertEqual(result["best_feasible"]["status"], "verified_feasible")
+        interrupted = result["probes"][-1]
+        self.assertEqual(interrupted["status"], "interrupted")
+        stored = checkpoint.load()
+        self.assertNotIn(interrupted["signature"], stored)
+        self.assertIn(interrupted["signature"], {move["signature"] for move in stored["search"]["pending"]})
 
     def test_elapsed_budget_and_foreign_document_are_fail_closed(self):
         propose = lambda *_: [self.proposal("winner", "combined")]

@@ -49,6 +49,58 @@ def make_report():
 
 
 class BenchmarkTests(unittest.TestCase):
+    def test_native_fit_uses_production_discovery_and_reports_unmeasured_render(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from resume_builder import docx_projects_skills_replacer as writer
+
+        case, bundle, base, final, receipt = fixture()
+        case["identity"] = m.validate(case, bundle, base, final, receipt)
+        snap = bundle["one_page_fitting_result"]["fitting_input_snapshot"]
+        snap.update(fitter_invocation={"page_density_mode": "maximize"}, fitting_input_fingerprint="saved")
+
+        for fit_status, page_count, expected in (
+            ("verification_failed", None, "renderer_failure"),
+            ("overflow", 2, "multi_page"),
+        ):
+            with self.subTest(expected=expected), isolated_test_directory() as scratch:
+                repo = Path(scratch)
+                work = repo / ".private-replay" / "b250g2"
+                output = repo.parent / "unused-native-result.json"
+
+                def fit(**kwargs):
+                    self.assertEqual(writer._find_libreoffice_executable(), "production-launcher")
+                    docx = kwargs["saved_resume_docx_path"]
+                    pdf = docx.with_suffix(".pdf") if page_count else None
+                    if pdf is not None:
+                        pdf.write_bytes(b"synthetic PDF")
+                    return {"fit_status": fit_status, "docx_path": docx, "pdf_path": pdf,
+                            "render_verification_failed": int(page_count is None)}
+
+                with patch.object(m, "select_packet_cases", return_value=({"digest": "synthetic"},
+                        [(case, bundle, {"base_docx": base})])), patch.object(m, "emit"), \
+                     patch.object(writer, "_find_libreoffice_executable", return_value="production-launcher"), \
+                     patch("resume_builder.native_render_cache_b230.environment_identity", return_value="fonts-and-renderer"), \
+                     patch.object(m, "file_sha", side_effect=lambda p: m.sha(p.read_bytes()) if p.exists() else "launcher"), \
+                     patch.object(m.subprocess, "run", return_value=SimpleNamespace(stdout="1.0", returncode=0)), \
+                     patch.object(writer, "prepare_fitting_input_snapshot", return_value=SimpleNamespace(fitting_input_snapshot=snap)), \
+                     patch.object(writer, "generate_tailored_resume_copy_fit_one_page", side_effect=fit), \
+                     patch.object(writer, "count_pdf_pages", return_value=page_count):
+                    result = m.replay_native_fitter(Path("packet"), repo=repo, output=output, scratch=work)
+                row = result["cases"][0]
+                self.assertEqual(row["status"], expected)
+                self.assertEqual(row["page_count"], page_count)
+                self.assertEqual(row["renderer"]["executable"], "production-launcher")
+                self.assertEqual(row["fitting_input_fingerprint"], "saved")
+                self.assertEqual(result["status"], "INCOMPLETE_OR_BLOCKED")
+
+    def test_compare_any_separates_manager_with_misattributed_generation(self):
+        baseline = {"cases": [{"case_id": "same_label", "source_generation_id": "older"}]}
+        candidate = {"cases": [{"case_id": "same_label", "generation_id": "latest"}]}
+        result = m.compare_reports(baseline, candidate)
+        self.assertEqual(result["separated"][0]["different_identities"], ["source_generation"])
+        self.assertFalse(result["cases"])
+
     def test_policy_identity_and_canonical_scope_are_frozen(self):
         c,b,base,final,r=fixture();identity=m.validate(c,b,base,final,r)
         self.assertEqual(identity['canonical_requirement_scope_sha256'],m.sha(m.canonical(m.scope(b['analysis_report']['stable_analysis']))))

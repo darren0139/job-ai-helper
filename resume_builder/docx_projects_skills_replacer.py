@@ -42,6 +42,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from tailoring.fit_execution_control import FitExecutionControl
+
 from docx import Document
 from docx.shared import Inches, Pt
 from docx.document import Document as DocumentObject
@@ -3960,6 +3962,7 @@ def generate_tailored_resume_copy_fit_one_page(
     generation_id: str | None = None,
     source_artifact_identity: dict[str, Any] | None = None,
     prepared_fitting_input: PreparedFittingInput | None = None,
+    control: FitExecutionControl | None = None,
 ) -> dict[str, Any]:
     """
     Fit the tailored resume to one page using layout-aware candidate probes.
@@ -3968,6 +3971,11 @@ def generate_tailored_resume_copy_fit_one_page(
     It compares the already-generated Projects and Skills using deterministic
     evidence-loss estimates and actual rendered PDF space saved.
     """
+    def check_control():
+        if control is not None:
+            control.check()
+
+    check_control()
     if not tailored_projects and not tailored_skills:
         raise ValueError(
             "Generate a tailored Projects section or Skills section first."
@@ -4346,6 +4354,9 @@ def generate_tailored_resume_copy_fit_one_page(
         batch_label: str,
         deadline: float | None = None,
     ) -> list[dict[str, Any]]:
+        check_control()
+        if control is not None and control.deadline is not None:
+            deadline = control.deadline if deadline is None else min(deadline, control.deadline)
         if not specifications:
             return []
 
@@ -4376,10 +4387,10 @@ def generate_tailored_resume_copy_fit_one_page(
         ] += len(specifications)
 
         preparation_started_at = time.perf_counter()
-        prepared_candidates = [
-            _prepare_candidate(specification)
-            for specification in specifications
-        ]
+        prepared_candidates = []
+        for specification in specifications:
+            check_control()
+            prepared_candidates.append(_prepare_candidate(specification))
         timing_stats["candidate_generation_elapsed_seconds"] += (
             time.perf_counter() - preparation_started_at
         )
@@ -4403,6 +4414,7 @@ def generate_tailored_resume_copy_fit_one_page(
 
         converted: dict[str, Path | None] = {}
         if uncached:
+            check_control()
             conversion_started_at = time.perf_counter()
             converted, diagnostics = (
                 convert_docx_batch_to_pdf_if_possible(
@@ -4419,6 +4431,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 f"label={batch_label} candidates={len(uncached)} "
                 f"elapsed={conversion_elapsed:.3f}s"
             )
+            optimization_stats["libreoffice_last_batch_return_code"] = diagnostics.get("batch_return_code")
             optimization_stats[
                 "libreoffice_batch_processes"
             ] += int(

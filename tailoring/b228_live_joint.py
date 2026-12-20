@@ -45,7 +45,7 @@ def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify,
                       "joint_elapsed_limit_seconds": max(180, limit * 30), "final_density_restoration": True}
     winner, review = run_live_joint(
         source_projects=source_projects, incumbent_fit=incumbent_fit,
-        render=lambda projects, skills, header: render(projects, skills, header, mode),
+        render=lambda projects, skills, header, **kwargs: render(projects, skills, header, mode, **kwargs),
         verify=verify, bonus=bonus, settings=final_settings, effort="custom", progress=progress,
     )
     receipt = {**review, **receipt, "adopted": review["adopted"], "render_requests": review.get("render_requests", 0),
@@ -91,13 +91,20 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
     base_id = None
     try:
         base_id = _identity(incumbent)
-        def render_trial(projects, skills, header):
+        def render_trial(projects, skills, header, *, control=None):
             nonlocal count
             if count >= limit:
                 raise ValueError('live_joint_request_limit')
             count += 1
             _progress(progress, f'Joint optimization: rendering candidate {count} of at most {limit}')
-            fit = deepcopy(render(projects, skills, header))
+            if control is not None:
+                control.check()
+            kwargs = {"control": control} if settings.get("joint_controlled_render") else {}
+            fit = deepcopy(render(projects, skills, header, **kwargs))
+            if control is not None:
+                control.check()
+            if fit.get("fit_status") == "verification_failed":
+                raise ValueError("renderer_timeout" if fit.get("libreoffice_timeout_count") else "renderer_failure")
             identity = _identity(fit)
             if set(identity[:2]) & set(base_id[:2]):
                 raise ValueError('candidate_reused_incumbent_path')
@@ -108,7 +115,8 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             rendered[identity] = fit
             return deepcopy(fit)
         _progress(progress, 'Joint optimization: verifying the exact fitted incumbent')
-        search_settings = deepcopy(settings)
+        search_settings = deepcopy({key: value for key, value in settings.items() if key != "cancel_requested"})
+        search_settings["cancel_requested"] = settings.get("cancel_requested")
         if complete:
             search_settings["joint_search_progress"] = lambda message: _progress(progress, message)
         result = campaign(source_projects=deepcopy(source_projects),
@@ -119,13 +127,14 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         receipt['adopted_candidates'] = 0
         if _identity(incumbent) != base_id:
             raise RuntimeError('incumbent_artifact_changed')
+        interrupted = result.get("stop_reason") in {"elapsed_time_budget_exhausted", "cancelled"}
         best = result.get('best_feasible') or {}
         if result.get('status') != 'review_available' or not best:
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
             # A reverified historical winner can be the incumbent without
             # having received the current requested density pass.
             requested = settings.get("page_density_mode")
-            if restore_render is not None and requested not in (None, "none", incumbent.get("page_density_mode")):
+            if not interrupted and restore_render is not None and requested not in (None, "none", incumbent.get("page_density_mode")):
                 retained, restoration = restore_live_joint_winner(
                     source_projects=source_projects, incumbent_fit=incumbent, render=restore_render,
                     verify=verify, bonus=bonus, settings=settings, progress=progress,
@@ -165,7 +174,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                                else 'native_campaign_verified_strict_improvement'),
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
-        if restore_render is not None:
+        if restore_render is not None and not interrupted:
             winner, restoration = restore_live_joint_winner(
                 source_projects=source_projects, incumbent_fit=winner, render=restore_render,
                 verify=verify, bonus=bonus, settings=settings, progress=progress,

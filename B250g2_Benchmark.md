@@ -94,3 +94,11 @@ The comparison labels policy differences and separates incompatible Base, JD or 
 - The runner does not generate applications or call a model-backed candidate-generation path.
 - A manager replay can return `INCOMPLETE_OR_BLOCKED` when current production fitting or verification guards reject a frozen case. The replay reports that result and does not bypass the guard.
 - The private database bindings point to the current machine's source database locations. Moving either source database requires updating the local spec and establishing a fresh integrity baseline.
+
+## Renderer and interruption diagnostics
+
+Native-fit replay uses production LibreOffice discovery. Receipts include the launcher and renderer environment identity, the actual prepared fit fingerprint, and the saved fingerprint for comparison. A renderer failure without a measurable PDF is separate from a measured multi-page result. Fitter replay uses isolated scratch and blocks SQLite, so persistent PDF and layout reuse is measured only in the production manager path.
+
+Compare manager reports by source generation, separately from the saved output generation. The original B2.50g.2 App 26 summary mislabeled the full-manager entry with the latest case label. The source generation belongs to the older frozen case. The authenticated standalone result for the latest generation remains a separate native-fit reference.
+
+Complete joint search uses a monotonic deadline for screening, candidate fitting and verification boundaries. A running LibreOffice batch receives the remaining time as its subprocess timeout. Cancellation is cooperative. An in-progress Python scoring or verification call, renderer cleanup, and an active SQLite transaction must finish or reach a safe checkpoint. The joint budget starts at joint search and excludes initial fitting and final publication safeguards. A separate density pass may run after normal search completion within its existing limit. Timeout or cancellation skips that follow-up pass and retains the last fully verified eligible result. Interrupted candidates are retryable.

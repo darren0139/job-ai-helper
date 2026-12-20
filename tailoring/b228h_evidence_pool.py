@@ -72,7 +72,7 @@ def _scope_rows(analysis):
     }
 
 
-def screen_pool(pool, fit, normal, base, source_projects, settings):
+def screen_pool(pool, fit, normal, base, source_projects, settings, *, control=None):
     """Screen all authorized source rows. Potential coverage is a retrieval signal."""
     projects = fit["tailored_projects_used"]
     skills = fit["tailored_skills_used"]
@@ -94,6 +94,12 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     project_lock = settings.get("lock_projects") or settings.get("adaptive_projects_mode") == "manual"
     allow_substitution = not project_lock and settings.get("allow_joint_project_substitution", True)
     normal_rows, base_rows = _scope_rows(normal), _scope_rows(base)
+    def check():
+        if control is not None:
+            control.check()
+
+    check()
+
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
     from tailoring.technical_metadata_refresh_p3c2c2 import scope_rows, refresh_bullet
     technical_scope = scope_rows(normal) if NATIVE_POLICY_ACTIVE else {}
@@ -124,6 +130,7 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     # Serialize each exact row once per frontier, not once per bullet/skill.
     serialized_rows = {}
     for rid,row in normal_rows.items():
+        check()
         try:
             serialized_rows[rid] = json_bytes(row)
         except (ValueError,TypeError,OverflowError):
@@ -133,6 +140,7 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     def potential(text, signals, *, experience):
         hits = {}
         for rid, row in normal_rows.items():
+            check()
             if rid in serialized_rows:
                 recognized, native_hint = cached_native_hint(serialized_rows[rid], text, experience,
                                                             DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
@@ -165,6 +173,7 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
     skill_rows = []
     seen_identities = set()
     for row in ranked:
+        check()
         key, text = _key(row["skill"]), row["skill"]
         signals = {hit["requirement_id"]: hit["match_label"] for hit in row.get("requirement_match_details", [])}
         hits = potential(text, signals, experience=False)
@@ -195,6 +204,7 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
 
     bullet_rows, project_rows = [], []
     for source in pool["projects"]:
+        check()
         existing, _ = mutually_resolve_project(source, pool["projects"], current_rows)
         original, _ = mutually_resolve_project(source, pool["projects"], originals)
         title = full_title(source)
@@ -212,6 +222,7 @@ def screen_pool(pool, fit, normal, base, source_projects, settings):
         old_metadata = _meta(original) if original else {}
         old_metadata = old_metadata or {}
         for item in evidence:
+            check()
             text = item["text"]
             meta = old_metadata.get(text, {})
             if technical_scope:

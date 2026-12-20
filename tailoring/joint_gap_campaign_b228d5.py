@@ -8,6 +8,8 @@ import json
 import re
 from time import perf_counter
 
+from tailoring.fit_execution_control import FitExecutionControl, FitInterrupted
+
 VERSION = 'b228d5-native-gap-layout-campaign-v1.3'
 INITIAL_REQUESTS = 9
 MAX_REQUESTS = 15
@@ -337,7 +339,13 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                        cheap_evaluation_count=0, constructed_candidate_count=0, actual_renders=0,
                        native_verifications=0, candidate_cache_hits=0, render_cache_hits=0,
                        render_cache_measurement_available=True)
+    control = FitExecutionControl(
+        deadline=started + elapsed_limit if complete else None,
+        cancel_requested=settings.get("cancel_requested"),
+    )
+
     def bound(f):
+        control.check()
         authority_ok=bool(_docx_authority(f))
         pages=count_pdf_pages(f['pdf_path'])
         if not authority_ok or pages!=1:
@@ -347,7 +355,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         doc=Path(f['docx_path']);digest=sha256(doc.read_bytes()).hexdigest()
         if complete:
             receipt['native_verifications'] += 1
+        control.check()
         v=verify(f);s=_score_receipt(v)
+        control.check()
         uniqueness = v.get('b249d_uniqueness') or {}
         if f is not incumbent_fit:
             if uniqueness.get('status') == 'confirmed_duplicates':
@@ -366,7 +376,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             raise ValueError('phase8_identity_or_claim_gate')
         if s['claim_review_required_count'] != 0:
             raise ValueError('candidate_claim_review_required' if complete else 'phase8_identity_or_claim_gate')
+        control.check()
         b=bonus(v,f)
+        control.check()
         if b.get('status')!='verified' or b.get('after_docx_sha256')!=digest:
             receipt.setdefault('bonus_gate_diagnostics',[]).append({
                 'status': b.get('status'), 'reason': b.get('reason') or b.get('message'),
@@ -430,6 +442,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return (*rank, density_skill_quality) if final_density else rank
     try:
         basev,bases,baseb,basehash=bound(incumbent_fit)
+        control.check()
+    except FitInterrupted as exc:
+        receipt.update(stop_reason=exc.reason, elapsed_seconds=round(perf_counter()-started, 3),
+                       render_requests_used=0)
+        return receipt
     except Exception as exc:
         receipt['stop_reason'] = 'verification_or_artifact_integrity_failure' if complete else 'incumbent_gate:'+str(exc)
         receipt["incumbent_gate_detail"] = str(exc)
@@ -447,6 +464,12 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     checkpoint = settings.get("joint_checkpoint") if complete else None
     saved_search = {}
     conclusive = {}
+    try:
+        control.check()
+    except FitInterrupted as exc:
+        receipt.update(stop_reason=exc.reason, elapsed_seconds=round(perf_counter()-started, 3),
+                       render_requests_used=0)
+        return receipt
     if checkpoint is not None:
         from tailoring.optimizer_search_checkpoint import CONCLUSIVE_REJECTIONS
 
@@ -501,8 +524,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         receipt["stop_reason"] = "verification_or_artifact_integrity_failure"
         return receipt
     while len(receipt['probes'])<limit:
-        if complete and perf_counter() - started >= elapsed_limit:
-            receipt["stop_reason"] = "elapsed_time_budget_exhausted"
+        try:
+            control.check()
+        except FitInterrupted as exc:
+            receipt["stop_reason"] = exc.reason
             break
         extended=len(receipt['probes'])>=(initial if complete else INITIAL_REQUESTS)
         if not complete and extended and best_rank<=tuple(receipt['incumbent_rank']):
@@ -514,9 +539,14 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             diagnostic = {}
             if current is not last_frontier:
                 screening_started = perf_counter()
-                proposals, diagnostic = propose_complete(
-                    settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
-                    basev["selected_base_analysis"]["stable_analysis"], settings)
+                try:
+                    proposals, diagnostic = propose_complete(
+                        settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
+                        basev["selected_base_analysis"]["stable_analysis"], settings, control=control)
+                    control.check()
+                except FitInterrupted as exc:
+                    receipt["stop_reason"] = exc.reason
+                    break
                 last_frontier = current
                 if checkpoint is not None:
                     receipt["screening_seconds"] += perf_counter() - screening_started
@@ -539,6 +569,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         unseen[key] = candidate
                 pending_complete = unseen
                 save_search()
+            try:
+                control.check()
+            except FitInterrupted as exc:
+                receipt["stop_reason"] = exc.reason
+                break
             if automatic_consolidation:
                 stale = [key for key,c in pending_complete.items() if not c.get('gap_hits') and overlap_regression(current['tailored_projects_used'],c['projects'])]
                 for key in stale: pending_complete.pop(key)
@@ -577,8 +612,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             break
         winner = neutral = None
         for c in wave:
-            if complete and perf_counter() - started >= elapsed_limit:
-                receipt["stop_reason"] = "elapsed_time_budget_exhausted"
+            try:
+                control.check()
+            except FitInterrupted as exc:
+                receipt["stop_reason"] = exc.reason
                 break
             seen.add(c['signature']);p={k:v for k,v in c.items() if k not in ('projects','skills')};receipt['probes'].append(p)
             if complete:
@@ -589,7 +626,14 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     raise ValueError('consolidated_source_reintroduced')
                 render_started = perf_counter()
                 try:
-                    f=render(c['projects'],c['skills'],c['header_layout'])
+                    control.check()
+                    if settings.get("joint_controlled_render"):
+                        f = render(c['projects'], c['skills'], c['header_layout'], control=control)
+                    else:
+                        f = render(c['projects'], c['skills'], c['header_layout'])
+                    control.check()
+                    if f.get("fit_status") == "verification_failed":
+                        raise ValueError("renderer_timeout" if f.get("libreoffice_timeout_count") else "renderer_failure")
                 finally:
                     if checkpoint is not None:
                         receipt["render_seconds"] += perf_counter() - render_started
@@ -796,6 +840,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                          pdf_sha256=sha256(Path(f['pdf_path']).read_bytes()).hexdigest(),
                          unused_bottom_body_pt=_geometry(f), bonus_lanes=b['lanes'])
                 p.update(requirement_deltas_from_baseline=_requirement_deltas(bases,s),requirement_deltas_from_round_incumbent=_requirement_deltas(cs,s),project_bullet_count=_bullet_count(f),skill_count=sum(len(items) for _,items in _skill_lines(f.get('tailored_skills_used') or {})),skill_category_count=len(_skill_lines(f.get('tailored_skills_used') or {})),space_consumed_vs_round_incumbent_pt=round(_geometry(current)-_geometry(f),2),content_expansion_without_score_gain=(s['score']==cs['score'] and _bullet_count(f)>_bullet_count(current)))
+                control.check()
                 best = receipt['best_feasible']
                 if eligible and (best is None or candidate_rank > tuple(best['rank'])
                                  or (automatic_consolidation and candidate_rank == tuple(best['rank'])
@@ -818,6 +863,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         # re-screen next round on its actual recovered space.
                         receipt['b239b1_cumulative_quality_frontiers'] = receipt.get('b239b1_cumulative_quality_frontiers', 0) + 1
                         break
+            except FitInterrupted as exc:
+                p.update(status="interrupted", reason=exc.reason)
+                receipt["stop_reason"] = exc.reason
+                break
             except Exception as exc:
                 p.update(status='held',reason=str(exc),error_type=type(exc).__name__)
                 if complete and str(exc) in {"phase8_identity_or_claim_gate", "live_phase8_document_identity_failed",
@@ -829,15 +878,16 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 if complete:
                     p["elapsed_seconds"] = round(perf_counter() - started, 3)
                 if checkpoint is not None:
-                    conclusive_result = (
+                    conclusive_result = p.get("status") != "interrupted" and (
                         (p.get("reason") == "native_overflow" and type(p.get("pages")) is int and p["pages"] > 1)
                         or (p.get("reason") in CONCLUSIVE_REJECTIONS - {"native_overflow"}
                             and bool(p.get("normal_fit_comparison")))
                         or (p.get("normal_fit_comparison") or {}).get("status") == "regressed"
                     )
-                    checkpoint.save(c["signature"], {**p, "conclusive": conclusive_result})
+                    if p.get("status") != "interrupted":
+                        checkpoint.save(c["signature"], {**p, "conclusive": conclusive_result})
                     if not conclusive_result and (
-                        p.get("status") is None or
+                        p.get("status") in {None, "interrupted"} or
                         (p.get("status") == "held" and not p.get("normal_fit_comparison"))
                     ):
                         # Includes interruption during rendering or verification.
@@ -871,6 +921,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             stagnant+=1
             if stagnant>=2:
                 receipt['stop_reason']='two_rounds_without_strict_improvement';break
+    if not receipt.get("stop_reason"):
+        try:
+            control.check()
+        except FitInterrupted as exc:
+            receipt["stop_reason"] = exc.reason
     receipt.setdefault('stop_reason', 'render_budget_exhausted' if complete else 'render_request_limit_reached')
     # Retry inconclusive I/O or integrity failures on a later attempt, never in
     # the same bounded invocation. A verifier outage does not exhaust the pool.
