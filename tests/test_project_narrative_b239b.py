@@ -151,7 +151,7 @@ class GeneralNarrativeTests(unittest.TestCase):
         fit={'tailored_projects_used':p,'tailored_skills_used':{'skill_lines':[]},'project_header_layout_used':'stacked'}
         settings={'allow_bullet_fusion':True,'adaptive_skills_mode':'full_pool_optimized','max_bullets_per_project':4}
         fake=ModuleType('tailoring.b228h_evidence_pool')
-        fake.screen_pool=lambda *a:(deepcopy(admission),{})
+        fake.screen_pool=lambda *a, control=None:(deepcopy(admission),{})
         with patch.dict('sys.modules',{'tailoring.b228h_evidence_pool':fake}):
             def run(settings):return propose_complete({'projects':[]},p,fit,{'canonical_requirements':[]},{},settings)
             candidates,diag=run(settings)

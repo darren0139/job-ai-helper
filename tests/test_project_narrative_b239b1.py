@@ -89,7 +89,7 @@ class QualityPreservationTests(unittest.TestCase):
         admission={'skills':[],'bullets':[{**i,'current_project':r['title'],'project':r['title']} for r in (r1,r2,r3) for i in items(r,*([CI_B] if r is r3 else []))],'projects':[]}
         fit={'tailored_projects_used':p,'tailored_skills_used':{'skill_lines':[]},'project_header_layout_used':'stacked'}
         settings={'allow_bullet_fusion':True,'adaptive_skills_mode':'full_pool_optimized','max_bullets_per_project':4}
-        fake=ModuleType('tailoring.b228h_evidence_pool');fake.screen_pool=lambda *a:(deepcopy(admission),{})
+        fake=ModuleType('tailoring.b228h_evidence_pool');fake.screen_pool=lambda *a, control=None:(deepcopy(admission),{})
         carmod=ModuleType('resume_builder.car_retention');carmod.evaluate_car_retention=car
         merger=ModuleType('resume_builder.evidence_aware_fitting');merger.fuse_project_bullets=fixture_merge
         with patch.dict('sys.modules',{'tailoring.b228h_evidence_pool':fake,'resume_builder.car_retention':carmod,'resume_builder.evidence_aware_fitting':merger}):

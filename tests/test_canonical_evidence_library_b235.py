@@ -93,7 +93,7 @@ class SearchConstructionTests(unittest.TestCase):
         admission={'skills':[],'bullets':[],'projects':[]}
         if extra:
             admission['bullets']=[{'text':C,'project':'Workout Buddy','current_project':'Workout Buddy','sources':['library'],'metadata':{},'admission':'eligible','hits':[{'requirement_id':'r','importance':'core','restores_base':False,'reason':'retrieval_signal'}]}]
-        fake=ModuleType('tailoring.b228h_evidence_pool');fake.screen_pool=lambda *args:(admission,{})
+        fake=ModuleType('tailoring.b228h_evidence_pool');fake.screen_pool=lambda *args, control=None:(admission,{})
         fit={'tailored_projects_used':p,'tailored_skills_used':{'skill_lines':[]},'project_header_layout_used':'stacked'}
         with patch.dict(sys.modules,{'tailoring.b228h_evidence_pool':fake}):
             return propose_complete({'projects':[]},p,fit,{'canonical_requirements':[]},{},{'adaptive_skills_mode':'full_pool_optimized','allow_bullet_fusion':True,'lock_projects':locked})[0]
