@@ -1,13 +1,30 @@
 import json
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
-import tempfile
+import shutil
 import unittest
+import uuid
 
 try:
     from tools import b247a_cross_profile_benchmark as m
 except ImportError:
     import b247a_cross_profile_benchmark as m
+
+
+
+@contextmanager
+def isolated_test_directory():
+    """Create disposable test files under the ignored, writable workspace scratch root."""
+    root=Path(__file__).resolve().parents[1]/'.private-replay'/'benchmark-unit-tests'
+    root.mkdir(parents=True,exist_ok=True)
+    path=root/('b247a-'+uuid.uuid4().hex)
+    path.mkdir()
+    try:
+        yield str(path)
+    finally:
+        # Do not suppress cleanup errors: leaked fixture files must fail the test.
+        shutil.rmtree(path)
 
 
 def fixture(key='darren162_old'):
@@ -68,7 +85,7 @@ class BenchmarkTests(unittest.TestCase):
         with self.assertRaises(m.Blocked):m.validate(c,b,base,final,{**r,'application_id':161})
         with self.assertRaises(m.Blocked):m.validate(c,b,base,final,{**r,'generation_id':'0'*32})
     def test_frozen_packet_and_tamper(self):
-        with tempfile.TemporaryDirectory() as td:
+        with isolated_test_directory() as td:
             root=Path(td);repo=root/'repo';repo.mkdir();cases=[]
             for key in m.REQUIRED:
                 c,b,base,final,r=fixture(key);d=root/key;d.mkdir()
@@ -82,7 +99,7 @@ class BenchmarkTests(unittest.TestCase):
             (packet/'keith25/final_docx.docx').write_bytes(b'changed')
             with self.assertRaises(m.Blocked):m.packet_cases(packet)
     def test_missing_cases_block_full_freeze(self):
-        with tempfile.TemporaryDirectory() as td:
+        with isolated_test_directory() as td:
             root=Path(td);repo=root/'repo';repo.mkdir();spec=root/'s.json';c,*_=fixture();spec.write_text(json.dumps({'version':m.VERSION,'cases':[c]}))
             with self.assertRaisesRegex(m.Blocked,'all five'):m.freeze(spec,root/'packet',repo)
     def test_complete_comparison_is_not_release_pass(self):
@@ -135,7 +152,7 @@ class BenchmarkTests(unittest.TestCase):
 
     def test_database_binding_freezes_an_exact_extra_case_read_only(self):
         import sqlite3
-        with tempfile.TemporaryDirectory() as td:
+        with isolated_test_directory() as td:
             root=Path(td);repo=root/'repo';repo.mkdir();case_dir=root/'source';case_dir.mkdir()
             case,bundle,base,final,_=fixture()
             case.update(case_id='darren156_ai_software',profile='darren',application_id=156,
@@ -175,6 +192,187 @@ class BenchmarkTests(unittest.TestCase):
             self.assertFalse(list(packet.rglob('*.db')))
             self.assertEqual(db_before,m.file_sha(db))
 
+    def test_preflight_filters_selected_cases_without_executing_replay(self):
+        loaded=[]
+        for alias in ('synthetic_a','synthetic_b'):
+            case,bundle,base,final,receipt=fixture()
+            case['case_id']=alias
+            case['identity']={'base_sha256':m.sha(base),'jd_sha256':m.sha(bundle['analysis_report']['raw_jd_text'].encode()),'final_sha256':m.sha(final)}
+            loaded.append((case,bundle,{'base_docx':base,'final_docx':final}))
+        with unittest.mock.patch.object(m,'packet_cases',return_value=({'digest':'fixture','complete':True},loaded)):
+            result=m.preflight(Path('unused'),repo=Path.cwd(),case_ids=['synthetic_b'],modes=['native-fit'])
+        self.assertEqual(result['status'],'PREFLIGHT_ONLY')
+        self.assertEqual([x['case_id'] for x in result['planned_cases']],['synthetic_b'])
+        self.assertEqual(result['planned_cases'][0]['modes'],['native-fit'])
+
+    def test_fixed_run_executes_only_the_selected_packet_case(self):
+        loaded=[]
+        for alias in ('synthetic_a','synthetic_b'):
+            case,bundle,base,final,receipt=fixture()
+            case['case_id']=alias
+            loaded.append((case,bundle,{'base_docx':base,'final_docx':final}))
+        manifest={'digest':'fixed-run-packet','complete':True}
+        measured={'status':'verified_fixed_document','base':{'metrics':{}},'final':{'metrics':{}},'screening':{'status':'screened_fixed_frontier'}}
+        output=Path.home()/('b250g2-fixed-test-'+uuid.uuid4().hex+'.json')
+        with unittest.mock.patch.object(m,'packet_cases',return_value=(manifest,loaded)), \
+             unittest.mock.patch.object(m,'evaluate',return_value=measured) as evaluate, \
+             unittest.mock.patch.object(m,'emit') as emit:
+            result=m.run(Path('unused'),output,Path.cwd(),True,case_ids=['synthetic_b'])
+        self.assertEqual(set(result['cases']),{'synthetic_b'})
+        self.assertEqual(evaluate.call_count,1)
+        self.assertEqual(evaluate.call_args.args[0]['case_id'],'synthetic_b')
+        report=emit.call_args.args[1]
+        self.assertEqual(report['selected_case_ids'],['synthetic_b'])
+        self.assertEqual(report['execution_constraints']['network_access'],'blocked')
+        self.assertEqual(report['provider_call_telemetry'],'not_measured')
+
+    def test_fixed_runner_guard_blocks_database_and_network_access(self):
+        import sqlite3
+        import socket
+        with self.assertRaisesRegex(m.Blocked,'SQLite file'):
+            with m.native_guard():
+                sqlite3.connect('should-not-open-production.db')
+        with self.assertRaisesRegex(RuntimeError,'forbids network access'):
+            with m.native_guard():
+                with socket.socket() as client:
+                    client.connect(('127.0.0.1',9))
+
+    def test_compare_reports_keeps_cross_policy_comparison_labelled(self):
+        before={'schema_version':'b247a-cross-profile-benchmark-v1','cases':{'x':{'identity':{'base_sha256':'a','jd_sha256':'b'},'final':{'metrics':{k:10 for k in m.METRICS}}}}}
+        after={'schema_version':'b250g2-current-policy-native-replay-v1','cases':[{'case_id':'x','artifact_identity':{'base_docx_sha256':'a','jd_text_sha256':'b'},'scoring':{'saved_policy_version':'new','current_policy_historical_final':{'deterministic_alignment_score':12,'required_core_coverage_score':10,'preferred_coverage_score':10,'evidence_strength_score':10}}}]}
+        result=m.compare_reports(before,after)
+        self.assertEqual(result['cases']['x']['policy_relation'],'different_or_unavailable')
+        self.assertEqual(result['cases']['x']['score_delta']['deterministic_alignment_score'],2)
+
+    def test_compare_reports_separates_incompatible_base(self):
+        before={'cases':{'x':{'identity':{'base_sha256':'a','jd_sha256':'b'},'final':{'metrics':{k:10 for k in m.METRICS}}}}}
+        after={'cases':{'x':{'artifact_identity':{'base_docx_sha256':'different','jd_text_sha256':'b'},'scoring':{'current_policy_historical_final':{'metrics':{k:11 for k in m.METRICS}}}}}}
+        result=m.compare_reports(before,after)
+        self.assertEqual(result['status'],'COMPARED_WITH_SEPARATIONS')
+        self.assertEqual(result['separated'][0]['status'],'incompatible_context')
+    def test_case_filter_and_manager_requires_explicit_private_scratch(self):
+        loaded=[]
+        for alias in ('synthetic_a','synthetic_b'):
+            case,bundle,base,final,receipt=fixture()
+            case['case_id']=alias
+            loaded.append((case,bundle,{'base_docx':base,'final_docx':final}))
+        manifest={'digest':'d','complete':True}
+        with unittest.mock.patch.object(m,'packet_cases',return_value=(manifest,loaded)):
+            _,selected=m.select_packet_cases(Path('unused'),case_ids=['synthetic_b'])
+        self.assertEqual([x[0]['case_id'] for x in selected],['synthetic_b'])
+        with self.assertRaisesRegex(m.Blocked,'explicit private --manager-scratch'):
+            m.replay_private_manager(Path('unused'),repo=Path.cwd(),output=Path.home()/'b250g2-never-created.json',case_ids=['synthetic_a'])
+
+    def test_replay_dispatch_routes_each_mode_and_rejects_unconfigured_manager(self):
+        common={'packet':Path('packet'),'repo':Path.cwd(),'output':Path.home()/'report.json','case_ids':['synthetic_a']}
+        with unittest.mock.patch.object(m,'render_historical_documents',return_value={'mode':'render'}) as render, \
+             unittest.mock.patch.object(m,'replay_native_fitter',return_value={'mode':'fit'}) as fitter, \
+             unittest.mock.patch.object(m,'replay_private_manager',return_value={'mode':'manager'}) as manager:
+            self.assertEqual(m.execute_replay('native-render',**common)['mode'],'render')
+            self.assertEqual(m.execute_replay('native-fit',**common)['mode'],'fit')
+            spec=Path.home()/'private-spec.json'; manager_scratch=Path.home()/'manager-scratch'
+            self.assertEqual(m.execute_replay('manager',**common,manager_spec=spec,manager_scratch=manager_scratch)['mode'],'manager')
+            with self.assertRaisesRegex(m.Blocked,'requires both --packet and --manager-spec'):
+                m.execute_replay('manager',**common)
+        self.assertEqual(render.call_args.kwargs['case_ids'],['synthetic_a'])
+        self.assertEqual(fitter.call_args.kwargs['case_ids'],['synthetic_a'])
+        self.assertEqual(manager.call_args.kwargs['manager_spec'],spec)
+        self.assertEqual(manager.call_args.kwargs['manager_scratch'],manager_scratch)
+
+    def test_private_manager_replay_filters_execution_and_sets_offline_contract(self):
+        import subprocess
+        loaded=[]
+        for alias in ('synthetic_a','synthetic_b'):
+            case,bundle,base,final,receipt=fixture()
+            case['case_id']=alias
+            loaded.append((case,bundle,{'base_docx':base,'final_docx':final}))
+        spec=Path.home()/'private-manager-spec.json'; output=Path.home()/'private-manager-report.json'; scratch=Path.home()/'private-manager-scratch'
+        spec_data={'packet_digest':'packet','cases':[{'case_id':'synthetic_a','application_id':1,'profile':'synthetic'}]}
+        completed=subprocess.CompletedProcess(['runner'],0,'private output','')
+        with unittest.mock.patch.object(m,'packet_cases',return_value=({'digest':'packet','complete':True},loaded)), \
+             unittest.mock.patch.object(m,'load',return_value=spec_data), \
+             unittest.mock.patch.object(m,'file_sha',return_value='spec-sha'), \
+             unittest.mock.patch.object(Path,'is_file',return_value=True), \
+             unittest.mock.patch.object(m,'emit') as emit, \
+             unittest.mock.patch.object(m.subprocess,'run',return_value=completed) as run:
+            result=m.replay_private_manager(Path.home()/'unused-packet',repo=Path.cwd(),output=output,case_ids=['synthetic_a'],manager_spec=spec,manager_scratch=scratch)
+        self.assertEqual([x['case_id'] for x in result['cases']],['synthetic_a'])
+        self.assertEqual(run.call_count,1)
+        argv=run.call_args.args[0]
+        self.assertEqual(argv[argv.index('--case-id')+1],'synthetic_a')
+        self.assertEqual(argv[argv.index('--scratch-root')+1],str(scratch.resolve()))
+        self.assertEqual(argv[argv.index('--packet')+1],str((Path.home()/'unused-packet').resolve()))
+        self.assertEqual(argv[argv.index('--spec')+1],str(spec.resolve()))
+        self.assertEqual(run.call_args.kwargs['env']['JOB_AI_HELPER_OFFLINE_REPLAY'],'1')
+        self.assertEqual(run.call_args.kwargs['env']['LITELLM_LOCAL_MODEL_COST_MAP'],'True')
+        report=emit.call_args.args[1]
+        self.assertTrue(report['offline_contract_requested'])
+        self.assertIn('disposable clone',report['production_database_isolation'])
+        self.assertEqual(report['provider_call_telemetry'],'not_measured')
+
+    def test_private_manager_spec_filters_actual_execution_with_frozen_packet(self):
+        import subprocess
+        spec=Path.home()/'private-manager-spec.json'; output=Path.home()/'private-manager-direct-report.json'; scratch=Path.home()/'private-manager-scratch'
+        completed=subprocess.CompletedProcess(['runner'],0,json.dumps({'status':'completed','final':{'page_count':1,'candidate_count':6,'native_render_count':2,'fitting_stop_reason':'one_page_feasible','evidence_text':'private text','artifact_path':'C:/private/doc.docx'}}),'')
+        spec_data={'packet_digest':'packet','cases':[{'case_id':'synthetic_app_a','application_id':11,'profile':'synthetic'},
+                            {'case_id':'synthetic_app_b','application_id':22,'profile':'synthetic'}]}
+        loaded=[]
+        for alias,app in [('synthetic_app_a',11),('synthetic_app_b',22)]:
+            case,bundle,base,final,receipt=fixture(); case['case_id']=alias; case['application_id']=app
+            loaded.append((case,bundle,{'base_docx':base,'final_docx':final}))
+        with unittest.mock.patch.object(m,'packet_cases',return_value=({'digest':'packet','complete':True},loaded)), \
+             unittest.mock.patch.object(Path,'is_file',return_value=True), \
+             unittest.mock.patch.object(m,'load',return_value=spec_data), \
+             unittest.mock.patch.object(m,'file_sha',return_value='fixture-spec-sha256'), \
+             unittest.mock.patch.object(m,'emit') as emit, \
+             unittest.mock.patch.object(m.subprocess,'run',return_value=completed) as run:
+            result=m.execute_replay('manager',packet=Path.home()/'unused-packet',repo=Path.cwd(),manager_spec=spec,manager_scratch=scratch,output=output,application_ids=[22])
+        self.assertEqual([x['case_id'] for x in result['cases']],['synthetic_app_b'])
+        self.assertEqual(result['packet_digest'],'packet')
+        self.assertEqual(result['case_selection_source'],'private_manager_fixture_spec')
+        self.assertEqual(run.call_count,1)
+        argv=run.call_args.args[0]
+        self.assertEqual(argv[argv.index('--case-id')+1],'synthetic_app_b')
+        self.assertEqual(argv[argv.index('--spec')+1],str(spec.resolve()))
+        report=emit.call_args.args[1]
+        self.assertEqual(report['status'],'COMPLETE_MANAGER_REPLAY')
+        self.assertEqual(report['cases'][0]['case_id'],'synthetic_app_b')
+        summary=report['cases'][0]['runner_summary']['final']
+        self.assertEqual(summary['candidate_count'],6)
+        self.assertEqual(summary['native_render_count'],2)
+        self.assertEqual(summary['fitting_stop_reason'],'one_page_feasible')
+        self.assertNotIn('evidence_text',summary)
+        self.assertNotIn('artifact_path',summary)
+        self.assertTrue(report['manager_spec_sha256'])
+
+    def test_private_manager_empty_spec_blocks_before_runner_execution(self):
+        spec=Path.home()/'empty-private-manager-spec.json'; output=Path.home()/'empty-private-manager-report.json'; scratch=Path.home()/'empty-private-manager-scratch'
+        with unittest.mock.patch.object(Path,'is_file',return_value=True), \
+             unittest.mock.patch.object(m,'load',return_value={'cases':[]}), \
+             unittest.mock.patch.object(m.subprocess,'run') as run:
+            with self.assertRaisesRegex(m.Blocked,'no case list'):
+                m.replay_private_manager(packet=Path.home()/'unused-packet',repo=Path.cwd(),manager_spec=spec,manager_scratch=scratch,output=output)
+        run.assert_not_called()
+
+    def test_private_manager_failure_is_reported_and_blocks_success(self):
+        import subprocess
+        case,bundle,base,final,receipt=fixture()
+        case['case_id']='synthetic_a'
+        loaded=[(case,bundle,{'base_docx':base,'final_docx':final})]
+        output=Path.home()/'private-manager-failure-report.json'; scratch=Path.home()/'private-manager-scratch'
+        failed=subprocess.CompletedProcess(['runner'],7,'','runner failed')
+        spec=Path.home()/'manager-failure-spec.json'
+        with unittest.mock.patch.object(m,'packet_cases',return_value=({'digest':'packet','complete':True},loaded)), \
+             unittest.mock.patch.object(m,'load',return_value={'packet_digest':'packet','cases':[{'case_id':'synthetic_a'}]}), \
+             unittest.mock.patch.object(m,'file_sha',return_value='spec-sha'), \
+             unittest.mock.patch.object(Path,'is_file',return_value=True), \
+             unittest.mock.patch.object(m,'emit') as emit, \
+             unittest.mock.patch.object(m.subprocess,'run',return_value=failed):
+            with self.assertRaisesRegex(m.Blocked,'Private manager replay failed'):
+                m.replay_private_manager(Path.home()/'unused-packet',repo=Path.cwd(),output=output,case_ids=['synthetic_a'],manager_spec=spec,manager_scratch=scratch)
+        self.assertEqual(emit.call_args.args[1]['status'],'INCOMPLETE_OR_BLOCKED')
+        self.assertEqual(emit.call_args.args[1]['cases'][0]['status'],'failed')
+        self.assertEqual(emit.call_args.args[1]['cases'][0]['return_code'],7)
     def test_guard_report_tampering(self):
         a=m.seal(make_report());a['cases']['keith25']['skills']=[]
         with self.assertRaises(m.Blocked):m.compare(a,a)

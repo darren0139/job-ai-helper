@@ -20,6 +20,8 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 from unittest.mock import patch
 
 VERSION = 'b247a-cross-profile-benchmark-v1'
@@ -46,6 +48,16 @@ def load(path): return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 def emit(path,value):
     with Path(path).open('x',encoding='utf-8') as out:
         json.dump(value,out,indent=2,ensure_ascii=False,allow_nan=False);out.write('\n')
+
+@contextmanager
+def scratch_directory(parent,prefix):
+    """Create a unique disposable directory under an explicitly chosen parent."""
+    root=Path(parent).resolve(); root.mkdir(parents=True,exist_ok=True)
+    path=root/(str(prefix)+uuid.uuid4().hex); path.mkdir()
+    try:
+        yield str(path)
+    finally:
+        shutil.rmtree(path)
 def seal(value): return {**value,'digest':sha(canonical(value))}
 def unseal(value):
     payload={k:v for k,v in value.items() if k!='digest'}
@@ -339,7 +351,7 @@ def freeze(spec_path,target,repo,partial=False,allow_additional=False):
     require(partial or (complete and (allow_additional or set(ids)==set(REQUIRED))),
             'Full packet requires all five frozen anchors; use --partial for exploratory runs')
     root=Path(spec_path).resolve().parent; target.parent.mkdir(parents=True,exist_ok=True)
-    stage=Path(tempfile.mkdtemp(prefix='.b247a-',dir=target.parent)); inventory=[]
+    stage=target.parent/('.b247a-'+uuid.uuid4().hex); stage.mkdir(); inventory=[]
     try:
         for c in cases:
             paths={k:source_path(c[k],root) for k in ('bundle','base_docx','final_docx')}
@@ -559,12 +571,12 @@ def evaluate(c,b,content,work,with_screen):
     require(file_sha(bp)==c['identity']['base_sha256'] and file_sha(fp)==c['identity']['final_sha256'],'Temporary input bytes changed during analysis')
     return out
 
-def run(packet,output,repo,with_screen,allow_additional=False):
-    output=outside(output,repo);require(not output.exists(),'Output already exists');manifest,loaded=packet_cases(packet,allow_additional=allow_additional)
+def run(packet,output,repo,with_screen,allow_additional=False,case_ids=(),application_ids=(),profiles=(),execution_contexts=()):
+    output=outside(output,repo);require(not output.exists(),'Output already exists');manifest,loaded=select_packet_cases(packet,case_ids=case_ids,application_ids=application_ids,profiles=profiles,execution_contexts=execution_contexts,allow_additional=allow_additional)
     require(not output.is_relative_to(Path(packet).resolve()),'Report must not modify frozen packet')
     identity=code_identity(repo); results={}
     sys.path.insert(0,str(repo));sys.dont_write_bytecode=True
-    with tempfile.TemporaryDirectory(prefix='b247a-fixed-') as td:
+    with scratch_directory(Path(repo)/'.private-replay'/'b250g2'/'fixed-run','b247a-') as td:
         # Enforce ordinary Python write operations within the disposable worker
         # folder. A native subprocess or file SQLite is separately blocked.
         # This is a guard, not an OS sandbox; no app/DB manager is invoked.
@@ -610,20 +622,26 @@ def run(packet,output,repo,with_screen,allow_additional=False):
         finally:active[0]=False
     require(code_identity(repo)==identity,'Repository identity changed while benchmark ran')
     require(packet_cases(packet,allow_additional=allow_additional)[0]['digest']==manifest['digest'],'Frozen packet changed during benchmark')
-    complete=manifest['complete'] and all(
+    selected_results_complete=all(
         r.get('status')=='verified_fixed_document'
         and (not with_screen or not c.get('screening_required',True)
              or r.get('screening',{}).get('status')=='screened_fixed_frontier')
         for c,_,_ in loaded for r in [results.get(c['case_id'],{})]
     )
+    filtered_selection=bool(case_ids or application_ids or profiles or execution_contexts)
+    complete=selected_results_complete and (manifest['complete'] or filtered_selection)
+    run_status=('COMPLETE_SELECTED_FIXED_DOCUMENT_RUN' if complete and filtered_selection and not manifest['complete']
+                else 'COMPLETE_FIXED_DOCUMENT_RUN' if complete else 'INCOMPLETE_OR_BLOCKED')
     screened=sum(r.get('screening',{}).get('status')=='screened_fixed_frontier' for r in results.values())
     policy_versions=sorted({row.get('final',{}).get('scoring_version') for row in results.values()
                             if row.get('final',{}).get('scoring_version')})
     out=seal({'version':VERSION,'packet_digest':manifest['digest'],'complete_packet':manifest['complete'],'code':identity,
               'current_scoring_policy_versions':policy_versions,'screen_requested':with_screen,
-              'screened_case_count':screened,'status':'COMPLETE_FIXED_DOCUMENT_RUN' if complete else 'INCOMPLETE_OR_BLOCKED',
+              'selected_case_ids':[c['case_id'] for c,_,_ in loaded],'selected_case_count':len(loaded),
+              'screened_case_count':screened,'status':run_status,
               'cases':results,'native_render':'NOT_RUN','native_campaign_replay':'NOT_RUN',
-              'paid_calls':'network_blocked; no model runner invoked'})
+              'execution_constraints':{'network_access':'blocked','application_model_runner':'not_invoked'},
+              'provider_call_telemetry':'not_measured'})
     output.parent.mkdir(parents=True,exist_ok=True);emit(output,out)
     return {'status':out['status'],'output':str(output),'cases':{k:{'status':v['status'],'reason':v.get('reason'),'base':v.get('base',{}).get('metrics'),'final':v.get('final',{}).get('metrics'),'screening':v.get('screening',{}).get('status')} for k,v in results.items()},'same_policy_darren':{k:v.get('final',{}).get('metrics') for k,v in results.items() if k.startswith('darren')},'release_gate':'NOT_RUN_NATIVE_FITTING'}
 
@@ -694,13 +712,243 @@ def inventory(db,app):
             out.append({'row_id':row['id'],'generation_id':row['generation_id'],'docx_path':row['docx_path'],'saved_page_count':fit.get('page_count'),'historical_score':d.get('after_score'),'final_sha256':d.get('candidate_docx_sha256'),'base_sha256':d.get('base_docx_sha256'),'scoring_version':(d.get('native_identity') or {}).get('scoring_version')})
     return {'database':str(p),'application_id':app,'generations':out,'note':'Inventory only. Export exact matching debug bundle and receipt; do not substitute latest application report for historical generation.'}
 
+def replay_native_fitter(packet, *, repo, output, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), scratch=None, allow_additional=False):
+    """Replay the production fitter against frozen saved Projects/Skills, offline."""
+    output=outside(output,repo); require(not output.exists(),'Output already exists')
+    manifest,loaded=select_packet_cases(packet,case_ids=case_ids,application_ids=application_ids,profiles=profiles,execution_contexts=execution_contexts,allow_additional=allow_additional)
+    root=Path(repo).resolve(); work=Path(scratch).resolve() if scratch else root/'.private-replay'/'b250g2'/'native-fit'
+    require(work.is_relative_to(root/'.private-replay'/'b250g2'),'Fitter scratch must be in ignored .private-replay\\\\b250g2')
+    work.mkdir(parents=True,exist_ok=True); sys.path.insert(0,str(root)); sys.dont_write_bytecode=True
+    import inspect,socket
+    from contextlib import ExitStack
+    from copy import deepcopy
+    from taxonomy_discovery.offline_execution import offline_execution
+    from resume_builder import docx_projects_skills_replacer as writer
+    from unittest.mock import patch
+    records=[]; started=time.perf_counter()
+    for case,bundle,content in loaded:
+        saved=deepcopy(bundle['one_page_fitting_result']); snap=saved.get('fitting_input_snapshot') or {}; invocation=snap.get('fitter_invocation') or {}
+        require(bool(invocation),'Exact saved fitter invocation missing: '+case['case_id'])
+        casework=work/case['case_id']; casework.mkdir(parents=True,exist_ok=True)
+        base=casework/'base.docx'; base.write_bytes(content['base_docx']); source=deepcopy(snap.get('source_artifact') or {})
+        require(source.get('sha256')==sha(content['base_docx']),'Base hash does not match saved fitter identity: '+case['case_id'])
+        source['artifact_bytes']=content['base_docx']; accepted=inspect.signature(writer.generate_tailored_resume_copy_fit_one_page).parameters
+        options={k:deepcopy(v) for k,v in invocation.items() if k in accepted}
+        options.update(saved_resume_docx_path=base,application_id=case['application_id'],generation_id=case['generation_id'],source_artifact_identity=source,tailored_projects=deepcopy(bundle['tailored_projects_result']),tailored_skills=deepcopy(bundle['tailored_skills_result']))
+        lock=saved.get('section_locks') or {}; options['lock_projects']=bool(lock.get('lock_projects',invocation.get('lock_projects',False))); options['lock_skills']=bool(lock.get('lock_skills',invocation.get('lock_skills',False)))
+        def denied(*args,**kwargs): raise RuntimeError('offline native fitter attempted SQLite/network access')
+        seq=iter(range(81000,90000))
+        def safe_profile(prefix='jai-lo-'):
+            path=casework/(prefix+str(next(seq))); path.mkdir(exist_ok=True); return str(path)
+        with ExitStack() as stack:
+            stack.enter_context(offline_execution('B2.50g.2a frozen native fitter replay'))
+            stack.enter_context(patch.object(tempfile,'mkdtemp',safe_profile))
+            stack.enter_context(patch.object(writer,'_find_libreoffice_executable',lambda:r'C:\\Program Files\\LibreOffice\\program\\soffice.exe'))
+            for name in ('TAILORED_RESUME_DIR','PREVIEW_DIR','SAVED_RESUME_DIR'): stack.enter_context(patch.object(writer,name,casework/name.lower()))
+            for mod in (sqlite3,sqlite3.dbapi2): stack.enter_context(patch.object(mod,'connect',denied))
+            for method in ('connect','connect_ex'): stack.enter_context(patch.object(socket.socket,method,denied))
+            begin=time.perf_counter(); fit=writer.generate_tailored_resume_copy_fit_one_page(**options); elapsed=round(time.perf_counter()-begin,3)
+        docx=Path(fit.get('docx_path') or ''); pdf=Path(fit.get('pdf_path') or '')
+        require(docx.is_file() and pdf.is_file(),'Fitter did not produce DOCX and PDF: '+case['case_id'])
+        pages=writer.count_pdf_pages(pdf); records.append({'case_id':case['case_id'],'profile':case.get('profile'),'application_id':case['application_id'],'generation_id':case['generation_id'],'status':'completed','docx_sha256':file_sha(docx),'pdf_sha256':file_sha(pdf),'page_count':pages,'fit_one_page':pages==1,'elapsed_seconds':elapsed,'render_count':fit.get('candidate_states_rendered'),'reduction_render_count':fit.get('reduction_candidates_rendered'),'restoration_render_count':fit.get('restoration_candidates_rendered'),'stop_reason':fit.get('fitting_stop_reason') or fit.get('note'),'uniqueness':fit.get('achievement_uniqueness')})
+    result={'version':'b250g2-native-fit-v1','packet_digest':manifest['digest'],'cases':records,'elapsed_seconds':round(time.perf_counter()-started,3),'execution_constraints':{'network_access':'blocked','database_access':'blocked'},'provider_call_telemetry':'not_measured','replay_scope':'saved generated Projects/Skills plus exact fitter invocation; initial generation/source ranking and manager joint optimization are not replayed'}
+    emit(output,result); return result
+
+def _safe_manager_summary(value):
+    """Keep numeric/status/identity diagnostics while dropping evidence and paths."""
+    if not isinstance(value,dict): return None
+    allowed={'status','error_type','scoring_version','scoring_policy_version','page_count','fit_one_page',
+             'fitting_stop_reason','stop_reason','source_db_sha256','clone_db_sha256_before',
+             'clone_db_sha256_after','source_database_integrity_verified','network_guard_enforced',
+             'provider_call_telemetry','unchanged'}
+    nested={'final','policy_transition','metrics','scores','verification','fitting','uniqueness',
+            'native_fit','manager_path','source_database_integrity','offline_execution',
+            'before','after','sidecars'}
+    result={}
+    for key,item in value.items():
+        name=str(key).casefold()
+        keep=(name in allowed or name.endswith(('_count','_seconds','_score','_sha256')))
+        if (keep or name in {'-wal','-shm','-journal'}) and (isinstance(item,(str,int,float,bool)) or item is None):
+            result[key]=item
+        elif name in nested and isinstance(item,dict):
+            child=_safe_manager_summary(item)
+            if child: result[key]=child
+        elif name in {'metrics','scores'} and isinstance(item,(list,tuple)):
+            numeric=[x for x in item if isinstance(x,(int,float))]
+            if numeric: result[key]=numeric
+    return result or None
+
+def replay_private_manager(packet=None, *, repo, output, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), manager_spec=None, manager_scratch=None, allow_additional=False):
+    """Dispatch selected cases to the repository-managed isolated manager runner."""
+    output=outside(output,repo); require(not output.exists(),'Output already exists')
+    root=Path(repo).resolve(); runner=(root/'tools'/'manager_replay_v2.py').resolve()
+    require(runner.is_file(),'Repository manager replay runner is missing')
+    scratch=Path(manager_scratch).expanduser().resolve() if manager_scratch is not None else None
+    require(scratch is not None,'Manager replay requires an explicit private --manager-scratch location')
+    require(not scratch.is_relative_to(root),'Manager scratch must be outside the repository')
+    require(packet is not None and manager_spec is not None,'Manager replay requires both --packet and --manager-spec')
+    require(not Path(packet).expanduser().resolve().is_relative_to(root),'Manager packet must remain outside the repository')
+    spec_path=Path(manager_spec).expanduser().resolve()
+    require(spec_path.is_file() and not spec_path.is_relative_to(root),'Manager spec must be an explicitly supplied private file outside the repository')
+    spec=load(spec_path); rows=spec.get('cases')
+    require(isinstance(rows,list) and rows,'Private manager spec has no case list')
+    manifest,packet_loaded=packet_cases(packet,allow_additional=allow_additional)
+    require(spec.get('packet_digest')==manifest.get('digest'),'Private manager spec and packet digest differ')
+    packet_ids={c['case_id'] for c,_,_ in packet_loaded}
+    keys=[]
+    ids=set(case_ids); apps={int(x) for x in application_ids}; profs={str(x).casefold() for x in profiles}; contexts={str(x) for x in execution_contexts}
+    for case in rows:
+        key=str(case.get('case_id') or '')
+        context=case.get('execution_context') or case.get('execution_fingerprint') or case.get('generation_id')
+        if not key or (ids and key not in ids): continue
+        if apps and int(case.get('application_id',-1)) not in apps: continue
+        if profs and str(case.get('profile','')).casefold() not in profs: continue
+        if contexts and str(context) not in contexts: continue
+        require(key in packet_ids,'Private manager spec case is absent from its frozen packet')
+        keys.append(key)
+    require(bool(keys),'Manager spec selection matched no cases')
+    require(len(keys)==len(set(keys)),'Duplicate case IDs in private manager spec selection')
+    packet_digest=manifest['digest']; selection_source='private_manager_fixture_spec'; manager_spec_sha256=file_sha(spec_path)
+    details_dir=output.parent/(output.stem+'.details')
+    require(not details_dir.exists(),'Manager detail output directory already exists')
+    output.parent.mkdir(parents=True,exist_ok=True)
+    results=[]
+    for key in keys:
+        begin=time.perf_counter()
+        detail_output=details_dir/(key+'.json')
+        argv=[sys.executable,str(runner),'--repo',str(root),'--packet',str(Path(packet).resolve()),
+              '--case-id',key,'--scratch-root',str(scratch),'--output',str(detail_output)]
+        argv.extend(['--spec',str(spec_path)])
+        proc=subprocess.run(argv,cwd=root,capture_output=True,text=True,timeout=3600,env={**os.environ,'LITELLM_LOCAL_MODEL_COST_MAP':'True','JOB_AI_HELPER_OFFLINE_REPLAY':'1'})
+        row={'case_id':key,'status':'completed' if proc.returncode==0 else 'failed','return_code':proc.returncode,'elapsed_seconds':round(time.perf_counter()-begin,3),'stdout_sha256':sha(proc.stdout.encode()),'stderr_sha256':sha(proc.stderr.encode())}
+        try: runner_payload=json.loads(proc.stdout)
+        except (json.JSONDecodeError,TypeError):
+            try: runner_payload=json.loads(proc.stderr)
+            except (json.JSONDecodeError,TypeError): runner_payload=None
+        safe_summary=_safe_manager_summary(runner_payload)
+        if safe_summary: row['runner_summary']=safe_summary
+        row['details_file']=detail_output.name
+        results.append(row)
+        if proc.returncode: break
+    all_completed=all(x['status']=='completed' for x in results)
+    result={'version':'b250g2-manager-dispatch-v2','status':'COMPLETE_MANAGER_REPLAY' if all_completed else 'INCOMPLETE_OR_BLOCKED','packet_digest':packet_digest,'manager_spec_sha256':manager_spec_sha256,'case_selection_source':selection_source,'case_count':len(results),'cases':results,'runner':'repository tools/manager_replay_v2.py','details_directory':details_dir.name,'offline_contract_requested':True,'provider_call_telemetry':'not_measured','production_database_isolation':'runner creates and routes to a disposable clone; source database integrity is recorded per case','manager_replay_isolated_by_runner':all_completed}
+    emit(output,result); require(all(x['status']=='completed' for x in results),'Private manager replay failed; inspect the private runner result for the failing case')
+    return result
+
+def render_historical_documents(packet, *, repo, output, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), scratch=None, allow_additional=False):
+    """Render selected frozen DOCX bytes with the production batch renderer."""
+    output=outside(output,repo); require(not output.exists(),'Output already exists')
+    manifest,loaded=select_packet_cases(packet,case_ids=case_ids,application_ids=application_ids,profiles=profiles,execution_contexts=execution_contexts,allow_additional=allow_additional)
+    root=Path(repo).resolve(); work=Path(scratch).resolve() if scratch else root/'.private-replay'/'b250g2'/'native-render'
+    require(work.is_relative_to(root/'.private-replay'/'b250g2'),'Native scratch must be in ignored .private-replay\\\\b250g2')
+    work.mkdir(parents=True,exist_ok=True)
+    sys.path.insert(0,str(root)); sys.dont_write_bytecode=True
+    from resume_builder import docx_projects_skills_replacer as writer
+    inputs=[]; records=[]
+    for c,b,content in loaded:
+        path=work/(c['case_id']+'-'+c['identity']['final_sha256'][:12]+'.docx')
+        if path.exists(): require(file_sha(path)==c['identity']['final_sha256'],'Existing scratch DOCX differs from packet')
+        else: path.write_bytes(content['final_docx'])
+        inputs.append(path)
+    cache_path=work/'native-render-cache.sqlite3'
+    from resume_builder import native_render_cache_b230 as cache_module
+    original=cache_module.begin_render_cache
+    def isolated_cache(app_id,*,enabled=True,path=None,env_factory=None,cross_application=True):
+        return original(app_id,enabled=enabled,path=cache_path,env_factory=env_factory,cross_application=cross_application)
+    seq=iter(range(70000,80000))
+    def safe_profile(prefix='jai-lo-'):
+        path=work/(prefix+str(next(seq))); path.mkdir(exist_ok=True); return str(path)
+    with patch.object(writer,'PREVIEW_DIR',work/'pdf'),patch.object(cache_module,'begin_render_cache',isolated_cache),patch.object(tempfile,'mkdtemp',safe_profile):
+        rendered,diag=writer.convert_docx_batch_to_pdf_if_possible(inputs)
+        for c,path in zip((x[0] for x in loaded),inputs):
+            pdf=rendered.get(str(path.resolve())); row={'case_id':c['case_id'],'docx_sha256':file_sha(path),'expected_docx_sha256':c['identity']['final_sha256'],'status':'rendered' if pdf and Path(pdf).is_file() else 'native_render_unavailable'}
+            if pdf and Path(pdf).is_file():
+                row.update(pdf_sha256=file_sha(pdf),page_count=writer.count_pdf_pages(pdf))
+            records.append(row)
+    result={'version':'b250g2-native-render-v1','packet_digest':manifest['digest'],'renderer_diagnostics':diag,'cases':records,'execution_constraints':{'application_model_runner':'not_invoked'},'provider_call_telemetry':'not_measured','scratch':str(work)}
+    emit(output,result); return result
+
+def select_packet_cases(packet, *, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), allow_additional=False):
+    manifest, loaded = packet_cases(packet, allow_additional=allow_additional)
+    ids=set(case_ids); apps={int(x) for x in application_ids}; profs={str(x).casefold() for x in profiles}; contexts={str(x) for x in execution_contexts}
+    selected=[]
+    for case,bundle,content in loaded:
+        context=case.get('execution_context') or case.get('execution_fingerprint') or case.get('generation_id')
+        if ids and case['case_id'] not in ids: continue
+        if apps and int(case['application_id']) not in apps: continue
+        if profs and str(case.get('profile','')).casefold() not in profs: continue
+        if contexts and str(context) not in contexts: continue
+        selected.append((case,bundle,content))
+    require(bool(selected),'Selection matched no frozen cases')
+    return manifest,selected
+
+
+def preflight(packet, *, repo, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), modes=('fixed',), scratch=None, allow_additional=False):
+    manifest,loaded=select_packet_cases(packet,case_ids=case_ids,application_ids=application_ids,profiles=profiles,execution_contexts=execution_contexts,allow_additional=allow_additional)
+    root=Path(repo).resolve(); work=Path(scratch).expanduser().resolve() if scratch else root/'.private-replay'/'b250g2'
+    require(work.is_relative_to(root) and work!=root and work.name.startswith('b250g2'),'Replay scratch must use an ignored in-repository .private-replay\\b250g2 directory')
+    supported={'fixed','native-render','native-fit','manager'}
+    require(bool(set(modes)) and set(modes)<=supported,'Unknown execution mode')
+    plans=[{'case_id':c['case_id'],'profile':c.get('profile'),'application_id':c.get('application_id'),'generation_id':c.get('generation_id'),'execution_context':c.get('execution_context') or c.get('execution_fingerprint') or c.get('generation_id'),'base_sha256':c['identity']['base_sha256'],'jd_sha256':c['identity']['jd_sha256'],'historical_final_sha256':c['identity']['final_sha256'],'modes':list(modes),'database_clone_required':'manager' in modes,'native_render_required':bool(set(modes)&{'native-render','native-fit','manager'})} for c,_,_ in loaded]
+    return {'status':'PREFLIGHT_ONLY','packet_digest':manifest['digest'],'packet_complete':manifest['complete'],'planned_case_count':len(plans),'planned_cases':plans,'isolation_plan':{'repo':str(root),'scratch':str(work),'database_clones':'one disposable clone per manager case','render_cache':'per-case disposable cache under scratch','network_guard':'used by native-fit and manager replay; fixed-document scoring does not call a model runner'},'telemetry':'No execution or provider-call telemetry is collected by preflight.'}
+
+
+def compare_reports(reference,candidate):
+    if reference.get('version')==VERSION and candidate.get('version')==VERSION: return compare(reference,candidate)
+    for obj in (reference,candidate):
+        if obj.get('digest') is not None: unseal(obj)
+    def rows(obj):
+        value=obj.get('cases') or {}
+        return value if isinstance(value,dict) else {x.get('case_id'):x for x in value if isinstance(x,dict)}
+    before,after=rows(reference),rows(candidate); require(before and after,'No comparable per-case results')
+    details={}; separated=[]
+    for key in sorted(set(before)|set(after)):
+        a,b=before.get(key),after.get(key)
+        if a is None or b is None: separated.append({'case_id':key,'status':'unavailable_in_one_report'}); continue
+        ai=a.get('artifact_identity') or a.get('identity') or {}; bi=b.get('artifact_identity') or b.get('identity') or {}
+        def val(x,*names):
+            for n in names:
+                if x.get(n) is not None: return x[n]
+        ids={'base':(val(ai,'base_docx_sha256','base_sha256'),val(bi,'base_docx_sha256','base_sha256')),'jd':(val(ai,'jd_text_sha256','jd_sha256'),val(bi,'jd_text_sha256','jd_sha256')),'evidence':(val(ai,'evidence_pool_sha256','evidence_sha256'),val(bi,'evidence_pool_sha256','evidence_sha256'))}
+        incompatible=[name for name,pair in ids.items() if all(pair) and pair[0]!=pair[1]]
+        if incompatible: separated.append({'case_id':key,'status':'incompatible_context','different_identities':incompatible}); continue
+        def score(c):
+            value=(c.get('scoring') or {}).get('current_policy_historical_final') or c.get('final') or {}
+            return value.get('metrics') or value or ((c.get('final') or {}).get('native_metrics') or {}).get('metrics')
+        av,bv=score(a),score(b); delta={k:bv[k]-av[k] for k in METRICS} if isinstance(av,dict) and isinstance(bv,dict) and all(isinstance(av.get(k),(int,float)) and isinstance(bv.get(k),(int,float)) for k in METRICS) else None
+        pa=(a.get('scoring') or {}).get('saved_policy_version'); pb=(b.get('scoring') or {}).get('saved_policy_version')
+        details[key]={'status':'compared','policy_relation':'same' if pa and pa==pb else 'different_or_unavailable','reference_policy':pa,'candidate_policy':pb,'score_delta':delta,'reference_uniqueness':a.get('achievement_uniqueness') or (a.get('fit_and_quality') or {}).get('achievement_uniqueness'),'candidate_uniqueness':b.get('achievement_uniqueness') or (b.get('fit_and_quality') or {}).get('achievement_uniqueness'),'reference_pages':a.get('page_count') or (a.get('fit_and_quality') or {}).get('native_page_count'),'candidate_pages':b.get('page_count') or (b.get('fit_and_quality') or {}).get('native_page_count')}
+    return {'version':'b250g2-report-comparison-v1','status':'COMPARED_WITH_SEPARATIONS' if separated else 'COMPARED','reference_version':reference.get('version') or reference.get('schema_version'),'candidate_version':candidate.get('version') or candidate.get('schema_version'),'cases':details,'separated':separated,'note':'Unavailable legacy fields are not inferred.'}
+
+def execute_replay(mode, *, packet=None, repo, output, case_ids=(), application_ids=(), profiles=(), execution_contexts=(), scratch=None, manager_spec=None, manager_scratch=None, allow_additional=False):
+    """Dispatch one selected replay mode to its production-backed runner."""
+    common={'packet':packet,'repo':repo,'output':output,'case_ids':case_ids,
+            'application_ids':application_ids,'profiles':profiles,
+            'execution_contexts':execution_contexts,'allow_additional':allow_additional}
+    if mode=='native-render':
+        require(packet is not None,'Native rendering requires --packet')
+        return render_historical_documents(**common,scratch=scratch)
+    if mode=='native-fit':
+        require(packet is not None,'Native fitting requires --packet')
+        return replay_native_fitter(**common,scratch=scratch)
+    if mode=='manager':
+        require(packet is not None and manager_spec is not None,'Manager replay requires both --packet and --manager-spec')
+        return replay_private_manager(**common,manager_spec=manager_spec,manager_scratch=manager_scratch)
+    raise Blocked('Unknown replay mode: '+str(mode))
+
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--repo',type=Path,default=Path.cwd()); sub=p.add_subparsers(dest='cmd',required=True)
     s=sub.add_parser('init-spec');s.add_argument('--output',type=Path,required=True);s.add_argument('--downloads',type=Path,default=Path.home()/'Downloads');s.add_argument('--darren-available',action='store_true',help='Template for the two already-exported App 162 drafts only')
     s=sub.add_parser('freeze');s.add_argument('--spec',type=Path,required=True);s.add_argument('--packet',type=Path,required=True);s.add_argument('--partial',action='store_true');s.add_argument('--allow-additional',action='store_true')
     s=sub.add_parser('verify');s.add_argument('--packet',type=Path,required=True);s.add_argument('--allow-additional',action='store_true')
-    s=sub.add_parser('run');s.add_argument('--packet',type=Path,required=True);s.add_argument('--output',type=Path,required=True);s.add_argument('--screen',action='store_true');s.add_argument('--allow-additional',action='store_true')
+    s=sub.add_parser('run');s.add_argument('--packet',type=Path,required=True);s.add_argument('--output',type=Path,required=True);s.add_argument('--screen',action='store_true');s.add_argument('--case-id',action='append',default=[]);s.add_argument('--app-id',action='append',type=int,default=[]);s.add_argument('--profile',action='append',default=[]);s.add_argument('--execution-context',action='append',default=[]);s.add_argument('--allow-additional',action='store_true')
     s=sub.add_parser('compare');s.add_argument('--reference',type=Path,required=True);s.add_argument('--candidate',type=Path,required=True);s.add_argument('--output',type=Path,required=True)
+    s=sub.add_parser('preflight',help='Validate and print a read-only replay plan')
+    s.add_argument('--packet',type=Path,required=True);s.add_argument('--case-id',action='append',default=[]);s.add_argument('--app-id',action='append',type=int,default=[]);s.add_argument('--profile',action='append',default=[]);s.add_argument('--execution-context',action='append',default=[]);s.add_argument('--mode',action='append',choices=['fixed','native-render','native-fit','manager'],default=[]);s.add_argument('--scratch',type=Path);s.add_argument('--allow-additional',action='store_true')
+    s=sub.add_parser('replay',help='Execute selected native replay stages on frozen packet cases')
+    s.add_argument('--packet',type=Path);s.add_argument('--mode',choices=['native-render','native-fit','manager'],required=True);s.add_argument('--output',type=Path,required=True);s.add_argument('--case-id',action='append',default=[]);s.add_argument('--manager-spec',type=Path);s.add_argument('--manager-scratch',type=Path);s.add_argument('--app-id',action='append',type=int,default=[]);s.add_argument('--profile',action='append',default=[]);s.add_argument('--execution-context',action='append',default=[]);s.add_argument('--scratch',type=Path);s.add_argument('--allow-additional',action='store_true')
+    s=sub.add_parser('compare-any',help='Compare compatible B2.47a/B2.50g JSON reports')
+    s.add_argument('--reference',type=Path,required=True);s.add_argument('--candidate',type=Path,required=True);s.add_argument('--output',type=Path,required=True)
     s=sub.add_parser('inventory');s.add_argument('--database',type=Path,required=True);s.add_argument('--app-id',type=int,required=True)
     a=p.parse_args(); repo=a.repo.resolve()
     try:
@@ -710,8 +958,14 @@ def main():
             emit(out,spec);r={'status':'SPEC_CREATED','path':str(out),'note':'Fill exact generation IDs and paths. Keith profile identity must be reviewed by operator.'}
         elif a.cmd=='freeze':r=freeze(a.spec,a.packet,repo,a.partial,a.allow_additional)
         elif a.cmd=='verify':m,_=packet_cases(a.packet,allow_additional=a.allow_additional);r={'status':'VERIFIED_PACKET' if m['complete'] else 'VERIFIED_PARTIAL_PACKET','digest':m['digest'],'cases':[c['case_id'] for c in m['cases']]}
-        elif a.cmd=='run':r=run(a.packet,a.output,repo,a.screen,a.allow_additional)
+        elif a.cmd=='run':r=run(a.packet,a.output,repo,a.screen,a.allow_additional,a.case_id,a.app_id,a.profile,a.execution_context)
         elif a.cmd=='compare':out=outside(a.output,repo);r=compare(load(a.reference),load(a.candidate));emit(out,r);r={'status':r['status'],'issues':r['issues'],'output':str(out),'release_gate':r['release_gate']}
+        elif a.cmd=='replay':
+            r=execute_replay(a.mode,packet=a.packet,repo=repo,output=a.output,case_ids=a.case_id,application_ids=a.app_id,profiles=a.profile,execution_contexts=a.execution_context,scratch=a.scratch,manager_spec=a.manager_spec,manager_scratch=a.manager_scratch,allow_additional=a.allow_additional)
+        elif a.cmd=='compare-any':
+            out=outside(a.output,repo); result=compare_reports(load(a.reference),load(a.candidate)); emit(out,result); r={'status':result['status'],'compared_case_count':len(result.get('cases',{})),'separated':result.get('separated',[]),'output':str(out)}
+        elif a.cmd=='preflight':
+            r=preflight(a.packet,repo=repo,case_ids=a.case_id,application_ids=a.app_id,profiles=a.profile,execution_contexts=a.execution_context,modes=a.mode or ['fixed'],scratch=a.scratch,allow_additional=a.allow_additional)
         else:r=inventory(a.database,a.app_id)
         print(json.dumps(r,indent=2,ensure_ascii=False));return 2 if r.get('status') in {'REVIEW_REQUIRED','INCOMPLETE_OR_BLOCKED'} else 0
     except (Blocked,ValueError,KeyError,OSError,TypeError,subprocess.SubprocessError,sqlite3.Error) as e:
