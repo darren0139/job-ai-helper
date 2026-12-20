@@ -227,20 +227,24 @@ def activity_facets(text: str) -> frozenset[str]:
     return frozenset(x)
 
 
-def compare_project_bullets(base: str, library: str, *, same_project: bool = True) -> dict:
+def compare_project_bullets(
+    base: str, library: str, *, same_project: bool = True, confirmed_relationship: str | None = None,
+) -> dict:
     """Explain *possible* redundancy without manufacturing a selection cause."""
     if not same_project:
         return {'status':'different_projects','shared_activities':[], 'reason':'Different projects; no common accomplishment inferred.'}
     if not base.strip() or not library.strip():
         return {'status':'unavailable','shared_activities':[], 'reason':'Both wordings are required for a comparison.'}
-    if _norm(base) == _norm(library) and same_achievement(base, library):
+    if confirmed_relationship is None:
+        confirmed_relationship = _confirmed_relationship(base, library)
+    if _norm(base) == _norm(library) and confirmed_relationship:
         return {'status':'same_wording','shared_activities':sorted(activity_facets(base)),
                 'reason':'The wordings are identical after normalization; one source wording should be displayed, not two independent accomplishments.'}
-    if same_achievement(base, library):
+    if confirmed_relationship:
         activity, _ = _achievement(_norm(base))
         return {
             'status': 'equivalent_achievement', 'shared_activities': [activity],
-            'relationship': _confirmed_relationship(base, library),
+            'relationship': confirmed_relationship,
             'reason': 'Both wordings describe the same specific action and project feature.',
         }
     overlap = partial_overlap(base, library)

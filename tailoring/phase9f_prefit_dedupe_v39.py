@@ -122,10 +122,13 @@ def _rank(row: dict[str, Any]) -> tuple:
             achievement_detail(row['text']), int('Evidence Library' in row['sources']), -row['index'])
 
 
-def _same_work(a: dict, b: dict) -> tuple[bool, str]:
-    if not same_achievement(a['text'], b['text']):
+def _same_work(a: dict, b: dict, classification=None) -> tuple[bool, str]:
+    relationship = classification(a, b) if classification is not None else None
+    confirmed = (same_achievement(a['text'], b['text']) if relationship is None else
+                 relationship in {'equivalent', 'left_subsumes', 'right_subsumes'})
+    if not confirmed:
         return False, 'unconfirmed'
-    return True, compare_project_bullets(a['text'], b['text'])['status']
+    return True, compare_project_bullets(a['text'], b['text'], confirmed_relationship=relationship)['status']
 
 
 def _preserves_evidence(kept: dict, removed: dict) -> bool:
@@ -137,7 +140,10 @@ def _preserves_evidence(kept: dict, removed: dict) -> bool:
             and achievement_detail(kept['text']) >= achievement_detail(removed['text']))
 
 
-def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, native_trial: bool = False) -> dict[str, Any]:
+def dedupe_prepared_projects(
+    payload: dict[str, Any], *, enabled: bool = True, native_trial: bool = False,
+    relationship_cache=None, base_sha256: str | None = None, control=None,
+) -> dict[str, Any]:
     """Copy and remove confidently overlapping *prepared* draft bullets.
 
     This runs in prepare_fitting_input_snapshot, before the fitter freezes its
@@ -167,18 +173,40 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                 receipt['project_scores'].append({'project': title, 'status': 'invalid_draft_bullets'})
                 continue
             rows = _metadata(project, bullets, native_trial=native_trial)
+            project_context = {key: project[key] for key in (
+                'project_id', 'title', 'subtitle', 'display_title', 'period', 'canonical_tools'
+            ) if key in project}
+
+            def classification(left, right):
+                if control is not None:
+                    control.check()
+                evidence = [{key: row[key] for key in ('text', 'sources', 'source_bullet_ids')}
+                            for row in (left, right)]
+                # Bind the source artifact for Base wording. Unknown provenance
+                # stays on the authoritative uncached path.
+                context = dict(project_context)
+                if any('Base Resume' in row['sources'] for row in evidence):
+                    context['base_sha256'] = base_sha256
+                if (relationship_cache is None
+                        or not all(row['source_bullet_ids'] or row['sources'] for row in evidence)
+                        or ('base_sha256' in context and not base_sha256)):
+                    return achievement_relationship(left['text'], right['text'])
+                return relationship_cache.compare(*evidence, project=context, control=control)
+
+            cached_classification = classification if relationship_cache is not None else None
             keep = set(range(len(rows)))
             for a in range(len(rows)):
                 for b in range(a + 1, len(rows)):
                     if a not in keep or b not in keep:
                         continue
-                    conflict, reason = _same_work(rows[a], rows[b])
+                    conflict, reason = _same_work(rows[a], rows[b], cached_classification)
                     if not conflict or not enabled:
                         continue
                     retained, removed = (a, b) if _rank(rows[a]) >= _rank(rows[b]) else (b, a)
                     def safe(kept, gone):
                         return (_preserves_evidence(kept, gone)
-                                and preserves_achievement(kept['text'], gone['text']))
+                                and (preserves_achievement(kept['text'], gone['text']) if cached_classification is None
+                                     else classification(kept, gone) in {'equivalent', 'left_subsumes'}))
                     if not safe(rows[retained], rows[removed]):
                         retained, removed = removed, retained
                         if not safe(rows[retained], rows[removed]):
@@ -196,7 +224,7 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                         'removed_saved_evidence_points': gone['saved_evidence_points'],
                         'retained_saved_evidence_points': kept['saved_evidence_points'],
                         'match_reason': reason, 'selection_reason': explanation,
-                        'relationship': achievement_relationship(kept['text'], gone['text']),
+                        'relationship': classification(kept, gone),
                         'recorded_at_stage': 'pre_fitting',
                     }
                     receipt['removals'].append(removal)
@@ -214,11 +242,11 @@ def dedupe_prepared_projects(payload: dict[str, Any], *, enabled: bool = True, n
                     [compact[i] for i in sorted(keep)] if isinstance(compact, list) and len(compact) == len(rows) else []
                 )
             for first, second in combinations(survivors, 2):
-                conflict, reason = _same_work(first, second)
+                conflict, reason = _same_work(first, second, cached_classification)
                 if conflict:
                     receipt['unresolved'].append({
                         'project': title, 'bullets': [first['text'], second['text']],
-                        'relationship': achievement_relationship(first['text'], second['text']),
+                        'relationship': classification(first, second),
                         'reason': reason, 'disposition': ('retained_for_evidence_preservation'
                                                           if enabled else 'explicit_or_exact_render_lock'),
                     })

@@ -514,7 +514,10 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         if full_pool:
             from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
 
-            deduped = dedupe_prepared_projects({"recommended_projects": [row]})["recommended_projects"][0]
+            deduped = dedupe_prepared_projects(
+                {"recommended_projects": [row]}, relationship_cache=settings.get("relationship_cache"),
+                base_sha256=pool.get("base_sha256"), control=control,
+            )["recommended_projects"][0]
             if deduped["draft_bullets"] != row["draft_bullets"]:
                 p = _project_variant(projects, rows, pos, metadata, deduped["draft_bullets"], [])
                 project_moves.append(trial("remove_repeated_achievement", p=p, project=full_title(row),

@@ -4619,6 +4619,9 @@ def run_phase9f_normal_fit(
                         except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as exc:
                             print("[Optimizer] Checkpoint unavailable:", str(exc), flush=True)
                             joint_settings.pop("joint_checkpoint", None)
+                    relationship_cache = evidence_cache.relationships() if evidence_cache is not None else None
+                    if relationship_cache is not None:
+                        joint_settings["relationship_cache"] = relationship_cache
                     if complete_search and source_pool_error is not None:
                         chosen_joint, joint_receipt = fit_result, {
                             "effort": joint_effort, "status": "hold_incumbent", "adopted": False,
@@ -4634,6 +4637,8 @@ def run_phase9f_normal_fit(
                         )
                     if evidence_cache is not None:
                         joint_receipt["evidence_intelligence_cache"] = evidence_cache.receipt()
+                        if relationship_cache is not None:
+                            joint_receipt["evidence_intelligence_cache"]["relationships"] = relationship_cache.receipt()
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])
