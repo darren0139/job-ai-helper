@@ -15,12 +15,14 @@ from tailoring.project_title_resolution_v1 import clean, full_title, mutually_re
 from tailoring.stable_tailoring_ranking import build_deterministic_skills_result
 
 
-def build_source_pool(*, base_path, base_sha256, resume_profile, evidence_items):
+def build_source_pool(*, base_path, base_sha256, resume_profile, evidence_items, evidence_cache=None, control=None):
     """Read the original DOCX and copy the caller's authorized frozen Library rows."""
     from copy import deepcopy
     from docx import Document
     from tailoring.phase9f_final_evidence_comparison_v2_4 import _read_exact_docx_bullets
 
+    if control is not None:
+        control.check()
     data = Path(base_path).read_bytes()
     if not base_sha256 or sha256(data).hexdigest() != base_sha256:
         raise ValueError("joint_selected_base_identity_mismatch")
@@ -59,7 +61,9 @@ def build_source_pool(*, base_path, base_sha256, resume_profile, evidence_items)
         "base_sha256": base_sha256,
         "base_profile": profile,
         "library": library,
-        "projects": build_project_candidate_pool(resume_profile=profile, evidence_items=library),
+        "projects": build_project_candidate_pool(resume_profile=profile, evidence_items=library,
+                                                 evidence_cache=evidence_cache, base_sha256=base_sha256,
+                                                 control=control),
         "limitations": limitations,
     }
 

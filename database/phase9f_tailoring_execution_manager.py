@@ -4561,6 +4561,7 @@ def run_phase9f_normal_fit(
                     if accepted_manual_wording:
                         joint_settings["lock_projects"] = True
                     source_pool_error = None
+                    evidence_cache = None
                     complete_search = joint_settings.get("joint_screening_mode") == "complete"
                     if ((complete_search or joint_settings["page_density_mode"] != "none")
                             and not joint_settings.get("lock_projects") and not joint_settings.get("lock_skills")
@@ -4574,11 +4575,15 @@ def run_phase9f_normal_fit(
                             low_confidence.get("selection_source") == "user_override"
                             or canonical_fit.get("adaptive_projects_mode") == "preserve_generated")
                         try:
+                            from tailoring.evidence_intelligence_cache import EvidenceIntelligenceCache
+
                             evidence_pool = _normal_generation_evidence_pool(execution=execution)
+                            evidence_cache = EvidenceIntelligenceCache.for_workspace(base_manager.DB_PATH)
                             joint_settings["joint_source_pool"] = build_source_pool(
                                 base_path=source_path, base_sha256=artifact["sha256"],
                                 resume_profile=(prepared.get("baseline_report") or {}).get("resume_profile") or {},
-                                evidence_items=evidence_pool["rows"],
+                                evidence_items=evidence_pool["rows"], evidence_cache=evidence_cache,
+                                control=fit_control,
                             )
                         except (OSError, ValueError, TypeError, KeyError, Phase9FFExecutionError) as exc:
                             source_pool_error = str(exc)
@@ -4627,6 +4632,8 @@ def run_phase9f_normal_fit(
                             settings=joint_settings, effort=joint_effort, progress=joint_progress,
                             restore_render=render_exact_slate,
                         )
+                    if evidence_cache is not None:
+                        joint_receipt["evidence_intelligence_cache"] = evidence_cache.receipt()
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])

@@ -709,8 +709,12 @@ def _resume_project_to_candidate(project: dict[str, Any]) -> dict[str, Any] | No
     }
 
 
+def _is_project_evidence(item: dict[str, Any]) -> bool:
+    return str(item.get("category", "")).lower().strip() == "project"
+
+
 def _evidence_item_to_candidate(item: dict[str, Any]) -> dict[str, Any] | None:
-    if str(item.get("category", "")).lower().strip() != "project":
+    if not _is_project_evidence(item):
         return None
     legacy = split_legacy_project_title(item.get("title", ""))
     title = str(legacy.get("title") or "").strip()
@@ -759,14 +763,30 @@ def build_project_candidate_pool(
     *,
     resume_profile: dict[str, Any],
     evidence_items: list[dict[str, Any]],
+    evidence_cache=None,
+    base_sha256: str | None = None,
+    control=None,
 ) -> list[dict[str, Any]]:
     """Merge resume projects and Project Evidence Library records."""
     from tailoring.project_title_resolution_v1 import mutually_resolve_project
 
-    def distinct(rows, convert):
+    def distinct(rows, convert, kind):
         result = []
         for row in rows:
-            candidate = convert(row)
+            if control is not None:
+                control.check()
+            source_id = None
+            if isinstance(row, dict):
+                if kind == "base" and base_sha256:
+                    source_id = row.get("project_id") or row.get("id") or row.get("title")
+                elif kind == "library" and _is_project_evidence(row):
+                    source_id = row.get("id") or row.get("project_id")
+            if evidence_cache is not None and source_id:
+                provenance = [base_sha256, source_id] if kind == "base" else [row.get("source_type"), source_id]
+                candidate = evidence_cache.recognize_project(row, convert, kind=kind,
+                                                             source_identity=provenance, control=control)
+            else:
+                candidate = convert(row)
             if candidate and _normalise_project_key(candidate['title']):
                 if row.get('project_id'):
                     candidate['project_id'] = row['project_id']
@@ -774,8 +794,8 @@ def build_project_candidate_pool(
                     result.append(candidate)
         return result
 
-    resume_rows = distinct(_find_resume_project_lists(resume_profile), _resume_project_to_candidate)
-    library_rows = distinct(evidence_items, _evidence_item_to_candidate)
+    resume_rows = distinct(_find_resume_project_lists(resume_profile), _resume_project_to_candidate, "base")
+    library_rows = distinct(evidence_items, _evidence_item_to_candidate, "library")
     # Resolve the complete original pools before modifying any row's title.
     joins = [mutually_resolve_project(candidate, library_rows, resume_rows)[0]
              for candidate in library_rows]
