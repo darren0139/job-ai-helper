@@ -1,8 +1,11 @@
 """Bounded local reuse of authenticated evidence recognition and relationships."""
 from __future__ import annotations
 
-from collections import Counter
-from contextlib import closing
+from collections import Counter, OrderedDict
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
+from copy import deepcopy
+from threading import get_ident
 from functools import lru_cache
 from hashlib import sha256
 import json
@@ -19,6 +22,94 @@ SCHEMA_VERSION = "evidence-intelligence-v1"
 MAX_ROWS = 512
 MAX_ITEM_BYTES = 64 * 1024
 _TABLE = "evidence_intelligence_v1"
+
+
+_BATCH_SIZE = 64
+_LOCAL_LIMIT = 128
+_ACTIVE = ContextVar("evidence_cache_execution", default=None)
+
+
+def _local_key(value):
+    """Use only lossless built-in JSON types, without encoding repeated inputs."""
+    kind = type(value)
+    if kind is dict and all(type(key) is str for key in value):
+        return kind, frozenset((key, _local_key(item)) for key, item in value.items())
+    if kind is list:
+        return kind, tuple(map(_local_key, value))
+    if kind in (str, int, type(None)):
+        return value
+    if kind is bool:
+        return kind, value
+    # Float equality collapses signed zero. Leave it on the exact JSON path.
+    raise TypeError("Unsupported execution memo input")
+
+
+class _Execution:
+    def __init__(self, store):
+        self.store = store
+        self.thread = get_ident()
+        self.local = OrderedDict()
+        self.pending = []
+        self.reader = self.writer = None
+        self.initialized = False
+        self.prefetched = False
+        self.snapshot = None
+        self.sources = set()
+
+    def read(self):
+        if self.reader is None:
+            self.reader = self.store._read()
+        return self.reader
+
+    def prefetch(self):
+        """Read one bounded set of short relationship labels, never a payload-heavy layer."""
+        self.prefetched = True
+        store = self.store
+        if not store.path.is_file():
+            self.snapshot = {}
+            return
+        store.stats["persistent_lookups"] += 1
+        store.stats["persistent_prefetches"] += 1
+        try:
+            rows = self.read().execute(f"""SELECT key, source, policy,
+                CASE WHEN length(payload)<=? THEN payload END, digest, written
+                FROM {store.table} WHERE profile=? LIMIT ?""",
+                (store.prefetch_payload_chars, store.profile, store.max_rows + 1)).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            self.snapshot = {}
+            return
+        if len(rows) <= store.max_rows:
+            self.sources = {row[1] for row in rows}
+            self.snapshot = {key: (payload, digest, written)
+                             for key, _, policy, payload, digest, written in rows if policy == store.policy}
+
+    def flush(self):
+        if not self.pending:
+            return
+        batch, self.pending = self.pending, []
+        try:
+            if self.writer is None:
+                self.writer = self.store._write()
+            self.store._commit(self.writer, batch, initialize=not self.initialized)
+            self.initialized = True
+            if self.snapshot is not None:
+                # A cache miss enters the local memo immediately. Let evicted
+                # memo keys read back the newest committed rows on demand.
+                if len(self.snapshot) + len(batch) > self.store.max_rows:
+                    self.snapshot = None
+                else:
+                    for key, _, source, _, _, payload, digest, _, written in batch:
+                        self.sources.add(source)
+                        self.snapshot[key] = payload, digest, written
+        except (OSError, sqlite3.Error):
+            self.store.stats["errors"] += 1
+
+    def close(self):
+        for connection in (self.reader, self.writer):
+            if connection is not None:
+                connection.close()
 
 
 @lru_cache(maxsize=1)
@@ -60,6 +151,7 @@ class _EvidenceStore:
     index_prefix = "evidence_intelligence"
     max_rows = MAX_ROWS
     max_item_bytes = MAX_ITEM_BYTES
+    prefetch_payload_chars = 0
 
     def __init__(self, *, profile, policy, path=CACHE_PATH):
         if not profile or not policy:
@@ -68,14 +160,77 @@ class _EvidenceStore:
         self.policy = policy
         self.path = Path(path).resolve()
         self.stats = Counter(dict(hits=0, misses=0, computations=0, stores=0,
-                                  incompatible=0, invalid=0, errors=0, bypassed=0))
+                                  incompatible=0, invalid=0, errors=0, bypassed=0,
+                                  local_hits=0, persistent_lookups=0, persistent_prefetches=0, connections_opened=0,
+                                  write_transactions=0, evaluation_seconds=0.0))
+
+    @contextmanager
+    def execution(self):
+        """Keep connections and completed memo entries on the executing thread."""
+        state = _Execution(self)
+        token = _ACTIVE.set(state)
+        try:
+            yield self
+            state.flush()
+        finally:
+            _ACTIVE.reset(token)
+            state.close()
+
+    def _open(self, *args, **kwargs):
+        connection = sqlite3.connect(*args, timeout=0.1, **kwargs)
+        self.stats["connections_opened"] += 1
+        return connection
 
     def _read(self):
-        return sqlite3.connect(self.path.as_uri() + "?mode=ro", uri=True, timeout=0.1)
+        return self._open(self.path.as_uri() + "?mode=ro", uri=True)
 
     def _write(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        return sqlite3.connect(self.path, timeout=0.1)
+        return self._open(self.path)
+
+    def _commit(self, con, batch, *, initialize):
+        with con:
+            if initialize:
+                self._schema(con)
+            con.executemany(f"INSERT OR REPLACE INTO {self.table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", batch)
+            con.execute(f"DELETE FROM {self.table} WHERE written<=?", (time.time() - MAX_AGE,))
+            con.execute(f"""DELETE FROM {self.table} WHERE key IN (
+                SELECT key FROM {self.table} ORDER BY written DESC, key LIMIT -1 OFFSET ?
+            )""", (self.max_rows,))
+        self.stats["write_transactions"] += 1
+        self.stats["stores"] += len(batch)
+
+    def _compute(self, evaluate):
+        self.stats["computations"] += 1
+        start = time.perf_counter()
+        try:
+            return evaluate()
+        finally:
+            self.stats["evaluation_seconds"] += time.perf_counter() - start
+
+    def _lookup(self, con, key, source, cutoff, valid):
+        self.stats["persistent_lookups"] += 1
+        cached = con.execute(f"""SELECT payload, digest, written FROM {self.table}
+                                WHERE key=? AND profile=? AND policy=?""",
+                             (key, self.profile, self.policy)).fetchone()
+        if cached:
+            return self._validate_row(cached, key, cutoff, valid)
+        if con.execute(f"SELECT 1 FROM {self.table} WHERE profile=? AND source=? LIMIT 1",
+                       (self.profile, source)).fetchone():
+            self.stats["incompatible"] += 1
+        return None
+
+    def _validate_row(self, cached, key, cutoff, valid):
+        payload, digest, written = cached
+        if written <= cutoff:
+            self.stats["incompatible"] += 1
+            return None
+        if isinstance(payload, str) and len(payload.encode("utf-8")) <= self.max_item_bytes:
+            value = json.loads(payload)
+            if _json_hash([key, value]) == digest and valid(value):
+                return value, written
+        self.stats["invalid"] += 1
+        return None
 
     def _schema(self, con):
         con.execute(f"""CREATE TABLE IF NOT EXISTS {self.table} (
@@ -86,47 +241,75 @@ class _EvidenceStore:
         con.execute(f"CREATE INDEX IF NOT EXISTS {self.index_prefix}_source_v1 ON {self.table} (profile, source)")
         con.execute(f"CREATE INDEX IF NOT EXISTS {self.index_prefix}_age_v1 ON {self.table} (written DESC, key)")
 
-    def _remember(self, row, evaluate, *, kind, source_identity, valid, control):
+    def _remember(self, row, evaluate, *, kind, source_identity, valid, control, source_in_row=False):
         def check():
             if control is not None:
                 control.check()
 
         check()
+        state = _ACTIVE.get()
+        if state is not None and (state.store is not self or state.thread != get_ident()):
+            state = None
+        cutoff = time.time() - MAX_AGE
+        memo_key = None
+        if state is not None:
+            try:
+                # The relationship row already carries every source identity.
+                memo_key = _local_key(row if source_in_row else [kind, source_identity, row])
+            except (TypeError, RecursionError):
+                pass
+            if memo_key is not None and memo_key in state.local:
+                value, written = state.local.pop(memo_key)
+                if written > cutoff:
+                    state.local[memo_key] = value, written
+                    self.stats["local_hits"] += 1
+                    return deepcopy(value)
+
+        def remember_local(value, written):
+            if memo_key is not None:
+                state.local[memo_key] = deepcopy(value), written
+                if len(state.local) > _LOCAL_LIMIT:
+                    state.local.popitem(last=False)
+
         try:
             source = _json_hash([kind, source_identity])
             # Reject inputs whose JSON representation would collapse Python types.
             encoded = json.dumps(row, ensure_ascii=False, allow_nan=False, sort_keys=True)
-            if len(encoded.encode("utf-8")) > self.max_item_bytes or json.loads(encoded) != row:
+            if (len(encoded.encode("utf-8")) > self.max_item_bytes
+                    or (memo_key is None and json.loads(encoded) != row)):
                 raise ValueError("Unsupported evidence input")
             key = _json_hash([self.schema_version, self.profile, self.policy, source, encoded])
         except (ValueError, TypeError, OverflowError, UnicodeError):
             self.stats["bypassed"] += 1
-            self.stats["computations"] += 1
-            result = evaluate()
+            result = self._compute(evaluate)
             check()
             return result
 
-        cutoff = time.time() - MAX_AGE
         try:
-            if self.path.is_file():
-                with closing(self._read()) as con:
-                    cached = con.execute(f"""SELECT payload, digest, written FROM {self.table}
-                                            WHERE key=? AND profile=? AND policy=?""",
-                                         (key, self.profile, self.policy)).fetchone()
-                    if cached:
-                        payload, digest, written = cached
-                        if written > cutoff and isinstance(payload, str) and len(payload.encode("utf-8")) <= self.max_item_bytes:
-                            value = json.loads(payload)
-                            if _json_hash([key, value]) == digest and valid(value):
-                                check()
-                                self.stats["hits"] += 1
-                                return value
-                            self.stats["invalid"] += 1
-                        else:
-                            self.stats["incompatible"] += 1
-                    elif con.execute(f"SELECT 1 FROM {self.table} WHERE profile=? AND source=? LIMIT 1",
-                                     (self.profile, source)).fetchone():
-                        self.stats["incompatible"] += 1
+            cached = None
+            if state is not None and self.prefetch_payload_chars and not state.prefetched:
+                state.prefetch()
+                check()
+            if state is not None and state.snapshot is not None:
+                row = state.snapshot.get(key)
+                if row is not None:
+                    cached = self._validate_row(row, key, cutoff, valid)
+                elif source in state.sources:
+                    self.stats["incompatible"] += 1
+            elif state is not None and state.reader is not None:
+                cached = self._lookup(state.reader, key, source, cutoff, valid)
+            elif self.path.is_file():
+                if state is None:
+                    with closing(self._read()) as con:
+                        cached = self._lookup(con, key, source, cutoff, valid)
+                else:
+                    cached = self._lookup(state.read(), key, source, cutoff, valid)
+            if cached is not None:
+                value, written = cached
+                check()
+                self.stats["hits"] += 1
+                remember_local(value, written)
+                return value
         except sqlite3.OperationalError as exc:
             if "no such table" not in str(exc):
                 self.stats["errors"] += 1
@@ -134,8 +317,7 @@ class _EvidenceStore:
             self.stats["errors"] += 1
         self.stats["misses"] += 1
         check()
-        self.stats["computations"] += 1
-        result = evaluate()
+        result = self._compute(evaluate)
         check()
         if not valid(result):
             self.stats["bypassed"] += 1
@@ -143,20 +325,21 @@ class _EvidenceStore:
         try:
             payload = json.dumps(result, ensure_ascii=False, allow_nan=False)
             size = len(payload.encode("utf-8"))
-            if size > self.max_item_bytes or json.loads(payload) != result:
+            if size > self.max_item_bytes or (type(result) is not str and json.loads(payload) != result):
                 self.stats["bypassed"] += 1
                 return result
             check()
-            with closing(self._write()) as con, con:
-                self._schema(con)
-                con.execute(f"INSERT OR REPLACE INTO {self.table} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                            (key, self.profile, source, kind, self.policy, payload, _json_hash([key, result]),
-                             size, time.time()))
-                con.execute(f"DELETE FROM {self.table} WHERE written<=?", (cutoff,))
-                con.execute(f"""DELETE FROM {self.table} WHERE key IN (
-                    SELECT key FROM {self.table} ORDER BY written DESC, key LIMIT -1 OFFSET ?
-                )""", (self.max_rows,))
-            self.stats["stores"] += 1
+            written = time.time()
+            entry = (key, self.profile, source, kind, self.policy, payload,
+                     _json_hash([key, result]), size, written)
+            if state is None:
+                with closing(self._write()) as con:
+                    self._commit(con, [entry], initialize=True)
+            else:
+                state.pending.append(entry)
+                if len(state.pending) >= _BATCH_SIZE:
+                    state.flush()
+            remember_local(result, written)
         except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
             self.stats["errors"] += 1
         return result
@@ -222,6 +405,7 @@ class EvidenceRelationshipCache(_EvidenceStore):
     index_prefix = "evidence_relationships"
     max_rows = 4096
     # Relationship values are short labels. Limit key inputs independently.
+    prefetch_payload_chars = 32
     entry_types = ("equivalent", "left_subsumes", "right_subsumes", "partial_overlap", "distinct")
 
     def compare(self, left, right, *, project, control=None):
@@ -235,6 +419,7 @@ class EvidenceRelationshipCache(_EvidenceStore):
             lambda: achievement_relationship(*text),
             kind="achievement_relationship", source_identity=[project, identities],
             valid=lambda value: type(value) is str and value in self.entry_types, control=control,
+            source_in_row=True,
         )
 
 

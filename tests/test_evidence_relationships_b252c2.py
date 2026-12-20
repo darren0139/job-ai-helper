@@ -1,10 +1,11 @@
 """Parity and persistence for ordered achievement decisions in pre-fit dedupe."""
 from contextlib import closing
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sqlite3
 import subprocess
 import sys
-from threading import Event
+from threading import Barrier, Event
 import unittest
 from unittest.mock import patch
 
@@ -32,6 +33,133 @@ class RelationshipCacheTests(unittest.TestCase):
 
     def cache(self, profile="first", version="first-version"):
         return EvidenceRelationshipCache(profile=profile, policy=version, path=self.path)
+
+    def test_scoped_connections_close_on_success_cancel_and_exception(self):
+        self.cache().compare(CONCISE, DETAILED, project=PROJECT)
+        for exit_kind in ("success", "cancel", "exception"):
+            with self.subTest(exit_kind=exit_kind):
+                cache = self.cache()
+                opened = []
+                original_open = cache._open
+                def track(*args, **kwargs):
+                    connection = original_open(*args, **kwargs)
+                    opened.append(connection)
+                    return connection
+                with patch.object(cache, "_open", side_effect=track):
+                    def run():
+                        with cache.execution():
+                            cache.compare(CONCISE, DETAILED, project=PROJECT)
+                            cache.compare(CONCISE, TESTS, project=PROJECT)
+                            # Open the writer while the scope is active as well.
+                            from tailoring.evidence_intelligence_cache import _ACTIVE
+                            _ACTIVE.get().flush()
+                            if exit_kind == "cancel":
+                                cache.compare(CONCISE, DETAILED, project=PROJECT,
+                                              control=FitExecutionControl(cancel_requested=lambda: True))
+                            if exit_kind == "exception":
+                                raise RuntimeError("test failure")
+                    if exit_kind == "success":
+                        run()
+                    else:
+                        with self.assertRaises(FitInterrupted if exit_kind == "cancel" else RuntimeError):
+                            run()
+                self.assertTrue(opened)
+                for connection in opened:
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        connection.execute("SELECT 1")
+
+    def test_scoped_preload_keys_preserve_order_sources_policy_and_profile(self):
+        self.cache().compare(CONCISE, DETAILED, project=PROJECT)
+        variants = [(CONCISE, DETAILED, PROJECT), (DETAILED, CONCISE, PROJECT),
+                    ({**CONCISE, "source_bullet_ids": ["edited"]}, DETAILED, PROJECT),
+                    (CONCISE, DETAILED, {**PROJECT, "base_sha256": "edited"}),
+                    (CONCISE, {**DETAILED, "text": TESTS["text"]}, PROJECT)]
+        expected = [policy.achievement_relationship(a["text"], b["text"]) for a, b, _ in variants]
+        cache = self.cache()
+        with cache.execution(), patch.object(policy, "achievement_relationship", wraps=policy.achievement_relationship) as evaluate:
+            self.assertEqual([cache.compare(a, b, project=p) for a, b, p in variants], expected)
+            self.assertEqual(evaluate.call_count, 4)
+        self.assertEqual(cache.stats["persistent_prefetches"], 1)
+        for separate in (self.cache(profile="second"), self.cache(version="second")):
+            with separate.execution():
+                self.assertEqual(separate.compare(CONCISE, DETAILED, project=PROJECT), expected[0])
+            self.assertEqual((separate.stats["hits"], separate.stats["computations"]), (0, 1))
+
+    def test_scoped_storage_failures_fall_back_and_failed_batch_rolls_back(self):
+        seed = self.cache()
+        seed.compare(CONCISE, DETAILED, project=PROJECT)
+        expected = policy.achievement_relationship(CONCISE["text"], TESTS["text"])
+        for method in ("_read", "_write"):
+            with self.subTest(method=method):
+                cache = self.cache(version=method)
+                with patch.object(cache, method, side_effect=sqlite3.OperationalError("unavailable")), cache.execution():
+                    self.assertEqual(cache.compare(CONCISE, TESTS, project=PROJECT), expected)
+                self.assertGreater(cache.stats["errors"], 0)
+        with closing(sqlite3.connect(self.path)) as con, con:
+            before = con.execute("SELECT count(*) FROM evidence_relationships_v1").fetchone()[0]
+            con.execute(f"CREATE TRIGGER reject_batch BEFORE INSERT ON evidence_relationships_v1 "
+                        f"WHEN (SELECT count(*) FROM evidence_relationships_v1) > {before} "
+                        "BEGIN SELECT RAISE(ABORT, 'test failure'); END")
+        cache = self.cache()
+        with cache.execution():
+            self.assertEqual(cache.compare(CONCISE, TESTS, project=PROJECT), expected)
+            cache.compare(DETAILED, TESTS, project=PROJECT)
+        self.assertEqual(cache.stats["stores"], 0)
+        self.assertGreater(cache.stats["errors"], 0)
+        with closing(sqlite3.connect(self.path)) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM evidence_relationships_v1").fetchone()[0], before)
+
+    def test_independent_thread_scopes_do_not_share_connections_or_memos(self):
+        self.cache().compare(CONCISE, DETAILED, project=PROJECT)
+        cache = self.cache()
+        barrier = Barrier(2)
+        opened = []
+        original_open = cache._open
+        def track(*args, **kwargs):
+            connection = original_open(*args, **kwargs)
+            opened.append(connection)
+            return connection
+        def run():
+            with cache.execution():
+                first = cache.compare(CONCISE, DETAILED, project=PROJECT)
+                barrier.wait(timeout=10)
+                return first, cache.compare(CONCISE, DETAILED, project=PROJECT)
+        with patch.object(cache, "_open", side_effect=track), ThreadPoolExecutor(max_workers=2) as executor:
+            futures = [executor.submit(run) for _ in range(2)]
+            self.assertEqual([f.result(timeout=15) for f in futures], [("right_subsumes", "right_subsumes")] * 2)
+        self.assertEqual(len(opened), 2)
+        self.assertIsNot(opened[0], opened[1])
+        self.assertEqual((cache.stats["hits"], cache.stats["local_hits"]), (2, 2))
+
+    def test_execution_reuses_connections_and_batches_completed_misses(self):
+        a = self.cache()
+        pairs = [(CONCISE, bullet(f"Wrote integration test {i}.", str(i))) for i in range(8)]
+        expected = [policy.achievement_relationship(x["text"], y["text"]) for x, y in pairs]
+        with a.execution():
+            for _ in range(3):
+                self.assertEqual([a.compare(x, y, project=PROJECT) for x, y in pairs], expected)
+            self.assertFalse(self.path.exists())
+        self.assertEqual((a.stats["computations"], a.stats["local_hits"], a.stats["stores"]), (8, 16, 8))
+        self.assertEqual((a.stats["connections_opened"], a.stats["write_transactions"]), (1, 1))
+
+        warm = self.cache()
+        with warm.execution(), patch.object(policy, "achievement_relationship", side_effect=AssertionError):
+            for _ in range(3):
+                self.assertEqual([warm.compare(x, y, project=PROJECT) for x, y in pairs], expected)
+        self.assertEqual((warm.stats["persistent_lookups"], warm.stats["hits"], warm.stats["local_hits"]), (1, 8, 16))
+        self.assertEqual((warm.stats["connections_opened"], warm.stats["write_transactions"]), (1, 0))
+        self.assertEqual(warm.stats["persistent_prefetches"], 1)
+
+    def test_scope_discards_pending_on_exception_and_checks_cancel_on_local_hit(self):
+        cache = self.cache()
+        cancelled = Event()
+        with self.assertRaises(FitInterrupted), cache.execution():
+            self.assertEqual(cache.compare(CONCISE, DETAILED, project=PROJECT), "right_subsumes")
+            cancelled.set()
+            cache.compare(CONCISE, DETAILED, project=PROJECT,
+                          control=FitExecutionControl(cancel_requested=cancelled.is_set))
+        self.assertFalse(self.path.exists())
+        self.assertEqual(cache.stats["local_hits"], 0)
 
     def test_ordered_classifications_are_reused_after_restart(self):
         pairs = [(DETAILED, CONCISE), (CONCISE, DETAILED), (CONCISE, OBSTACLE), (TESTS, CONCISE)]

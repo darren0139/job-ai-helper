@@ -13,6 +13,7 @@ import inspect
 import sqlite3
 import tempfile
 import uuid
+from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
@@ -4579,12 +4580,13 @@ def run_phase9f_normal_fit(
 
                             evidence_pool = _normal_generation_evidence_pool(execution=execution)
                             evidence_cache = EvidenceIntelligenceCache.for_workspace(base_manager.DB_PATH)
-                            joint_settings["joint_source_pool"] = build_source_pool(
-                                base_path=source_path, base_sha256=artifact["sha256"],
-                                resume_profile=(prepared.get("baseline_report") or {}).get("resume_profile") or {},
-                                evidence_items=evidence_pool["rows"], evidence_cache=evidence_cache,
-                                control=fit_control,
-                            )
+                            with evidence_cache.execution() if evidence_cache is not None else nullcontext():
+                                joint_settings["joint_source_pool"] = build_source_pool(
+                                    base_path=source_path, base_sha256=artifact["sha256"],
+                                    resume_profile=(prepared.get("baseline_report") or {}).get("resume_profile") or {},
+                                    evidence_items=evidence_pool["rows"], evidence_cache=evidence_cache,
+                                    control=fit_control,
+                                )
                         except (OSError, ValueError, TypeError, KeyError, Phase9FFExecutionError) as exc:
                             source_pool_error = str(exc)
                     if native_render_cache is not None and joint_settings.get("joint_source_pool"):
@@ -4629,12 +4631,13 @@ def run_phase9f_normal_fit(
                             "render_requests": 0,
                         }
                     else:
-                        chosen_joint, joint_receipt = run_live_joint(
-                            source_projects=projects, incumbent_fit=fit_result,
-                            render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
-                            settings=joint_settings, effort=joint_effort, progress=joint_progress,
-                            restore_render=render_exact_slate,
-                        )
+                        with relationship_cache.execution() if relationship_cache is not None else nullcontext():
+                            chosen_joint, joint_receipt = run_live_joint(
+                                source_projects=projects, incumbent_fit=fit_result,
+                                render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
+                                settings=joint_settings, effort=joint_effort, progress=joint_progress,
+                                restore_render=render_exact_slate,
+                            )
                     if evidence_cache is not None:
                         joint_receipt["evidence_intelligence_cache"] = evidence_cache.receipt()
                         if relationship_cache is not None:
