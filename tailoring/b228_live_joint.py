@@ -115,7 +115,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             rendered[identity] = fit
             return deepcopy(fit)
         _progress(progress, 'Joint optimization: verifying the exact fitted incumbent')
-        shared = {"cancel_requested", "relationship_cache"}
+        shared = {"cancel_requested", "relationship_cache", "requirement_screening_cache"}
         search_settings = deepcopy({key: value for key, value in settings.items() if key not in shared})
         search_settings.update({key: settings[key] for key in shared if key in settings})
         if complete:

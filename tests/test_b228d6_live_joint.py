@@ -28,6 +28,22 @@ class LiveJoint(unittest.TestCase):
                               campaign=campaign or self.campaign,**kwargs)
     def test_adopt_exact_artifact_and_snapshot(self):
         fit,r=self.run_joint();self.assertEqual(fit,self.challenger);self.assertTrue(r['adopted']);self.assertEqual(self.base['fitting_input_fingerprint'],'base')
+
+    def test_campaign_uses_live_requirement_screening_cache_and_counters(self):
+        from tailoring.evidence_intelligence_cache import RequirementScreeningCache
+
+        cache = RequirementScreeningCache(path=self.root / "evidence.sqlite", profile="test", policy="test")
+
+        def campaign(**kwargs):
+            owner = kwargs["settings"]["requirement_screening_cache"]
+            self.assertIs(owner, cache)
+            with owner.execution():
+                owner.evaluate("requirement", "evidence", "text", True, "scorer", True,
+                               lambda: (False, None))
+            return {"status": "hold_incumbent"}
+
+        self.run_joint(campaign, settings={**self.settings, "requirement_screening_cache": cache})
+        self.assertEqual(cache.stats["stores"], 1)
     def test_adopted_candidate_gets_a_second_pass_with_requested_density(self):
         from unittest.mock import patch
 
