@@ -56,7 +56,7 @@ def validate_settings(settings):
 def load_settings(cache_path):
     try:
         return validate_settings(json.loads(settings_path(cache_path).read_text(encoding="utf-8")))
-    except FileNotFoundError:
+    except (FileNotFoundError, NotADirectoryError):
         return default_settings()
 
 
