@@ -50,10 +50,12 @@ class _Execution:
     def __init__(self, store):
         self.store = store
         self.thread = get_ident()
+        self.parent = _ACTIVE.get()
         self.local = OrderedDict()
         self.local_bytes = 0
         self.pending = []
         self.pending_bytes = 0
+        self.defer_flush = False
         self.accesses = OrderedDict()
         self.epoch = None
         self.epoch_read = False
@@ -102,6 +104,8 @@ class _Execution:
                              for key, _, policy, payload, digest, written in rows if policy == store.policy}
 
     def flush(self):
+        if self.defer_flush:
+            return
         if not (self.pending or self.accesses) or self.epoch is None:
             return
         batch, self.pending = self.pending, []
@@ -124,6 +128,10 @@ class _Execution:
                         self.snapshot[key] = payload, digest, written
         except (OSError, sqlite3.Error):
             self.store.stats["errors"] += 1
+
+    def flush_if_full(self):
+        if len(self.pending) >= _BATCH_SIZE or self.pending_bytes >= _WORKING_BYTES:
+            self.flush()
 
     def close(self):
         for connection in (self.reader, self.writer):
@@ -308,15 +316,19 @@ class _EvidenceStore:
         )""")
         con.execute(f"CREATE INDEX IF NOT EXISTS {self.index_prefix}_source_v1 ON {self.table} (profile, source)")
 
+    def _execution_state(self):
+        state = _ACTIVE.get()
+        while state is not None and (state.store is not self or state.thread != get_ident()):
+            state = state.parent
+        return state
+
     def _remember(self, row, evaluate, *, kind, source_identity, valid, control, source_in_row=False):
         def check():
             if control is not None:
                 control.check()
 
         check()
-        state = _ACTIVE.get()
-        if state is not None and (state.store is not self or state.thread != get_ident()):
-            state = None
+        state = self._execution_state()
         memo_key = None
         input_size = 0
         if state is not None:
@@ -430,8 +442,7 @@ class _EvidenceStore:
                     state.flush()
                 state.pending.append(entry)
                 state.pending_bytes += size
-                if len(state.pending) >= _BATCH_SIZE or state.pending_bytes >= _WORKING_BYTES:
-                    state.flush()
+                state.flush_if_full()
             remember_local(result, size)
         except (OSError, sqlite3.Error, ValueError, TypeError, OverflowError):
             self.stats["errors"] += 1

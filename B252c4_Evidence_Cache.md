@@ -1,6 +1,6 @@
 # Evidence Intelligence retention and maintenance
 
-Evidence Intelligence stores deterministic results in its own tables in the workspace's existing local cache SQLite file. The project recognition, achievement relationship, and requirement screening layers use exact identities and have no time-based expiry. Requirement screening still requires `JOB_AI_HELPER_REQUIREMENT_SCREENING_CACHE=1`.
+Evidence Intelligence stores deterministic results in its own tables in the workspace's existing local cache SQLite file. Its layers use exact identities and have no time-based expiry. Requirement screening requires `JOB_AI_HELPER_REQUIREMENT_SCREENING_CACHE=1`. Optimizer candidate keyword evidence requires `JOB_AI_HELPER_CANDIDATE_KEYWORD_CACHE=1`.
 
 ## Local capacity settings
 
@@ -23,8 +23,11 @@ Save settings beside the cache SQLite file with the suffix `.evidence.json`. The
 | `evidence_intelligence_v1` | 32 MiB | 8,192 | 256 KiB | 256 KiB |
 | `evidence_relationships_v1` | 2 MiB | 65,536 | 64 B | 64 KiB |
 | `requirement_screening_v1` | 8 MiB | 32,768 | 4 KiB | 16 KiB |
+| `optimizer_candidate_keyword_v1` | 8 MiB | 2,048 | 128 KiB | 512 KiB |
 
 The default overall budget is 36 MiB of logical payload. Recognition stores structured candidates and receives the largest budget. Relationship labels fit in 64 bytes, including JSON encoding. Screening stores a label and reason and retains the 4 KiB result safeguard. Entry limits account for SQLite row and index overhead even when results are short.
+
+The candidate layer stores the deterministic keyword evidence report for an exact fitted DOCX. It may contain résumé evidence wording and should stay in local cache storage. The verifier still reads the current DOCX, computes scores, checks lineage and uniqueness, and determines readiness. Layout, renderer, search checkpoints, and approval receipts have their own authorities.
 
 The per-layer JSON keys are `payload_bytes`, `entries`, `item_bytes`, and `input_bytes`. All values must be positive integers. `tailoring.evidence_cache_lifecycle` provides `default_settings()`, `load_settings(cache_path)`, and atomic `save_settings(cache_path, settings)` for local tooling. New cache objects load the settings on construction. Invalid configuration disables workspace Evidence Intelligence reuse until the file is corrected.
 

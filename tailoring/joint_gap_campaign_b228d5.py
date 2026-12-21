@@ -356,7 +356,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if complete:
             receipt['native_verifications'] += 1
         control.check()
-        v=verify(f);s=_score_receipt(v)
+        v = verify(f, control=control) if settings.get("joint_controlled_verify") else verify(f)
+        s = _score_receipt(v)
         control.check()
         uniqueness = v.get('b249d_uniqueness') or {}
         if f is not incumbent_fit:

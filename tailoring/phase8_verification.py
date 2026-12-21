@@ -782,6 +782,9 @@ def build_phase8_verification(
     baseline_report: dict[str, Any],
     generation_state: dict[str, Any],
     raw_jd_text: str,
+    candidate_keyword_cache=None,
+    selected_base_sha=None,
+    control=None,
 ) -> dict[str, Any]:
     """Verify one fitted generation without making any model/API call."""
     stored_before = baseline_report.get("stable_analysis")
@@ -871,6 +874,13 @@ def build_phase8_verification(
         scoring_kwargs = {}
         if exact_reference_context:
             scoring_kwargs["canonical_requirements"] = scoring_report["stable_analysis"]["canonical_requirements"]
+        if candidate_keyword_cache is not None and selected_base_sha:
+            def match_candidate(compute, inputs):
+                return candidate_keyword_cache.match(
+                    compute, inputs, base_sha=selected_base_sha, docx_sha=final_digest,
+                    jd_text=canonical_jd_text, control=control)
+
+            scoring_kwargs["keyword_matcher"] = match_candidate
         final_document = analyze_actual_resume_against_jd(resume_text=final_resume_text,
             jd_text=canonical_jd_text, jd_profile=scoring_report.get('jd_profile') or {},
             resume_profile=parity_profile(exact_reference_context, final_profile), **scoring_kwargs)

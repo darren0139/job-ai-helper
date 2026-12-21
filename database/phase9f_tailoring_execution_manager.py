@@ -3585,7 +3585,7 @@ def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
     from tailoring.performance_b238_b241 import ExactVerificationMemo
     memo = ExactVerificationMemo()
 
-    def verify(fit):
+    def verify(fit, *, candidate_keyword_cache=None, control=None):
         nonlocal baseline, contract
         if baseline is None:
             resolved = _prepare_frozen_phase8_context(execution)["baseline_report"]
@@ -3598,19 +3598,31 @@ def _normal_fit_verifier(*, execution, artifact, target, projects, skills):
                 )
             baseline = resolved
         generation = {**target, "projects": projects, "skills": skills, "fit_result": fit}
-        return memo.verify(baseline, contract, artifact, generation,
-            lambda: _verify_fit_against_frozen_source(
-                baseline=baseline, contract=contract, artifact=artifact, generation=generation))
+        def compute():
+            cache_options = {}
+            if candidate_keyword_cache is not None:
+                cache_options = {"candidate_keyword_cache": candidate_keyword_cache, "control": control}
+            result = _verify_fit_against_frozen_source(
+                baseline=baseline, contract=contract, artifact=artifact, generation=generation, **cache_options)
+            if control is not None:
+                control.check()
+            return result
+
+        return memo.verify(baseline, contract, artifact, generation, compute)
 
     verify.b238_stats = memo.stats
     return verify
 
 
-def _verify_fit_against_frozen_source(*, baseline, contract, artifact, generation):
+def _verify_fit_against_frozen_source(*, baseline, contract, artifact, generation,
+                                      candidate_keyword_cache=None, control=None):
     raw_jd = str(baseline.get("raw_jd_text") or "")
+    cache_options = {}
+    if candidate_keyword_cache is not None:
+        cache_options = {"candidate_keyword_cache": candidate_keyword_cache,
+                         "selected_base_sha": artifact.get("sha256"), "control": control}
     verification = build_phase8_verification(
-        baseline_report=baseline, generation_state=generation, raw_jd_text=raw_jd,
-    )
+        baseline_report=baseline, generation_state=generation, raw_jd_text=raw_jd, **cache_options)
     if contract is not None:
         verification["starting_document_contract"] = deepcopy(contract)
         verification["verification_mode"] = "selected_base_docx_vs_final_docx"
@@ -4535,17 +4547,27 @@ def run_phase9f_normal_fit(
                     except Exception as audit_error:
                         fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
                     joint_jd = ""
-                    def _b228_live_verify(candidate):
+                    from tailoring.optimizer_candidate_keyword_cache import CandidateKeywordCache
+                    candidate_keyword_cache = CandidateKeywordCache.for_workspace(base_manager.DB_PATH)
+
+                    def _b228_live_verify(candidate, *, control=None):
                         from tailoring.phase8_auto_verification import phase8_verification_is_current
 
                         nonlocal joint_jd
-                        verification, joint_jd = verify_normal_fit(candidate)
-                        simulated = {**target, "projects": projects, "skills": skills, "fit_result": candidate}
-                        if (candidate.get("generation_id") != target["generation_id"]
-                                or verification.get("generation_id") != target["generation_id"]
-                                or verification.get("application_id") != target["application_id"]
-                                or not phase8_verification_is_current(verification, simulated)):
-                            raise ValueError("live_phase8_document_identity_failed")
+                        with candidate_keyword_cache.trial() if candidate_keyword_cache is not None else nullcontext():
+                            if candidate_keyword_cache is None:
+                                verification, joint_jd = verify_normal_fit(candidate)
+                            else:
+                                verification, joint_jd = verify_normal_fit(
+                                    candidate, candidate_keyword_cache=candidate_keyword_cache, control=control)
+                            simulated = {**target, "projects": projects, "skills": skills, "fit_result": candidate}
+                            if (candidate.get("generation_id") != target["generation_id"]
+                                    or verification.get("generation_id") != target["generation_id"]
+                                    or verification.get("application_id") != target["application_id"]
+                                    or not phase8_verification_is_current(verification, simulated)):
+                                raise ValueError("live_phase8_document_identity_failed")
+                            if control is not None:
+                                control.check()
                         return verification
                     def _b228_live_bonus(verification, candidate):
                         return phase8_native_bonus(verification,
@@ -4557,6 +4579,8 @@ def run_phase9f_normal_fit(
                     fit_control.check()
                     joint_settings = {**fitter_payload, **canonical_fit, "cancel_requested": cancel_requested,
                                       "joint_controlled_render": True}
+                    if candidate_keyword_cache is not None:
+                        joint_settings["joint_controlled_verify"] = True
                     # No layout-and-content exchange may implicitly override Auto.
                     joint_settings["project_header_layout"] = prepared_input.active_project_header_layout
                     if accepted_manual_wording:
@@ -4634,7 +4658,8 @@ def run_phase9f_normal_fit(
                             "render_requests": 0,
                         }
                     else:
-                        with relationship_cache.execution() if relationship_cache is not None else nullcontext():
+                        with (relationship_cache.execution() if relationship_cache is not None else nullcontext(),
+                              candidate_keyword_cache.execution() if candidate_keyword_cache is not None else nullcontext()):
                             chosen_joint, joint_receipt = run_live_joint(
                                 source_projects=projects, incumbent_fit=fit_result,
                                 render=render_exact_slate, verify=_b228_live_verify, bonus=_b228_live_bonus,
@@ -4647,6 +4672,8 @@ def run_phase9f_normal_fit(
                             joint_receipt["evidence_intelligence_cache"]["relationships"] = relationship_cache.receipt()
                         if requirement_cache is not None:
                             joint_receipt["evidence_intelligence_cache"]["requirement_screening"] = requirement_cache.receipt()
+                    if candidate_keyword_cache is not None:
+                        joint_receipt.setdefault("evidence_intelligence_cache", {})["candidate_keyword"] = candidate_keyword_cache.receipt()
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])

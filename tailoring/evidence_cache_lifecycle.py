@@ -19,6 +19,7 @@ DEFAULTS = {
     "evidence_intelligence_v1": LayerLimits(32 * MIB, 8192, 256 * 1024, 256 * 1024),
     "evidence_relationships_v1": LayerLimits(2 * MIB, 65536, 64, 64 * 1024),
     "requirement_screening_v1": LayerLimits(8 * MIB, 32768, 4096, 16 * 1024),
+    "optimizer_candidate_keyword_v1": LayerLimits(8 * MIB, 2048, 128 * 1024, 512 * 1024),
 }
 DEFAULT_TOTAL_BYTES = 36 * MIB
 META = "evidence_cache_maintenance_v1"
