@@ -142,9 +142,8 @@ class GenerationViewReadsTests(unittest.TestCase):
 
 class InstalledStreamlitGenerationViewTests(unittest.TestCase):
     def test_full_workspace_navigation_and_fragment_reads(self):
-        from streamlit.runtime.fragment import MemoryFragmentStorage
-        from streamlit.runtime.scriptrunner import RerunData
-        from streamlit.testing.v1 import AppTest, local_script_runner
+        from streamlit.testing.v1 import AppTest
+        from tests.streamlit_interactions import fragment_interactions
 
         directory = Path(self.enterContext(isolated_test_directory()))
         self.enterContext(patch.object(storage, "DB_PATH", directory / "generations.sqlite"))
@@ -180,8 +179,7 @@ def generation_panel():
 
 generation_panel()
 """
-        fragments = MemoryFragmentStorage()
-        with (patch.object(local_script_runner, "MemoryFragmentStorage", return_value=fragments),
+        with (fragment_interactions() as run_fragment,
               patch.object(views, "list_tailoring_generation_summaries",
                            wraps=control.list_tailoring_generation_summaries) as projected,
               patch.object(control, "list_tailoring_generations", wraps=control.list_tailoring_generations) as full):
@@ -207,11 +205,8 @@ generation_panel()
             self.assertEqual(projected.call_count, 2)
 
             control.archive_tailoring_generation(2, "draft-2")
-            fragment_id, = fragments._fragments
             app.checkbox[0].check()
-            with patch.object(local_script_runner, "RerunData", side_effect=lambda **kwargs: RerunData(
-                              fragment_id_queue=[fragment_id], **kwargs)):
-                app.run(timeout=45)
+            run_fragment(app)
             self.assertFalse(app.exception)
             self.assertEqual(app.session_state["full_runs"], 8)
             self.assertEqual(app.markdown[0].value, "archived")

@@ -478,34 +478,30 @@ class ManagementTests(unittest.TestCase):
         self.assertEqual(CacheManagement(self.profile, self.root / "missing.sqlite").availability()["storage"], "missing")
 
     def test_contextual_cache_fragment_does_not_rerun_application_script(self):
-        from streamlit.runtime.fragment import MemoryFragmentStorage
-        from streamlit.runtime.scriptrunner import RerunData
-        from streamlit.testing.v1 import AppTest, local_script_runner
+        from streamlit.testing.v1 import AppTest
+        from tests.streamlit_interactions import fragment_interactions
 
-        fragments = MemoryFragmentStorage()
         script = (
             "import streamlit as st\n"
             "from tailoring.evidence_cache_management_ui import render_application_cache\n"
             "st.session_state['app_runs'] = st.session_state.get('app_runs', 0) + 1\n"
             f"render_application_cache(st, 1, {{'generation_id': 'test'}}, {str(self.db)!r})\n"
         )
-        with (patch.object(local_script_runner, "MemoryFragmentStorage", return_value=fragments),
+        with (fragment_interactions() as run_fragment,
               patch.object(CacheManagement, "for_workspace", return_value=self.manager)):
             app = AppTest.from_string(script).run(timeout=45)
             run_with_cache_panel(app)
             self.assertEqual(app.session_state["app_runs"], 2)
-            fragment_id, = fragments._fragments
             app.checkbox(key="app_cache_1_test_inspect").check()
-            with patch.object(local_script_runner, "RerunData", side_effect=lambda **kwargs: RerunData(
-                              fragment_id_queue=[fragment_id], **kwargs)):
-                run_with_cache_panel(app)
-                self.assertTrue(any(metric.label == "Exact saved JD entries" for metric in app.metric))
-                scope = next(item for item in app.button_group if item.key == "app_cache_1_test_scope")
-                scope.set_value("Shared profile evidence")
-                run_with_cache_panel(app)
-                self.assertTrue(any("shared profile evidence" in item.value for item in app.caption))
-                run_with_cache_panel(app, opened=False)
-                self.assertFalse(app.metric)
+            run_fragment(app)
+            self.assertTrue(any(metric.label == "Exact saved JD entries" for metric in app.metric))
+            scope = next(item for item in app.button_group if item.key == "app_cache_1_test_scope")
+            scope.set_value("Shared profile evidence")
+            run_fragment(app)
+            self.assertTrue(any("shared profile evidence" in item.value for item in app.caption))
+            panel = next(item for item in app.expander if item.label == "Cache & Evidence Intelligence")
+            run_fragment(app, block=panel, widget=app.checkbox(key="app_cache_1_test_inspect"))
+            self.assertFalse(app.metric)
             self.assertFalse(app.exception)
             self.assertEqual(app.session_state["app_runs"], 2)
 
@@ -536,6 +532,7 @@ class ManagementTests(unittest.TestCase):
 
     def test_view_tabs_restore_per_application_and_fall_back_when_unavailable(self):
         from streamlit.testing.v1 import AppTest
+        from tests.streamlit_interactions import select_stateful_tab
 
         app = AppTest.from_string(
             "import streamlit as st\n"
@@ -552,10 +549,7 @@ class ManagementTests(unittest.TestCase):
         ).run(timeout=45)
         self.assertFalse(app.exception)
         self.assertEqual([item.value for item in app.caption], ["Final"])
-        state = app._tree.get_widget_states()
-        widget_id = app.session_state._state._key_id_mapper.get_id_from_key("preview_1")
-        state.widgets.add(id=widget_id, string_value="Base")
-        app._run(state, timeout=45)
+        select_stateful_tab(app, "Base")
         self.assertEqual([item.value for item in app.caption], ["Base"])
         app.radio[0].set_value(2).run(timeout=45)
         self.assertEqual([item.value for item in app.caption], ["Final"])
