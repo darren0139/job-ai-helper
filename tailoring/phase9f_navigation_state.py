@@ -6,9 +6,65 @@ Consumers must still validate current input/ranking/source fingerprints.
 from __future__ import annotations
 
 from typing import Any, Callable
+from pathlib import Path
 
 STATE_KEY = "phase9f_navigation_preferences"
 MAX_PREFERENCES = 64
+WORKSPACE_KEY = "_phase9f_navigation_workspace"
+
+
+def workspace_identity(database):
+    path = Path(database).resolve()
+    try:
+        stat = path.stat()
+        return str(path), stat.st_dev, stat.st_ino
+    except OSError:
+        return str(path), None, None
+
+
+def bind_workspace_view(state, database):
+    identity = workspace_identity(database)
+    previous = state.get(WORKSPACE_KEY)
+    state[WORKSPACE_KEY] = identity
+    if previous is not None and previous != identity:
+        state.pop(STATE_KEY, None)
+        for key in list(state):
+            if key.startswith(("phase8_inspection_", "phase8_generation_", "app_cache_", "cache_entries_")):
+                state.pop(key, None)
+        return True
+    return False
+
+
+def application_view(state, application_id, *, workspace=None):
+    """Return the saved display settings for an application, separate from widget state."""
+    preferences = state.setdefault(STATE_KEY, {})
+    identity = workspace if workspace is not None else state.get(WORKSPACE_KEY)
+    key = f"_application_view:{identity!r}:{application_id}"
+    record = preferences.pop(key, {"value": {}})
+    preferences[key] = record
+    while len(preferences) > MAX_PREFERENCES:
+        preferences.pop(next(iter(preferences)))
+    return record["value"]
+
+
+def view_expander(st, application_id, label, *, key, preference, workspace=None):
+    view = application_view(st.session_state, application_id, workspace=workspace)
+    panel = st.expander(label, key=key, expanded=view.get(preference, False), on_change="rerun")
+    if panel.open and not view.get(preference) and preference in ("cache_summary", "score_results", "verification_results"):
+        view["last_section"] = "fitting-and-saved-results"
+    view[preference] = bool(panel.open)
+    return panel
+
+
+def view_tabs(st, application_id, labels, *, key, preference):
+    view = application_view(st.session_state, application_id)
+    selected = view.get(preference)
+    tabs = st.tabs(labels, default=selected if selected in labels else labels[0],
+                   key=key, on_change="rerun")
+    view[preference] = next((label for label, tab in zip(labels, tabs) if tab.open), labels[0])
+    if selected is not None and selected != view[preference]:
+        view["last_section"] = "fitting-and-saved-results"
+    return tabs
 
 
 def _remember(state: Any, key: str, scope: str, identity: Callable | None) -> None:

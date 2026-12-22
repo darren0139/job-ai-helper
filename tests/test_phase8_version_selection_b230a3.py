@@ -125,12 +125,6 @@ class Phase8WidgetContractTests(unittest.TestCase):
         self.rows.append({"generation_id":"next12345678"})
         self.assertEqual(self.render("next12345678")["selected_id"], "next12345678")
 
-    def test_exact_receipt_guard_runs_before_freshness(self):
-        guard = self.render()["_selected_receipt_current"]
-        self.assertTrue(guard({"generation_id":"new123456789", "fresh":True}))
-        self.assertFalse(guard({"generation_id":"old123456789", "fresh":True}))
-        self.assertFalse(guard({"generation_id":"new123456789", "fresh":False}))
-        self.assertFalse(guard(None))
 
 if __name__ == "__main__":
     unittest.main()

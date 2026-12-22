@@ -105,10 +105,16 @@ def saved_panel_harness():
 
 
 class AggregateTests(TestCase):
-    def test_saved_panel_opens_on_first_render(self):
+    def test_saved_panel_loads_only_after_opening(self):
         at = AppTest.from_function(saved_panel_harness).run()
         self.assertFalse(at.exception)
-        self.assertTrue(at.expander[0].proto.expanded)
+        panel = at.expander[0]
+        self.assertFalse(panel.proto.expanded)
+        self.assertFalse(at.info)
+        state = at._tree.get_widget_states()
+        state.widgets.add(id=panel.proto.id, bool_value=True)
+        at._run(state)
+        self.assertFalse(at.exception)
         self.assertEqual(at.info[0].value, 'The selected application has no matching saved fitting generation.')
 
     def test_historical_panel_reuses_only_the_saved_fit_for_the_same_decision(self):
@@ -129,8 +135,10 @@ class AggregateTests(TestCase):
               patch('tailoring.phase9f_base_final_aggregate_ui.render_saved_comparison') as render):
             st = Mock()
             render_historical_comparison(st, **args)
-            owner.assert_called_once_with(158, generation_id=GID)
+            owner.assert_not_called()
             self.assertIs(render.call_args.kwargs['generation'], valid)
+            self.assertEqual(render.call_args.kwargs['generation_id'], GID)
+            self.assertTrue(render.call_args.kwargs['load_execution'])
             self.assertIsNone(render.call_args.kwargs['native_score'])
             render.reset_mock()
             render_historical_comparison(st, **{**args, 'decision': {'decision_fingerprint': 'other'}})

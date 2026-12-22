@@ -4004,6 +4004,7 @@ def run_phase9f_normal_fit(
     fit_settings: dict[str, Any] | None = None,
     joint_progress: Callable[[str], None] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
+    bypass_evidence_cache: bool = False,
 ) -> dict[str, Any]:
     """Fit one completed normal F generation without rerunning paid stages."""
     from tailoring.fit_execution_control import FitExecutionControl
@@ -4548,7 +4549,8 @@ def run_phase9f_normal_fit(
                         fit_result["portfolio_quality_b1_final_audit"] = {"status": "HOLD_DOCX_AUDIT_EXCEPTION", "reason": type(audit_error).__name__}
                     joint_jd = ""
                     from tailoring.optimizer_candidate_keyword_cache import CandidateKeywordCache
-                    candidate_keyword_cache = CandidateKeywordCache.for_workspace(base_manager.DB_PATH)
+                    candidate_keyword_cache = (None if bypass_evidence_cache
+                                               else CandidateKeywordCache.for_workspace(base_manager.DB_PATH))
 
                     def _b228_live_verify(candidate, *, control=None):
                         from tailoring.phase8_auto_verification import phase8_verification_is_current
@@ -4587,6 +4589,7 @@ def run_phase9f_normal_fit(
                         joint_settings["lock_projects"] = True
                     source_pool_error = None
                     evidence_cache = None
+                    attempted_evidence_cache = False
                     complete_search = joint_settings.get("joint_screening_mode") == "complete"
                     if ((complete_search or joint_settings["page_density_mode"] != "none")
                             and not joint_settings.get("lock_projects") and not joint_settings.get("lock_skills")
@@ -4603,7 +4606,9 @@ def run_phase9f_normal_fit(
                             from tailoring.evidence_intelligence_cache import EvidenceIntelligenceCache
 
                             evidence_pool = _normal_generation_evidence_pool(execution=execution)
-                            evidence_cache = EvidenceIntelligenceCache.for_workspace(base_manager.DB_PATH)
+                            if not bypass_evidence_cache:
+                                attempted_evidence_cache = True
+                                evidence_cache = EvidenceIntelligenceCache.for_workspace(base_manager.DB_PATH)
                             with evidence_cache.execution() if evidence_cache is not None else nullcontext():
                                 joint_settings["joint_source_pool"] = build_source_pool(
                                     base_path=source_path, base_sha256=artifact["sha256"],
@@ -4651,6 +4656,11 @@ def run_phase9f_normal_fit(
                     requirement_cache = evidence_cache.requirement_screening() if evidence_cache is not None else None
                     if requirement_cache is not None:
                         joint_settings["requirement_screening_cache"] = requirement_cache
+                        from tailoring.document_grounded_analysis import text_fingerprint
+
+                        cache_jd = str((prepared.get("baseline_report") or {}).get("raw_jd_text") or "")
+                        if cache_jd:
+                            joint_settings["evidence_cache_jd_sha256"] = text_fingerprint(cache_jd)
                     if complete_search and source_pool_error is not None:
                         chosen_joint, joint_receipt = fit_result, {
                             "effort": joint_effort, "status": "hold_incumbent", "adopted": False,
@@ -4674,6 +4684,27 @@ def run_phase9f_normal_fit(
                             joint_receipt["evidence_intelligence_cache"]["requirement_screening"] = requirement_cache.receipt()
                     if candidate_keyword_cache is not None:
                         joint_receipt.setdefault("evidence_intelligence_cache", {})["candidate_keyword"] = candidate_keyword_cache.receipt()
+                    from tailoring.evidence_cache_lifecycle import workspace_enabled
+
+                    if bypass_evidence_cache:
+                        cache_mode = "bypassed_for_execution"
+                    elif not workspace_enabled():
+                        cache_mode = "disabled_by_workspace"
+                    elif evidence_cache is not None or candidate_keyword_cache is not None:
+                        cache_mode = "available"
+                    elif attempted_evidence_cache:
+                        cache_mode = "storage_or_configuration_unavailable"
+                        from resume_builder.native_render_cache_b230 import CACHE_PATH
+                        from tailoring.evidence_cache_lifecycle import load_settings
+
+                        try:
+                            if not workspace_enabled(load_settings(CACHE_PATH)):
+                                cache_mode = "disabled_by_workspace"
+                        except (OSError, ValueError):
+                            pass
+                    else:
+                        cache_mode = "outside_evidence_cache_scope"
+                    joint_receipt["evidence_cache_mode"] = cache_mode
                     if joint_receipt.get("adopted"):
                         fitting_input_snapshot = deepcopy(chosen_joint["fitting_input_snapshot"])
                         fitting_input_fingerprint = str(chosen_joint["fitting_input_fingerprint"])
@@ -4752,6 +4783,8 @@ def run_phase9f_normal_fit(
     finally:
         end_render_cache(native_render_cache_token)
         temporary.cleanup()
+    if bypass_evidence_cache:
+        fit_result["evidence_cache_mode"] = "bypassed_for_execution"
     if native_render_cache is not None:
         fit_result["b230_native_render_cache"] = native_render_cache.receipt()
         _cache_stats = fit_result["b230_native_render_cache"]

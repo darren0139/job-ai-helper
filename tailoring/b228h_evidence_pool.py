@@ -161,19 +161,22 @@ def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, cont
     cache_before = native_hint.cache_info()
 
     @native_hint_memo
-    def persistent_hint(rid, evidence_key, text, experience):
+    def persistent_hint(rid, evidence_key, text, experience, base_sha256, project_label, record_id):
         args = serialized_rows[rid], text, experience, DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE
         return cache.evaluate(persist_rows[rid], evidence_key, text, experience,
                               DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE,
-                              lambda: evaluate_native_hint(*args), control=control)
+                              lambda: evaluate_native_hint(*args), control=control,
+                              jd_sha256=settings.get("evidence_cache_jd_sha256"),
+                              base_sha256=base_sha256, label=project_label, record_id=record_id)
 
-    def potential(text, signals, *, experience, evidence_key=None):
+    def potential(text, signals, *, experience, evidence_key=None, base_sha256=None, project_label=None, record_id=None):
         hits = {}
         for rid, row in normal_rows.items():
             check()
             if rid in serialized_rows:
                 if evidence_key is not None and rid in persist_rows:
-                    recognized, hint = persistent_hint(rid, evidence_key, text, experience)
+                    recognized, hint = persistent_hint(
+                        rid, evidence_key, text, experience, base_sha256, project_label, record_id)
                 else:
                     recognized, hint = native_hint(serialized_rows[rid], text, experience,
                                                    DEFAULT_NATIVE_SCORER, NATIVE_POLICY_ACTIVE)
@@ -270,6 +273,7 @@ def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, cont
                                       original.get("requirement_matches", []) if original else [])
             signals = {hit["requirement_id"]: "direct" for hit in _gap_hits(text, meta, normal_rows.values())}
             evidence_key = None
+            record_id = None
             if (persist_rows and len(text) >= _MIN_PERSISTENT_BULLET_CHARS
                     and not project_lock and reason != "user_excluded"
                     and ("library" not in item["sources"] or library_owners)):
@@ -281,9 +285,14 @@ def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, cont
                     evidence_key = sha256(json_bytes([
                         title, item, owners, pool.get("base_sha256") if "base" in item["sources"] else None,
                     ])).hexdigest()
+                    # Record only a single exact Library dependency included in the key.
+                    if owners[1] and len(owners[1]) == 1 and type(owners[1][0].get("id")) is int:
+                        record_id = str(owners[1][0]["id"])
                 except (TypeError, ValueError, OverflowError):
                     pass
-            hits = potential(text, signals, experience=True, evidence_key=evidence_key)
+            hits = potential(text, signals, experience=True, evidence_key=evidence_key,
+                             base_sha256=pool.get("base_sha256") if "base" in item["sources"] else None,
+                             project_label=title[:256], record_id=record_id)
             info["hits"].extend(hit for hit in hits if hit not in info["hits"])
             admission = reason if reason not in {"retained_project", "eligible_substitution"} else (
                 "already_visible" if clean(text).casefold() in present_bullets else "eligible")

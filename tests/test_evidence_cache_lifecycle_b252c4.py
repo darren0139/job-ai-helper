@@ -21,6 +21,44 @@ class EvidenceLifecycleTests(unittest.TestCase):
     def relationship(self, profile="one", policy="v1"):
         return EvidenceRelationshipCache(path=self.path, profile=profile, policy=policy)
 
+    def test_production_defaults_legacy_opt_outs_and_global_toggle(self):
+        from resume_builder.native_render_cache_b230 import begin_render_cache, end_render_cache
+        from tailoring.optimizer_candidate_keyword_cache import CandidateKeywordCache
+
+        workspace = self.path.with_name("workspace.sqlite")
+        with closing(sqlite3.connect(workspace)) as con:
+            con.execute("CREATE TABLE fixture(id INTEGER)")
+        with (patch.dict("os.environ", {}, clear=True),
+              patch("tailoring.evidence_intelligence_cache.CACHE_PATH", self.path)):
+            owner = EvidenceIntelligenceCache.for_workspace(workspace)
+            self.assertTrue(lifecycle.enabled(owner.settings, owner.table))
+            self.assertIsNotNone(owner.relationships())
+            self.assertIsNone(owner.requirement_screening())
+            self.assertIsNotNone(CandidateKeywordCache.for_workspace(workspace))
+            native, token = begin_render_cache(1, path=self.path)
+            end_render_cache(token)
+            self.assertTrue(native.pdf_enabled and native.layout_enabled)
+
+            candidate = CandidateKeywordCache.for_workspace(workspace)
+            payload = {"present": [], "missing": []}
+            self.assertEqual(candidate.match(lambda **_: payload, {}, base_sha="base",
+                                             docx_sha="docx", jd_text="JD"), payload)
+            before = candidate.inspect()["entry_count"]
+            lifecycle.save_settings(self.path, {"enabled": {CandidateKeywordCache.table: False, "layout_cache": False}})
+            self.assertIsNone(CandidateKeywordCache.for_workspace(workspace))
+            native, token = begin_render_cache(1, path=self.path)
+            end_render_cache(token)
+            self.assertTrue(native.pdf_enabled)
+            self.assertFalse(native.layout_enabled)
+            with patch.dict("os.environ", {"JOB_AI_HELPER_CANDIDATE_KEYWORD_CACHE": "1"}):
+                self.assertIsNotNone(CandidateKeywordCache.for_workspace(workspace))
+                lifecycle.save_settings(self.path, {"persistent_enabled": False})
+                self.assertIsNone(CandidateKeywordCache.for_workspace(workspace))
+                native, token = begin_render_cache(1, path=self.path)
+                end_render_cache(token)
+                self.assertIsNone(native)
+            self.assertEqual(candidate.inspect()["entry_count"], before)
+
     def test_persistent_settings_are_validated_and_loaded_by_new_stores(self):
         saved = lifecycle.save_settings(self.path, {"layers": {EvidenceRelationshipCache.table: {"entries": 3}}})
         self.assertEqual(self.relationship().limits.entries, 3)

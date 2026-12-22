@@ -3,8 +3,7 @@ from contextlib import contextmanager
 from functools import lru_cache
 import hashlib
 import json
-import os
-
+from tailoring import evidence_cache_lifecycle as lifecycle
 from tailoring.evidence_intelligence_cache import EvidenceIntelligenceCache, _EvidenceStore, _policy_fingerprint
 
 
@@ -32,10 +31,8 @@ class CandidateKeywordCache(_EvidenceStore):
 
     @classmethod
     def for_workspace(cls, database_path):
-        if os.environ.get("JOB_AI_HELPER_CANDIDATE_KEYWORD_CACHE") != "1":
-            return None
         owner = EvidenceIntelligenceCache.for_workspace(database_path)
-        if owner is None:
+        if owner is None or not lifecycle.enabled(owner.settings, cls.table):
             return None
         try:
             return cls(profile=owner.profile, policy=candidate_keyword_policy(),
@@ -64,7 +61,9 @@ class CandidateKeywordCache(_EvidenceStore):
         digest = hashlib.sha256(encoded).hexdigest()
         return self._remember(
             [base_sha, docx_sha, digest], lambda: compute(**inputs), kind="candidate_keyword",
-            source_identity=docx_sha, source_in_row=True, valid=self._valid, control=control)
+            source_identity=docx_sha, source_in_row=True, valid=self._valid, control=control,
+            metadata={"jd_sha256": hashlib.sha256(jd_text.encode("utf-8")).hexdigest(),
+                      "base_sha256": base_sha})
 
     @contextmanager
     def trial(self):

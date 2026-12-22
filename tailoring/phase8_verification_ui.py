@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from tailoring.ui_timing import timed_ui_call
+from tailoring.phase9f_navigation_state import view_tabs
 from tailoring.phase8_row_ui import render_phase8_rows
 from tailoring.phase8_version_selection_b230a3 import (
     selection_state, record_selection, return_to_preferred,
@@ -15,6 +17,7 @@ from tailoring.phase8_version_selection_b230a3 import (
 
 from database.tailoring_generation_control import (
     get_application_generation_control,
+    get_tailoring_generation,
     is_phase9f_normal_generation_approvable,
     list_tailoring_generations,
 )
@@ -27,10 +30,8 @@ from tailoring.tailoring_generation_fingerprint import (
 )
 from tailoring.phase8_verification import (
     build_phase8_verification,
-    refresh_phase8_readiness,
 )
 from tailoring.phase8_auto_verification import (
-    phase8_verification_is_current,
     phase8_verification_refresh_reason,
 )
 from tailoring.phase8_score_explainability_ui import (
@@ -103,7 +104,8 @@ def _render_document_comparison(analysis, label):
             st.json(analysis)
 
 
-def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initial", native_bonus=None) -> None:
+def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initial", native_bonus=None,
+                         application_id=None) -> None:
     if result.get('document_analysis'):
         selected_only = (result.get('starting_document_contract') or {}).get('mode') == 'selected_base_docx_only'
         st.markdown('### Step 6 — Final Résumé Analysis / Phase8')
@@ -166,12 +168,17 @@ def _render_job_match_ab(result: dict[str, Any], *, baseline_mode: str = "initia
         "Both views use the same JD, scorer, taxonomy, and technology registry. "
         "Requirements are joined by stable requirement ID."
     )
-    initial_tab, tailored_tab, comparison_tab = st.tabs(
+    labels = (
         ["Selected Base Job Match", "Tailored Job Match", "Selected Base vs Tailored"]
         if selected_base_mode else
         ["Initial Résumé Analysis", "Tailored Résumé Analysis", "Initial vs Tailored"]
         if result.get('document_analysis') else
         ["Saved Baseline Job Match", "Tailored Job Match", "Saved Baseline vs Tailored"]
+    )
+    initial_tab, tailored_tab, comparison_tab = (
+        st.tabs(labels) if application_id is None else
+        view_tabs(st, application_id, labels, key=f"phase8_score_tabs_{application_id}",
+                  preference=f"phase8_score_tab_{baseline_mode}")
     )
     with initial_tab:
         counts = initial.get("match_counts") or {}
@@ -429,7 +436,7 @@ def _phase8_score_banner(result: dict[str, Any]) -> tuple[str, str]:
         )
     return "warning", message or "Phase 8 evidence requires review before approval."
 
-def _render_result(result: dict[str, Any], *, native_bonus=None) -> None:
+def _render_result(result: dict[str, Any], *, native_bonus=None, application_id=None) -> None:
     from tailoring.phase9f_explainer_stage_v2_1 import phase8_baseline_mode
     baseline_mode = phase8_baseline_mode(result)
     comparison = result.get("comparison", {}) or {}
@@ -467,7 +474,7 @@ def _render_result(result: dict[str, Any], *, native_bonus=None) -> None:
         lineage.get("claim_review_required_count", 0),
     )
 
-    _render_job_match_ab(result, baseline_mode=baseline_mode, native_bonus=native_bonus)
+    _render_job_match_ab(result, baseline_mode=baseline_mode, native_bonus=native_bonus, application_id=application_id)
     # The Saved Selected Base comparison is already in the three Phase 8 tabs.
     # Avoid showing a second, duplicate wide comparison directly underneath.
     if not result.get('document_analysis'):
@@ -542,13 +549,12 @@ def _render_result(result: dict[str, Any], *, native_bonus=None) -> None:
 
     if result.get("blueprint_ready"):
         st.success(
-            "Blueprint readiness: Passed. This approved one-page version "
-            "maintained or improved alignment without detected evidence loss."
+            "Recorded blueprint readiness passed for this one-page version."
         )
     elif result.get("approval_ready"):
         st.success(
-            "Phase 8 pre-approval verification: Passed. This exact fitted "
-            "version is ready for approval."
+            "The recorded Phase 8 pre-approval verification passed. "
+            "The approval action checks the current evidence floors."
         )
         st.caption(
             "Blueprint readiness will become complete after this exact "
@@ -644,12 +650,8 @@ def _render_result(result: dict[str, Any], *, native_bonus=None) -> None:
 
     st.download_button(
         "Download Phase 8 Verification JSON",
-        data=json.dumps(
-            result,
-            indent=2,
-            ensure_ascii=False,
-            default=str,
-        ).encode("utf-8"),
+        data=lambda: json.dumps(result, indent=2, ensure_ascii=False, default=str).encode("utf-8"),
+        on_click="ignore",
         file_name=(
             "phase8_verification_"
             f"{str(result.get('generation_id') or '')[:8]}.json"
@@ -673,12 +675,14 @@ def render_phase8_verification(
     st.divider()
     st.subheader("Phase 8 — Fitted Résumé Verification")
     st.caption(
-        "Automatically verifies the exact fitted résumé against the "
-        "baseline and explains the deterministic score. It makes no model "
-        "or embedding calls and never auto-approves."
+        "Review the saved comparison against the baseline. Verify the exact fitted résumé "
+        "when a current receipt is needed. Verification is deterministic and approval is separate."
     )
 
-    versions = list_tailoring_generations(application_id)
+    from tailoring.generation_view_reads import display_generations
+
+    versions = timed_ui_call("saved_generations_read", display_generations, application_id,
+                             full_reader=list_tailoring_generations)
     eligible = [
         state
         for state in versions
@@ -713,7 +717,7 @@ def render_phase8_verification(
         )
         return
 
-    control = get_application_generation_control(application_id)
+    control = timed_ui_call("phase8_generation_control", get_application_generation_control, application_id)
     approved = control.get("approved_generation")
     approved_id = (
         str(approved.get("generation_id") or "")
@@ -772,11 +776,14 @@ def render_phase8_verification(
     st.caption("Inspection does not change the active workspace résumé or approval target. "
                "For supported Phase 9F sessions, Step 1, Step 4 and the sidebar follow the active workspace draft or current approved résumé.")
 
-    def _selected_receipt_current(receipt):
-        return (receipt_is_selected(receipt, selected_id)
-                and phase8_verification_is_current(receipt, selected))
-
     status_col, pages_col, cost_col = st.columns(3)
+    if selected.get("_display_summary"):
+        selected = get_tailoring_generation(application_id, selected_id)
+        if (not selected or not isinstance(selected.get("fit_result"), dict)
+                or not is_phase9f_normal_generation_approvable(selected)
+                or (required_phase9e_binding and not generation_matches_phase9e_binding(selected, required_phase9e_binding))):
+            st.info("This fitted version changed. Reopen the result to refresh available versions.")
+            return
     status_col.metric(
         "Status",
         str(selected.get("status") or "draft").title(),
@@ -825,9 +832,9 @@ def render_phase8_verification(
             result=result,
         )
 
-    def _cache_message(saved: dict[str, Any], *, automatic: bool) -> str:
+    def _cache_message(saved: dict[str, Any]) -> str:
         cache_status = str(saved.get("cache_status") or "")
-        prefix = "Automatic Phase 8 verification" if automatic else "Phase 8 verification"
+        prefix = "Phase 8 verification"
         if cache_status == "hit_refreshed":
             return f"{prefix}: reused the saved analysis and refreshed lifecycle readiness."
         if cache_status == "hit":
@@ -835,55 +842,29 @@ def render_phase8_verification(
         return f"{prefix}: saved a new zero-cost verification for the exact fitted snapshot."
 
     with st.spinner(f"Loading Phase 8 receipt for {short_id}…"):
-        latest = get_latest_tailoring_verification(application_id, selected_id)
-    if not _selected_receipt_current(latest):
-        refresh_reason = phase8_verification_refresh_reason(latest, selected)
-        st.caption(
-            "Automatically verifying the exact fitted résumé because the "
-            f"current Phase 8 status is: {refresh_reason}."
+        latest = timed_ui_call(
+            "verification_receipt_read", get_latest_tailoring_verification,
+            application_id, selected_id, read_only=True,
         )
-        try:
-            with st.spinner(
-                f"Automatically verifying fitted version {short_id} deterministically..."
-            ):
-                auto_saved = _execute_selected_verification()
-            latest = get_latest_tailoring_verification(application_id, selected_id)
-            if _selected_receipt_current(latest):
-                st.success(_cache_message(auto_saved, automatic=True))
-            else:
-                latest = None
-                st.warning(
-                    "Automatic Phase 8 verification completed, but the current exact "
-                    "fitted snapshot could not be confirmed. The stale result is hidden."
-                )
-        except ValueError as exc:
-            latest = None
-            st.warning(f"Automatic Phase 8 verification could not complete: {exc}")
-        except Exception as exc:
-            latest = None
-            st.error(f"Automatic Phase 8 verification failed: {exc}")
-
-    if _selected_receipt_current(latest):
+    refresh_reason = (timed_ui_call("phase8_receipt_currentness", phase8_verification_refresh_reason, latest, selected)
+                      if receipt_is_selected(latest, selected_id) else "verification_missing")
+    current = refresh_reason == "current"
+    if current:
         st.success(f"Phase 8 loaded for {short_id} — current exact fitted snapshot. "
                    "Approval remains a separate explicit user action.")
     else:
         st.warning(f"No current Phase 8 receipt for {short_id}. Scores and downloads are withheld.")
+        st.caption("Verification status · " + refresh_reason.replace("_", " "))
 
     if st.button(
-        "Re-run Phase 8 verification",
+        "Re-run Phase 8 verification" if current else "Verify exact fitted résumé",
         width="stretch",
         key=f"phase8_verify_{application_id}_{selected_id}",
-        help=(
-            "Diagnostic/recovery action. Normal fitted snapshots are verified automatically."
-        ),
     ):
         try:
             with st.spinner(f"Re-running deterministic Phase 8 verification for {short_id}…"):
-                manual_saved = _execute_selected_verification()
-            st.session_state[f"phase8_flash_{application_id}_{selected_id}"] = _cache_message(
-                manual_saved,
-                automatic=False,
-            )
+                manual_saved = timed_ui_call("phase8_verification", _execute_selected_verification)
+            st.session_state[f"phase8_flash_{application_id}_{selected_id}"] = _cache_message(manual_saved)
             st.rerun()
         except ValueError as exc:
             st.warning(str(exc))
@@ -891,53 +872,21 @@ def render_phase8_verification(
             st.error(f"Phase 8 verification failed: {exc}")
 
     flash = st.session_state.pop(f"phase8_flash_{application_id}_{selected_id}", "")
-    if flash and _selected_receipt_current(latest):
+    if flash and current:
         st.success(f"{short_id}: {flash}")
 
-    if _selected_receipt_current(latest):
-        refreshed_latest = (
-            latest
-            if phase9f_generation_id
-            else refresh_phase8_readiness(latest, selected)
-        )
-        mutable_fields = (
-            "generation_status",
-            "fit_one_page",
-            "page_count",
-            "blueprint_ready",
-            "blueprint_readiness_reasons",
-        )
-        readiness_changed = any(
-            latest.get(field) != refreshed_latest.get(field)
-            for field in mutable_fields
-        )
-        if readiness_changed and not phase9f_generation_id:
-            refreshed_latest = save_tailoring_verification(
-                application_id=application_id,
-                generation_id=selected_id,
-                result=refreshed_latest,
-            )
-            refreshed_latest.pop("cache_status", None)
-        current = _selected_receipt_current(refreshed_latest)
-        if not current:
-            st.warning(f"Phase 8 receipt for {short_id} is no longer current. Scores and downloads are withheld.")
-            return
-        bonus = None
-        if current:
-            from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
-            from tailoring.phase9f_v37_bonus_view import render_native_bonus
-            base_artifact = (phase9f_execution or {}).get('source_artifact') or {}
-            bonus = phase8_native_bonus(refreshed_latest, raw_jd=raw_jd_text,
-                final_path=Path(str(selected['fit_result'].get('docx_path') or '')),
-                selected_base_sha256=base_artifact.get('sha256') if base_artifact.get('artifact_type') == 'docx' else None)
-        _render_result(refreshed_latest, native_bonus=bonus)
-        if current:
-            render_native_bonus(st, bonus, 'Selected Base', 'Final fitted résumé',
-                                key=f'phase8_bonus_{application_id}_{selected_id}', show_summary=False)
-            from tailoring.phase9f_score_authority_v312b216a import render_diagnostic
-            render_diagnostic(st, historical_baseline_report, refreshed_latest, selected, raw_jd_text,
-                              source_decision=historical_source_decision)
-    else:
-        st.caption(
-            "No saved verification exists for this fitted version yet."
-        )
+    if current:
+        # Approval rechecks artifacts and lifecycle through the authoritative gate.
+        from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
+        from tailoring.phase9f_v37_bonus_view import render_native_bonus
+        from tailoring.phase9f_score_authority_v312b216a import render_diagnostic
+
+        base_artifact = (phase9f_execution or {}).get('source_artifact') or {}
+        bonus = phase8_native_bonus(latest, raw_jd=raw_jd_text,
+            final_path=Path(str(selected['fit_result'].get('docx_path') or '')),
+            selected_base_sha256=base_artifact.get('sha256') if base_artifact.get('artifact_type') == 'docx' else None)
+        timed_ui_call("phase8_results_render", _render_result, latest, native_bonus=bonus, application_id=application_id)
+        render_native_bonus(st, bonus, 'Selected Base', 'Final fitted résumé',
+                            key=f'phase8_bonus_{application_id}_{selected_id}', show_summary=False)
+        render_diagnostic(st, historical_baseline_report, latest, selected, raw_jd_text,
+                          source_decision=historical_source_decision)

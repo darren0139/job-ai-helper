@@ -1,9 +1,10 @@
 """Explicit library promotion and reversible audit UI; no auto-approval."""
+from contextlib import nullcontext
 from pathlib import Path
 import sqlite3
 
 
-def render_promotion(st, *, generation, execution, verification):
+def render_promotion(st, *, generation, execution, verification, embedded=False):
     from tailoring.optimizer_consolidation_b234 import PROOF
     if not any(p.get(PROOF) for p in generation.get('fit_result',{}).get('tailored_projects_used',{}).get('recommended_projects',[])):
         return
@@ -12,7 +13,7 @@ def render_promotion(st, *, generation, execution, verification):
     from database.tailoring_generation_control import get_tailoring_generation
     from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution, Phase9FFExecutionError
     app, gid = generation['application_id'], generation['generation_id']
-    with st.expander('Reusable consolidated Evidence Library bullets', expanded=True):
+    with (nullcontext() if embedded else st.expander('Reusable consolidated Evidence Library bullets', expanded=True)):
         st.caption('Preserve original sources. Promotion is separate from résumé approval and affects future evidence snapshots only.')
         from tailoring.phase8_auto_verification import phase8_verification_is_current
         if (not execution or not verification or verification.get('approval_ready') is not True
@@ -61,16 +62,21 @@ def render_active_fit_promotion(st, *, application_id, fit_result):
     from database.tailoring_generation_control import get_tailoring_generation
     from database.tailoring_verification_manager import get_latest_tailoring_verification
     from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution, Phase9FFExecutionError
-    try:
-        gid = fit_result['generation_id']
-        generation = get_tailoring_generation(application_id, gid)
-        if not generation or generation.get('generation_id') != gid:
-            return
-        execution = get_phase9f_tailoring_execution(application_id, generation_id=gid)
-        verification = get_latest_tailoring_verification(application_id, gid, read_only=True)
-        render_promotion(st, generation=generation, execution=execution, verification=verification)
-    except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, Phase9FFExecutionError) as exc:
-        st.warning('Library reuse unavailable: ' + str(exc))
+    gid = fit_result['generation_id']
+    panel = st.expander("Reusable consolidated Evidence Library bullets", expanded=False,
+                        key=f"library_reuse_{application_id}_{gid}", on_change="rerun")
+    if not panel.open:
+        return
+    with panel:
+        try:
+            generation = get_tailoring_generation(application_id, gid)
+            if not generation or generation.get('generation_id') != gid:
+                return
+            execution = get_phase9f_tailoring_execution(application_id, generation_id=gid)
+            verification = get_latest_tailoring_verification(application_id, gid, read_only=True)
+            render_promotion(st, generation=generation, execution=execution, verification=verification, embedded=True)
+        except (ValueError, KeyError, TypeError, OSError, sqlite3.Error, Phase9FFExecutionError) as exc:
+            st.warning('Library reuse unavailable: ' + str(exc))
 
 
 def render_history(st):

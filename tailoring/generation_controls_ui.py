@@ -16,6 +16,7 @@ from database.tailoring_generation_control import (
     get_application_generation_control,
     is_phase9f_normal_generation_incomplete,
     list_tailoring_generations,
+    get_tailoring_generation,
     restore_tailoring_generation_as_draft,
     set_tailoring_section_locks,
 )
@@ -346,7 +347,12 @@ def render_tailoring_generation_controls(
     phase9f_execution: dict[str, Any] | None = None,
     require_phase8_before_approval: bool = False,
 ) -> None:
-    all_versions = list_tailoring_generations(application_id)
+    if workspace_managed:
+        from tailoring.generation_view_reads import display_generations
+
+        all_versions = display_generations(application_id, full_reader=list_tailoring_generations)
+    else:
+        all_versions = list_tailoring_generations(application_id)
     legacy_reuse_drafts = [
         state for state in all_versions
         if str(state.get("generation_kind") or "")
@@ -545,51 +551,40 @@ def render_tailoring_generation_controls(
                 )
                 st.caption(f"Approval target: {loaded_generation_id[:8]} — current working draft. "
                            "Inspecting a different Phase 8 version does not change this target.")
-                approval_gate = (
-                    get_tailoring_verification_approval_gate(
-                        application_id,
-                        loaded_generation_id,
-                    )
-                    if require_phase8_before_approval
-                    else {"ready": True, "reasons": []}
-                )
-                approval_ready = bool(approval_gate.get("ready"))
-                if (approval_ready and require_phase8_before_approval):
-                    from database.tailoring_generation_control import (
-                        get_phase9f_normal_generation_lifecycle,
-                        PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
-                    )
-                    if (get_phase9f_normal_generation_lifecycle(loaded).get('lifecycle_version')
-                            == PHASE9F_F_NORMAL_LIFECYCLE_VERSION):
-                        from tailoring.phase9f_v361_approval_floor import verify_current_phase9f_floor
-                        floor = verify_current_phase9f_floor(application_id, loaded_generation_id, loaded)
-                        approval_ready = floor.get('ready') is True
-                        if not approval_ready:
-                            st.warning('Approval held. The existing fitted résumé must meet both starting-résumé scores and preserve Required/Core strength. '
-                                       + str(floor.get('reason') or 'No comparable receipt'))
                 if require_phase8_before_approval:
-                    if approval_ready:
-                        st.success(
-                            "Phase 8 passed for this exact fitted generation. "
-                            "Approval is unlocked."
-                        )
-                    else:
-                        st.info(
-                            "Run and pass Phase 8 verification on this exact "
-                            "fitted generation before approving it."
-                        )
+                    st.caption("Approval checks the current Phase 8 receipt and evidence floors for this exact draft.")
 
                 if st.button(
                     "Approve current working draft",
                     key=f"phase7_approve_loaded_{application_id}",
                     type="primary",
                     width="stretch",
-                    disabled=not approval_ready,
                 ):
-                    approve_tailoring_generation(
-                        application_id,
-                        loaded_generation_id,
-                    )
+                    try:
+                        from database.tailoring_generation_control import (
+                            get_phase9f_normal_generation_lifecycle,
+                            PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
+                        )
+                        authoritative = loaded
+                        if loaded.get("_display_summary"):
+                            authoritative = get_tailoring_generation(application_id, loaded_generation_id)
+                            if (not authoritative or authoritative.get("status") != "draft"
+                                    or (required_phase9e_binding and not generation_matches_phase9e_binding(
+                                        authoritative, required_phase9e_binding))):
+                                st.warning("The working draft changed. Refresh the workspace before approving it.")
+                                return
+                        normal_lifecycle = (get_phase9f_normal_generation_lifecycle(authoritative).get("lifecycle_version")
+                                            == PHASE9F_F_NORMAL_LIFECYCLE_VERSION)
+                        # The normal approval API performs this gate and the floor check itself.
+                        if require_phase8_before_approval and not normal_lifecycle:
+                            gate = get_tailoring_verification_approval_gate(application_id, loaded_generation_id)
+                            if not gate.get("ready"):
+                                st.info("Run and pass Phase 8 verification on this exact fitted generation before approving it.")
+                                return
+                        approve_tailoring_generation(application_id, loaded_generation_id)
+                    except ValueError as exc:
+                        st.warning(f"Approval held. {exc}")
+                        return
                     if require_phase8_before_approval:
                         refresh_tailoring_verification_readiness(
                             application_id,
@@ -718,25 +713,17 @@ def render_tailoring_generation_controls(
             )
             st.rerun()
 
-        legacy_floor_ok = True
-        from database.tailoring_generation_control import (
-            get_phase9f_normal_generation_lifecycle,
-            PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
-        )
-        if (get_phase9f_normal_generation_lifecycle(selected).get('lifecycle_version')
-                == PHASE9F_F_NORMAL_LIFECYCLE_VERSION):
-            from tailoring.phase9f_v361_approval_floor import verify_current_phase9f_floor
-            legacy_floor = verify_current_phase9f_floor(application_id, selected_id, selected)
-            legacy_floor_ok = legacy_floor.get('ready') is True
-            if not legacy_floor_ok:
-                st.warning('Selected version approval held: '+str(legacy_floor.get('reason')))
         if action_col2.button(
             "Approve Selected",
             key=f"phase7_approve_{application_id}",
             width="stretch",
-            disabled=(selected.get("status") == "approved" or not legacy_floor_ok),
+            disabled=selected.get("status") == "approved",
         ):
-            approve_tailoring_generation(application_id, selected_id)
+            try:
+                approve_tailoring_generation(application_id, selected_id)
+            except ValueError as exc:
+                st.warning(f"Selected version approval held. {exc}")
+                return
             st.session_state[
                 f"phase7_flash_{application_id}"
             ] = (

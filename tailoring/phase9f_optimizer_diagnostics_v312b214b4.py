@@ -381,28 +381,28 @@ def render_diagnostics(st, *, application_id, generation_id, projects, fit, audi
         st.caption('Active comparison context: '+str(run_mode or 'unknown')+' · '+str(report['optimizer']['status'] or 'unavailable'))
         if report['historical_optimizer_records']:
             st.write('Historical optimizer records — not current score or reuse authority')
-            st.dataframe(report['historical_optimizer_records'],use_container_width=True,hide_index=True)
+            st.dataframe(report['historical_optimizer_records'],width="stretch",hide_index=True)
         else:
             st.caption('No document-bound historical mode records supplied.')
         standalone=report['independent_bullet_scores']
         if standalone.get('status') == 'available':
             st.write('Standalone saved-link points — historical ranking, not native Job Match')
-            st.dataframe([{k:r.get(k) for k in ('project','wording','standalone_weighted_points','marginal_in_proposal_points')} for r in rows(standalone.get('bullets'))],use_container_width=True,hide_index=True)
+            st.dataframe([{k:r.get(k) for k in ('project','wording','standalone_weighted_points','marginal_in_proposal_points')} for r in rows(standalone.get('bullets'))],width="stretch",hide_index=True)
         else:
             st.caption('Standalone points unavailable: '+str(standalone.get('reason')))
         if report['project_stages']:
-            st.dataframe(report['project_stages'],use_container_width=True,hide_index=True)
+            st.dataframe(report['project_stages'],width="stretch",hide_index=True)
         if report['bullet_stages']:
             st.dataframe([{**r,'sources':', '.join(r['sources']),'saved_supported_ids':', '.join(r['saved_supported_ids']),
                            'saved_weak_ids':', '.join(r['saved_weak_ids']),
-                           'active_removal_reasons':'; '.join(str(x) for x in r['active_removal_reasons'] if x)} for r in report['bullet_stages']],use_container_width=True,hide_index=True)
+                           'active_removal_reasons':'; '.join(str(x) for x in r['active_removal_reasons'] if x)} for r in report['bullet_stages']],width="stretch",hide_index=True)
         score_receipt = obj(report['optimizer']['saved_bullet_score_receipt'])
         if rows(score_receipt.get('bullets')):
             st.write('Recorded standalone and marginal saved-link points (not native scores)')
-            st.dataframe([{k:r.get(k) for k in ('project','wording','standalone_weighted_points','marginal_in_proposal_points','selected_for_proposed_b')} for r in rows(score_receipt['bullets'])],use_container_width=True,hide_index=True)
+            st.dataframe([{k:r.get(k) for k in ('project','wording','standalone_weighted_points','marginal_in_proposal_points','selected_for_proposed_b')} for r in rows(score_receipt['bullets'])],width="stretch",hide_index=True)
         if report['optimizer']['saved_trials']:
             st.write('Recorded native trial receipts')
-            st.dataframe(rows(report['optimizer']['saved_trials']),use_container_width=True,hide_index=True)
+            st.dataframe(rows(report['optimizer']['saved_trials']),width="stretch",hide_index=True)
         for note in report['notes']:
             st.caption(note)
         st.download_button('Download optimizer evidence trail (JSON)',data=json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False).encode('utf-8'),

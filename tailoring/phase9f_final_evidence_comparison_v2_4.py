@@ -343,8 +343,7 @@ def render_final_evidence_audit(
     native_score: dict[str, Any] | None = None, optimizer_context: dict[str, Any] | None = None,
     saved_generation: dict[str, Any] | None = None, exact_jd_text: str = "",
 ) -> bool:
-    """Render the after-fit changes and the supporting source audit."""
-    from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
+    """Render the saved comparison and load supporting diagnostics on demand."""
 
     if baseline_report is not None:
         st.markdown("### Résumé Changes & Selection Decisions")
@@ -357,6 +356,24 @@ def render_final_evidence_audit(
                 baseline_report=baseline_report, raw_jd=exact_jd_text,
                 native_score=native_score, repo_root=repo_root,
             )
+    panel = st.expander("Project bullet sources and scoring details", expanded=False,
+                        key=f"final_project_details_{application_id}_{generation_id}", on_change="rerun")
+    if not panel.open:
+        return False
+    with panel:
+        return _render_project_details(
+            st, application_id=application_id, projects=projects, fit=fit, execution=execution,
+            decision=decision, generation_id=generation_id, repo_root=repo_root,
+            baseline_report=baseline_report, raw_jd_text=raw_jd_text, native_score=native_score,
+            optimizer_context=optimizer_context,
+        )
+
+
+def _render_project_details(st, *, application_id, projects, fit, execution, decision,
+                            generation_id, repo_root, baseline_report, raw_jd_text, native_score,
+                            optimizer_context):
+    from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
+
     candidates, msg = _bound_candidate_sources(execution, decision)
     if candidates is None:
         st.caption("Saved source comparison withheld: " + msg)
@@ -376,9 +393,12 @@ def render_final_evidence_audit(
                               execution=execution, decision=decision, baseline_report=baseline_report,
                               raw_jd_text=raw_jd_text, native_score=native_score,
                               optimizer_context=optimizer_context)
-    with st.expander("Fitting and source audit (advanced)", expanded=False,
-                     key=f'phase9f_final_source_audit_{application_id}_{generation_id}',
-                     on_change='rerun'):
+    advanced = st.expander("Fitting and source audit (advanced)", expanded=False,
+                           key=f'phase9f_final_source_audit_{application_id}_{generation_id}',
+                           on_change='rerun')
+    if not advanced.open:
+        return True
+    with advanced:
         st.caption("Actual final DOCX verified as one page. Source selection belongs in the pre-generation stage; this section audits the result.")
         st.caption(result["notice"])
         from tailoring.phase9f_multi_project_evidence_v36 import render_multi_project_evidence

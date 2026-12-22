@@ -123,7 +123,7 @@ class _Execution:
                 if len(self.snapshot) + len(batch) > _RELATIONSHIP_PREFETCH_ROWS:
                     self.snapshot = None
                 else:
-                    for key, _, source, _, _, payload, digest, _, written in batch:
+                    for key, _, source, _, _, payload, digest, _, written, *_ in batch:
                         self.sources.add(source)
                         self.snapshot[key] = payload, digest, written
         except (OSError, sqlite3.Error):
@@ -251,10 +251,13 @@ class _EvidenceStore:
                     ((now, key, self.profile, self.policy, now - _ACCESS_GRANULARITY_SECONDS) for key in accesses))
             if batch:
                 con.executemany(f"""INSERT INTO {self.table}
-                    (key,profile,source,source_kind,policy,payload,digest,size,written,last_used)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
+                    (key,profile,source,source_kind,policy,payload,digest,size,written,
+                     jd_sha256,base_sha256,record_id,label,last_used)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)
                     ON CONFLICT(key) DO UPDATE SET payload=excluded.payload,digest=excluded.digest,
-                    size=excluded.size,written=excluded.written,last_used=excluded.written""", batch)
+                    size=excluded.size,written=excluded.written,last_used=excluded.written,
+                    jd_sha256=excluded.jd_sha256,base_sha256=excluded.base_sha256,
+                    record_id=excluded.record_id,label=excluded.label""", batch)
                 removed = lifecycle.enforce_budgets(con, self.settings)
             else:
                 removed = {}
@@ -322,7 +325,7 @@ class _EvidenceStore:
             state = state.parent
         return state
 
-    def _remember(self, row, evaluate, *, kind, source_identity, valid, control, source_in_row=False):
+    def _remember(self, row, evaluate, *, kind, source_identity, valid, control, source_in_row=False, metadata=None):
         def check():
             if control is not None:
                 control.check()
@@ -430,8 +433,10 @@ class _EvidenceStore:
                 return result
             check()
             written = time.time()
+            metadata = metadata or {}
             entry = (key, self.profile, source, kind, self.policy, payload,
-                     _json_hash([key, result]), size, written)
+                     _json_hash([key, result]), size, written,
+                     *(metadata.get(column) for column in lifecycle.ENTRY_METADATA))
             if expected_epoch is None:
                 return result
             if state is None:
@@ -549,25 +554,42 @@ class EvidenceIntelligenceCache(_EvidenceStore):
 
     @classmethod
     def for_workspace(cls, database_path):
-        if (os.environ.get("JOB_AI_HELPER_EVIDENCE_CACHE", "on").lower() in {"0", "off", "false", "no"}
-                or os.environ.get("JOB_AI_HELPER_OFFLINE_REPLAY") == "1"):
+        if not lifecycle.workspace_enabled():
             return None
         try:
             database = Path(database_path).resolve(strict=True)
             path = CACHE_PATH.resolve()
             if path == database or (path.exists() and path.samefile(database)):
                 return None
-            return cls(profile=workspace_profile_identity(database), policy=project_recognition_policy(), path=path)
+            settings = lifecycle.load_settings(path)
+            if not lifecycle.workspace_enabled(settings):
+                return None
+            return cls(profile=workspace_profile_identity(database), policy=project_recognition_policy(), path=path,
+                       settings=settings)
         except (OSError, ValueError):
             return None
 
     def recognize_project(self, row, converter, *, kind, source_identity, control=None):
         """Reuse the exact converter result for a currently supplied source row."""
+        if not lifecycle.enabled(self.settings, self.table):
+            if control is not None:
+                control.check()
+            self.stats["bypassed"] += 1
+            result = self._compute(lambda: converter(row))
+            if control is not None:
+                control.check()
+            return result
+        bound = source_identity if isinstance(source_identity, list) and len(source_identity) == 2 else None
         return self._remember(row, lambda: converter(row), kind=kind, source_identity=source_identity,
-                              valid=lambda value: _valid_candidate(value, kind), control=control)
+                              valid=lambda value: _valid_candidate(value, kind), control=control,
+                              metadata={"label": str(row.get("title") or "")[:256],
+                                        "record_id": str(bound[1]) if bound and kind == "library" else None,
+                                        "base_sha256": bound[0] if bound and kind == "base" else None})
 
     def relationships(self):
         """Use the same local cache and owner with independently bounded entries."""
+        if not lifecycle.enabled(self.settings, EvidenceRelationshipCache.table):
+            return None
         try:
             return EvidenceRelationshipCache(profile=self.profile, policy=_json_hash([self.policy, relationship_policy()]),
                                              path=self.path, settings=self.settings)
@@ -577,7 +599,7 @@ class EvidenceIntelligenceCache(_EvidenceStore):
     def requirement_screening(self):
         # Cold writes dominate the sampled workload and warm reuse is close to
         # the evaluator memo. Leave persistent screening available for opt-in.
-        if os.environ.get("JOB_AI_HELPER_REQUIREMENT_SCREENING_CACHE") != "1":
+        if not lifecycle.enabled(self.settings, RequirementScreeningCache.table):
             return None
         try:
             return RequirementScreeningCache(
@@ -599,15 +621,21 @@ class RequirementScreeningCache(_EvidenceStore):
         return {**super().receipt(), "authority": "single_evidence_retrieval_hint",
                 "entry_limit": self.limits.entries, "max_item_bytes": self.limits.item_bytes}
 
-    def evaluate(self, requirement_key, evidence_key, text, experience, policy, active, compute, *, control=None):
+    def evaluate(self, requirement_key, evidence_key, text, experience, policy, active, compute, *,
+                 control=None, jd_sha256=None, base_sha256=None, record_id=None, label=None):
         def encode():
             recognized, hint = compute()
             return [recognized, list(hint) if hint is not None else None]
 
+        row = [requirement_key, evidence_key, text, experience, policy, active]
+        if jd_sha256:
+            row.append(jd_sha256)
         recognized, hint = self._remember(
-            [requirement_key, evidence_key, text, experience, policy, active], encode,
+            row, encode,
             kind="requirement_screening", source_identity=evidence_key,
             valid=self._valid_hint, control=control, source_in_row=True,
+            metadata={"jd_sha256": jd_sha256, "base_sha256": base_sha256,
+                      "record_id": record_id, "label": label},
         )
         return recognized, tuple(hint) if hint is not None else None
 
@@ -642,7 +670,8 @@ class EvidenceRelationshipCache(_EvidenceStore):
             lambda: achievement_relationship(*text),
             kind="achievement_relationship", source_identity=[project, identities],
             valid=lambda value: type(value) is str and value in self.entry_types, control=control,
-            source_in_row=True,
+            source_in_row=True, metadata={"label": str(project.get("title") or "")[:256],
+                                         "base_sha256": project.get("base_sha256")},
         )
 
 

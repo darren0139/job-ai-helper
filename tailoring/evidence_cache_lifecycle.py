@@ -1,6 +1,7 @@
 """Local configuration and SQLite maintenance for the Evidence Intelligence tables."""
 from dataclasses import dataclass, asdict
 import json
+import os
 from pathlib import Path
 import sqlite3
 from uuid import uuid4
@@ -24,6 +25,35 @@ DEFAULTS = {
 DEFAULT_TOTAL_BYTES = 36 * MIB
 META = "evidence_cache_maintenance_v1"
 TOTALS = "evidence_cache_totals_v1"
+ENTRY_METADATA = ("jd_sha256", "base_sha256", "record_id", "label")
+OPT_IN_FLAGS = {
+    "requirement_screening_v1": "JOB_AI_HELPER_REQUIREMENT_SCREENING_CACHE",
+    "optimizer_candidate_keyword_v1": "JOB_AI_HELPER_CANDIDATE_KEYWORD_CACHE",
+}
+NATIVE_LAYER_DEFAULTS = {"pdf_cache": True, "layout_cache": True}
+
+
+def enabled(settings, table):
+    flag = OPT_IN_FLAGS.get(table)
+    if flag and flag in os.environ:
+        return os.environ[flag] == "1"
+    return settings["enabled"].get(table, table != "requirement_screening_v1")
+
+
+def workspace_enabled(settings=None):
+    return (os.environ.get("JOB_AI_HELPER_EVIDENCE_CACHE", "on").strip().lower() not in {"0", "off", "false", "no"}
+            and os.environ.get("JOB_AI_HELPER_OFFLINE_REPLAY") != "1"
+            and (settings is None or settings.get("persistent_enabled", True)))
+
+
+def native_workspace_enabled(settings):
+    return (settings["persistent_enabled"]
+            and os.environ.get("JOB_AI_HELPER_NATIVE_RENDER_CACHE", "on").strip().lower()
+            not in {"0", "off", "false", "no"})
+
+
+def native_enabled(settings, table):
+    return native_workspace_enabled(settings) and settings["enabled"].get(table, NATIVE_LAYER_DEFAULTS[table])
 
 
 def settings_path(cache_path):
@@ -31,7 +61,7 @@ def settings_path(cache_path):
 
 
 def default_settings():
-    return {"total_payload_bytes": DEFAULT_TOTAL_BYTES,
+    return {"total_payload_bytes": DEFAULT_TOTAL_BYTES, "enabled": {}, "persistent_enabled": True,
             "layers": {name: asdict(limits) for name, limits in DEFAULTS.items()}}
 
 
@@ -44,6 +74,14 @@ def validate_settings(settings):
     if type(layers) is not dict or layers.keys() - DEFAULTS.keys():
         raise ValueError("Unknown Evidence Intelligence layer")
     result["total_payload_bytes"] = settings.get("total_payload_bytes", DEFAULT_TOTAL_BYTES)
+    result["persistent_enabled"] = settings.get("persistent_enabled", True)
+    if type(result["persistent_enabled"]) is not bool:
+        raise ValueError("Invalid persistent cache switch")
+    switches = settings.get("enabled", {})
+    if (type(switches) is not dict or switches.keys() - (DEFAULTS.keys() | NATIVE_LAYER_DEFAULTS.keys())
+            or any(type(value) is not bool for value in switches.values())):
+        raise ValueError("Invalid Evidence Intelligence enable settings")
+    result["enabled"] = dict(switches)
     for name, fields in layers.items():
         if type(fields) is not dict or fields.keys() - result["layers"][name].keys():
             raise ValueError(f"Invalid limits for {name}")
@@ -98,9 +136,14 @@ def existing_layers(con):
 
 def migrate_layer(con, table):
     """Preserve the v1 key and payload. Legacy usage starts at write time."""
+    columns = {col[1] for col in con.execute(f"PRAGMA table_info({table})")}
+    for column in ENTRY_METADATA:
+        if column not in columns:
+            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
+    con.execute(f"CREATE INDEX IF NOT EXISTS {table}_jd_scope ON {table} (profile,jd_sha256) WHERE jd_sha256 IS NOT NULL")
     if con.execute(f"SELECT 1 FROM {TOTALS} WHERE layer=?", (table,)).fetchone():
         return
-    if "last_used" not in {col[1] for col in con.execute(f"PRAGMA table_info({table})")}:
+    if "last_used" not in columns:
         con.execute(f"ALTER TABLE {table} ADD COLUMN last_used REAL")
     con.execute(f"DROP INDEX IF EXISTS {table.removesuffix('_v1')}_age_v1")
     con.execute(f"CREATE INDEX IF NOT EXISTS {table}_inventory ON {table} (profile,written DESC,key)")

@@ -149,6 +149,7 @@ class RenderCache:
     def __init__(self, application_id, path=None, env_factory=None, *, cross_application=True):
         self.application_id = int(application_id)
         self.path = Path(path if path is not None else CACHE_PATH).resolve()
+        self.pdf_enabled = self.layout_enabled = True
         self.env_factory = env_factory or environment_identity
         self.env = {}
         self.cross_application = bool(cross_application) and os.environ.get(
@@ -314,6 +315,8 @@ class RenderCache:
             raise
 
     def get_layout(self, key):
+        if not self.layout_enabled:
+            return None
         from contextlib import closing
 
         try:
@@ -331,6 +334,8 @@ class RenderCache:
         return None
 
     def put_layout(self, key, geometry):
+        if not self.layout_enabled:
+            return
         from contextlib import closing
 
         try:
@@ -357,8 +362,18 @@ def active_render_cache():
 
 
 def begin_render_cache(application_id, *, enabled=True, path=None, env_factory=None, cross_application=True):
-    enabled = enabled and os.environ.get('JOB_AI_HELPER_NATIVE_RENDER_CACHE','on').strip().lower() not in {'off','0','false','no'}
-    scope = RenderCache(application_id,path,env_factory,cross_application=cross_application) if enabled else None
+    from tailoring import evidence_cache_lifecycle as lifecycle
+
+    scope = None
+    if enabled:
+        try:
+            settings = lifecycle.load_settings(Path(path) if path is not None else CACHE_PATH)
+            if lifecycle.native_workspace_enabled(settings):
+                scope = RenderCache(application_id, path, env_factory, cross_application=cross_application)
+                scope.pdf_enabled = lifecycle.native_enabled(settings, "pdf_cache")
+                scope.layout_enabled = lifecycle.native_enabled(settings, "layout_cache")
+        except (OSError, ValueError):
+            pass
     return scope, _ACTIVE.set(scope)
 
 
@@ -374,7 +389,7 @@ def cached_single_conversion(fn):
     @functools.wraps(fn)
     def wrapped(docx_path):
         cache=_ACTIVE.get()
-        if cache is None:
+        if cache is None or not cache.pdf_enabled:
             return fn(docx_path)
         source=Path(docx_path).resolve()
         try:
@@ -397,7 +412,7 @@ def cached_batch_conversion(fn):
     @functools.wraps(fn)
     def wrapped(docx_paths, *, deadline=None):
         cache=_ACTIVE.get()
-        if cache is None:
+        if cache is None or not cache.pdf_enabled:
             return fn(docx_paths, **({'deadline':deadline} if deadline is not None else {}))
         paths=list(dict.fromkeys(Path(p).resolve() for p in docx_paths))
         # Existing converter uses stem-based filenames. Never split colliding outputs.

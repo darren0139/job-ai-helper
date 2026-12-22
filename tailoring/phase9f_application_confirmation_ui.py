@@ -448,7 +448,8 @@ def _render_phase9f_generation_sources(application_id: int) -> None:
     from database.tailoring_generation_control import list_tailoring_generations
     from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
     from database.phase9f_application_confirmation_manager import get_phase9f_application_confirmation
-    generations=list_tailoring_generations(application_id)
+    from tailoring.generation_view_reads import display_generations
+    generations=display_generations(application_id, full_reader=list_tailoring_generations)
     if not generations:
         return
     panel=st.expander('Frozen generation sources (read-only)',key=f'phase9f_frozen_sources_{application_id}')

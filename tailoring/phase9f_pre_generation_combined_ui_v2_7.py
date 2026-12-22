@@ -3,7 +3,7 @@
 Clicking to inspect never invokes a paid model or changes saved generation state.
 """
 from __future__ import annotations
-from typing import Any
+from typing import Any, Callable
 
 
 def preview_mixed_allocation(
@@ -83,18 +83,21 @@ def preview_mixed_allocation(
 
 
 def render_combined_evidence_preview(
-    st: Any, *, application_id: int, candidates: list[dict[str, Any]],
+    st: Any, *, application_id: int, load_sources: Callable[[], tuple[list[dict[str, Any]] | None, str]],
     stable_analysis: dict[str, Any], selected_count: int,
     allocation_mode: str, max_bullets_per_project: int,
-    source_note: str = "",
 ) -> bool:
     with st.expander("Before generation — Base + Library project-bullet selection (V2.7)", expanded=False):
         st.caption("Both Base and Library bullets are now eligible. This read-only estimate uses the JD analysis, not paid project-scoring results; final selections can differ. It does not certify the best possible résumé.")
-        if source_note:
-            st.caption("Source: " + source_note)
         if not st.checkbox("Inspect mixed-source allocation for the selected projects", value=False,
                            key=f"phase9f_v27_preview_enable_{application_id}"):
             return False
+        candidates, source_note = load_sources()
+        if not candidates:
+            st.info("Combined evidence preview unavailable. " + source_note)
+            return False
+        if source_note:
+            st.caption("Source: " + source_note)
         try:
             view = preview_mixed_allocation(
                 candidates=candidates, stable_analysis=stable_analysis,
