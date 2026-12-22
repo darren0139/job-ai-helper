@@ -130,3 +130,46 @@ set "JOB_AI_HELPER_UI_PROFILE="
 ```
 
 Open the affected saved application, open cache inspection, and select an entry. Visit Tracker and Cache & Evidence Intelligence and return from each. Verify that the inspection, source filter and entry return without a pending maintenance action. Switch the inline scope once. Stop Streamlit with Ctrl+C. Compare `application_session_render` for full runs, `generation_view_catalogue` for reuse, `cache_restore_view` for panel state, and `application_cache_fragment` for cache-only interactions. Nested spans overlap. Keep the timing log local. Generate & Fit is unnecessary for this check.
+
+### B2.52e.6 long-page navigation
+
+Application Sessions has an **Application sections** sidebar. Links appear as the
+workflow renders the corresponding sections, including on partially configured
+applications. Jump links and Back to top use the browser's same-document anchors.
+Use **Section to resume → Remember section** to save an explicit destination
+for this workspace and application. On return from Tracker or Cache, use the
+Resume link. Opening cache, result and verification panels also records their
+section. Ordinary scrolling and anchor clicks are browser-local. Streamlit
+does not report the viewport position to the application.
+
+For live validation, enable Debug & Diagnostics and UI timing, open a fitted
+application, jump to saved results, remember that section, visit Tracker, and
+return. Check that jumping adds no application render and unchanged navigation
+reuses the generation catalogue. Open skill evidence details and confirm the
+fragment updates independently. Check a second application's bookmark separately.
+
+### Execution roadmap following B2.52e.6
+
+Generation and fitting currently run synchronously. The Phase 9F manager already
+owns frozen identities, generation persistence, uncertain model-attempt recovery
+and normal fitting's cooperative cancellation callback. The UI still supplies a
+widget progress callback, restores the result to the active session, and schedules
+Best-of through session state. Optimizer campaign checkpoints record candidate
+work but do not claim ownership of an application execution.
+
+1. Add durable attempt ownership to the Phase 9F lifecycle. Atomically claim an
+   immutable request with workspace, application, execution and draft identities,
+   confirmed Base, JD and evidence fingerprints, model/settings and policy
+   versions. Deduplicate submissions across sessions. Validate the claim again
+   at publication, including revision changes during fitting.
+2. Dispatch one claimed attempt at a time. Start with existing-draft normal fit,
+   replace widget callbacks with progress events, and attach completion by
+   execution identity. Then integrate generation with existing paid-stage
+   accounting and recovery. Capture Best-of intent on submission.
+3. Expose bounded read-only status projections in a sidebar fragment. Poll only
+   while work is active. Record a cancellation request until the worker confirms
+   it at a safe boundary. On restart reconcile interrupted claims and uncertain
+   provider attempts before permitting retry. Approval remains a user action.
+4. Gate rollout on two-session duplicate submissions, navigation/disconnect during
+   work, stale-context publication, worker interruption, cancellation, budget and
+   cache parity tests using disposable databases and controlled providers.

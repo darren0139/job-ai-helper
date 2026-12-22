@@ -155,7 +155,8 @@ class DocumentInputTests(unittest.TestCase):
                 document.build_tailoring_evidence_opportunities(current, [])
 
     def test_results_order_and_one_taxonomy_surface(self):
-        source = (ROOT / 'app.py').read_text(encoding='utf-8')
+        from tests.workflow_source import workflow_source
+        source = workflow_source()
         ast.parse(source)
         index = source.index('    if report:\n        overall_score')
         section = source[index:source.index('        phase9a_jd_record:', index)]

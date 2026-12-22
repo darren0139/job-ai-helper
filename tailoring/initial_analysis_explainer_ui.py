@@ -382,12 +382,13 @@ def render_application_bound_jd(st, application_id):
             binding = json.loads(app["entry_binding_json"] or "{}") if "entry_binding_json" in app.keys() else {}
             if not binding and "initial_analysis_binding_json" in app.keys():
                 binding = json.loads(app["initial_analysis_binding_json"] or "{}")
-            report = json.loads(app["report_json"] or "{}")
+            report_json = app["report_json"]
             if "initial_analysis_id" in app.keys() and app["initial_analysis_id"]:
                 saved = conn.execute("SELECT report_json FROM application_analysis_versions WHERE application_id=? AND analysis_id=?",
                                      (application_id, app["initial_analysis_id"])).fetchone()
                 if saved:
-                    report = json.loads(saved[0])
+                    report_json = saved[0]
+            report = json.loads(report_json or "{}")
             raw = binding.get("raw_jd_text") or report.get("raw_jd_text")
             if not raw:
                 return

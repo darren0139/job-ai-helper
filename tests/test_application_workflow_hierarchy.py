@@ -98,7 +98,8 @@ class WorkflowHierarchyTests(unittest.TestCase):
         self.assertIn('selected_base_job_match_ab', _IMMUTABLE_ANALYSIS_FIELDS)
 
     def test_ui_umbrella_and_order_before_explicit_execution(self):
-        source = (ROOT / 'app.py').read_text(encoding='utf-8')
+        from tests.workflow_source import workflow_source
+        source = workflow_source()
         section = source[source.index('elif page == "Application Sessions":'):source.index('        phase9e_ready =')]
         self.assertNotIn('st.header("Results")', section)
         ordered = ['st.header("Application workflow")', 'render_application_bound_jd(st',

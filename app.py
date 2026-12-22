@@ -8,7 +8,7 @@ Run locally:
 from __future__ import annotations
 
 from tailoring.ui_timing import finish_ui_timing, profiled_ui_scope, start_ui_timing, timed_ui_call
-from tailoring.phase9f_navigation_state import application_view, bind_workspace_view, view_expander, view_tabs
+from tailoring.phase9f_navigation_state import bind_workspace_view, view_expander, view_tabs
 
 _ui_startup = start_ui_timing("script_startup")
 _ui_imports = start_ui_timing("startup_imports_and_definitions")
@@ -2907,12 +2907,11 @@ elif page == "Application Sessions":
 
         reset_application_cache_state(st)
     st.header("Application workflow")
-    if st.session_state.get("current_application_id") is not None:
-        resume_section = application_view(st.session_state, st.session_state["current_application_id"]).get("last_section")
-        if resume_section == "fitting-and-saved-results":
-            st.markdown("[Jump to fitting and saved results](#fitting-and-saved-results)")
+    from tailoring.session_section_navigation import SectionNavigation, section_bookmark, skill_evidence_details
+    section_navigation = SectionNavigation(st.session_state.get("current_application_id"))
     if st.session_state.get("current_application_id") is not None:
         from tailoring.initial_analysis_explainer_ui import render_application_bound_jd
+        section_navigation.add("bound-job", "Job requirements and description", marker=True)
         timed_ui_call("session_bound_jd", render_application_bound_jd, st, int(st.session_state["current_application_id"]))
     input_suffix = st.session_state["input_reset_counter"]
 
@@ -3447,12 +3446,14 @@ elif page == "Application Sessions":
     _ui_tailoring_controls = _ui_saved_results = None
 
     if current_application_id is not None and not report:
+        section_navigation.add("saved-analysis", "Initial résumé analysis", marker=True)
         st.subheader("Step 1 — Initial Résumé Analysis")
         from tailoring.initial_analysis_explainer_ui import render_application_initial_analysis, render_discovery_history
         render_application_initial_analysis(st, int(current_application_id), resume_only=True, show_comparison=False)
         render_discovery_history(st, int(current_application_id))
     if report:
         overall_score = saved_overall_score(report)
+        section_navigation.add("saved-analysis", "Saved analysis", marker=True)
         passed = bool(report.get("passes_ats_threshold", False))
 
         st.divider()
@@ -3527,6 +3528,7 @@ elif page == "Application Sessions":
         }
         if current_application_id is not None:
             st.subheader("Step 3 — Tailoring base decision")
+            section_navigation.add("tailoring-base", "Tailoring base decision", marker=True)
             # b251_source_synchronization_ui: passive preview + guarded explicit revision
             from tailoring.source_synchronization_ui_b251 import render_source_synchronization
             timed_ui_call("session_source_synchronization", render_source_synchronization, st, application_id=int(current_application_id))
@@ -5904,11 +5906,7 @@ elif page == "Application Sessions":
                     ),
                 )
 
-                with st.expander("Evidence-supported additions"):
-                    st.json(skills_result.get("evidence_supported_additions", []))
-
-                with st.expander("Unsupported JD skills"):
-                    st.json(skills_result.get("unsupported_jd_skills", []))
+                skill_evidence_details(current_application_id, skills_result)
 
             if project_result and not workspace_edit_required:
                 current_rephrase_generation_id = str(
@@ -8275,6 +8273,7 @@ elif page == "Application Sessions":
                     )
 
                 st.subheader("Fitting and saved results", anchor="fitting-and-saved-results")
+                section_navigation.add("fitting-and-saved-results", "Generate & Fit")
                 st.info(
                     "Step 3 — Generate & Fit uses the current application draft. "
                     "If you want to improve grounded project bullets, use Step 2 above and Apply "
@@ -8843,6 +8842,7 @@ elif page == "Application Sessions":
             if phase9f_f_active and current_application_id is not None:
                 from database.tailoring_version_manager import DB_PATH as evidence_cache_workspace_db
                 from tailoring.evidence_cache_management_ui import render_application_cache
+                section_navigation.add("execution-cache", "Cache & Evidence Intelligence", marker=True)
 
                 render_application_cache(
                     st, int(current_application_id), fit_result, evidence_cache_workspace_db,
@@ -8939,6 +8939,7 @@ elif page == "Application Sessions":
             finish_ui_timing("session_tailoring_controls", _ui_tailoring_controls)
             _ui_tailoring_controls = None
             _ui_saved_results = start_ui_timing("session_saved_results")
+            section_navigation.add("saved-results", "Saved results", marker=True)
             phase8_result_rendered_above_approval = False
             score_post_fit_control = timed_ui_call("session_score_generation_control", get_application_generation_control,
                 current_application_id
@@ -9316,6 +9317,7 @@ elif page == "Application Sessions":
 
             st.divider()
             st.subheader("Verify and Approve Résumé")
+            section_navigation.add("verify-resume", "Verification and approval", marker=True)
             st.caption(
                 "Workflow order: build and fit the document; Phase 8 then "
                 "verifies the exact fitted generation automatically. Review "
@@ -9538,6 +9540,7 @@ elif page == "Application Sessions":
 
         st.divider()
         st.header("Tailored Cover Letter")
+        section_navigation.add("tailored-cover-letter", "Tailored Cover Letter")
 
         if current_application_id is not None:
             timed_ui_call("session_cover_letter_render", render_application_output_cover_letter,
@@ -9780,6 +9783,9 @@ elif page == "Application Sessions":
     finish_ui_timing("session_tailoring_controls", _ui_tailoring_controls)
     finish_ui_timing("session_saved_results", _ui_saved_results)
     finish_ui_timing("application_session_render", _ui_saved_session)
+    if current_application_id is not None:
+        with section_navigation.sidebar:
+            section_bookmark(current_application_id, section_navigation.sections)
 
 elif page == "Job Finder":
     render_job_finder()
