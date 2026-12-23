@@ -316,7 +316,8 @@ _RUNTIME_MODELS: dict[str, str] = {
     ),
 }
 
-_LAST_CALL_METADATA: dict[str, Any] = {}
+_LAST_CALL_METADATA: ContextVar[dict[str, Any]] = ContextVar("last_call_metadata", default={})
+_COMPLETION_BOUNDARY = ContextVar("completion_boundary", default=None)
 _CALL_LEDGER: ContextVar[tuple[dict[str, Any], ...]] = ContextVar(
     "llm_call_ledger",
     default=(),
@@ -408,7 +409,7 @@ def get_active_model(
 def get_last_call_metadata() -> dict[str, Any]:
     """Return metadata captured from the most recent LLM response."""
     return deepcopy(
-        _LAST_CALL_METADATA
+        _LAST_CALL_METADATA.get()
     )
 
 
@@ -522,7 +523,6 @@ def record_external_usage(
     operation: str = "external",
 ) -> dict[str, Any]:
     """Record LiteLLM usage from operations outside completion()."""
-    global _LAST_CALL_METADATA
 
     metadata = {
         "route": route,
@@ -535,7 +535,7 @@ def record_external_usage(
         "usage": _serialise_usage(usage),
         "elapsed_seconds": round(float(elapsed_seconds or 0.0), 3),
     }
-    _LAST_CALL_METADATA = metadata
+    _LAST_CALL_METADATA.set(metadata)
     _CALL_LEDGER.set((*_CALL_LEDGER.get(), deepcopy(metadata)))
     return deepcopy(metadata)
 
@@ -1113,7 +1113,6 @@ def _record_response_metadata(
     elapsed_seconds: float,
 ) -> None:
     """Store lightweight response metadata for debugging."""
-    global _LAST_CALL_METADATA
 
     choices = getattr(
         response,
@@ -1147,7 +1146,7 @@ def _record_response_metadata(
         ),
         "elapsed_seconds": round(elapsed_seconds, 3),
     }
-    _LAST_CALL_METADATA = metadata
+    _LAST_CALL_METADATA.set(metadata)
     _CALL_LEDGER.set((*_CALL_LEDGER.get(), deepcopy(metadata)))
 
 
@@ -1228,6 +1227,9 @@ def _run_completion_with_retries(
     for attempt in range(
         API_RETRY_ATTEMPTS
     ):
+        boundary = _COMPLETION_BOUNDARY.get()
+        if boundary is not None:
+            boundary()
         started_at = time.perf_counter()
 
         try:

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 import hashlib
 import os
 import tempfile
@@ -56,7 +57,7 @@ class Phase9FTailoringExecutionStreamlitTests(unittest.TestCase):
         self.source_docx = self.root / "source.docx"
         self.output_docx = self.root / "output.docx"
         self.output_pdf = self.root / "output.pdf"
-        self.source_docx.write_bytes(b"phase9f-f-settings-source")
+        Document().save(self.source_docx)
         self.output_docx.write_bytes(b"phase9f-f-settings-output-docx")
         self.output_pdf.write_bytes(b"phase9f-f-settings-output-pdf")
         self.environment = {
@@ -455,21 +456,14 @@ class Phase9FTailoringExecutionStreamlitTests(unittest.TestCase):
             "balanced",
         )
 
-    def test_f_normal_generation_has_visible_spinner_feedback(self) -> None:
+    def test_f_normal_generation_submits_and_returns_to_status(self) -> None:
         app_text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
-        message = '"Generating Projects and Skills from the frozen application context..."'
-        self.assertIn(message, app_text)
-        message_at = app_text.index(message)
-        spinner_at = app_text.rfind("with st.spinner(", 0, message_at)
-        call_at = app_text.index(
-            "normal_generation = run_phase9f_normal_generation(",
-            message_at,
-        )
-        rerun_at = app_text.index("st.rerun()", call_at)
-        self.assertGreaterEqual(spinner_at, 0)
-        self.assertLess(spinner_at, message_at)
-        self.assertLess(message_at, call_at)
-        self.assertLess(call_at, rerun_at)
+        start = app_text.index('key=f"generate_projects_skills_{current_application_id}"')
+        end = app_text.index("phase9f_sections = run_phase9f_tailoring_projects_skills(", start)
+        route = app_text[start:end]
+        self.assertLess(route.index("submit_tailoring("), route.index("st.rerun()"))
+        self.assertIn("generate_only=True", route)
+        self.assertIn("controls_blocked=bool(background_job_blocker)", app_text)
 
     def test_legacy_uncertain_stage_keeps_controls_locked(self) -> None:
         self._add_evidence()

@@ -158,6 +158,11 @@ Install dependencies:
 pip install -r requirements.txt
 ```
 
+Local installs and CI both use Streamlit 1.69.0 from `requirements.txt`.
+The fragment and workspace-restoration tests also cover 1.58.0 for existing
+development environments. When updating the pin, run the affected AppTest
+suites and the full project checks before adopting the new release.
+
 ### Environment Variables
 
 Copy `.env.example` to `.env`.

@@ -11,7 +11,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class Phase9E1UIOrderingTests(unittest.TestCase):
     def test_application_flow_renders_source_before_analysis_details(self) -> None:
-        text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
+        from tests.workflow_source import workflow_source
+        text = workflow_source()
         # The full seven-stage hierarchy is owned by
         # test_application_workflow_hierarchy. This test retains the separate
         # legacy detail/action ordering contract under that workflow umbrella.

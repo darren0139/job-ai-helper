@@ -111,9 +111,9 @@ def _comparison_for_scope(scope, base, final, projects, report, raw_jd, policy, 
 
 
 def render_saved_comparison(st, *, application_id, generation_id, generation, execution, decision,
-                            baseline_report, raw_jd, native_score, repo_root):
+                            baseline_report, raw_jd, native_score, repo_root, load_execution=False):
     key = f'phase9f_base_final_{application_id}_{generation_id}'
-    panel = st.expander('Selected Base vs Final Tailored', expanded=True, key=key, on_change='rerun')
+    panel = st.expander('Selected Base vs Final Tailored', expanded=False, key=key, on_change='rerun')
     if not panel.open:
         return
     with panel:
@@ -121,6 +121,16 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
                 or generation.get('generation_id') != generation_id):
             st.info('The selected application has no matching saved fitting generation.')
             return
+        if load_execution:
+            from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
+
+            try:
+                execution = get_phase9f_tailoring_execution(application_id, generation_id=generation_id)
+            except (OSError, SQLiteError, ValueError):
+                execution = None
+            if not execution:
+                st.info("The saved fitting execution is unavailable.")
+                return
         fit = generation.get('fit_result') or {}
         settings = generation.get('generation_settings') or {}
         provenance = settings.get('phase9f_f_provenance') or {}
@@ -174,7 +184,11 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
         scope = (application_id, generation_id, base_hash, final_hash)
         try:
             baseline = {key: baseline_report.get(key) for key in ('raw_jd_text', 'stable_analysis')}
-            comparison = _comparison_for_scope(scope, base, final, generation.get('projects'), baseline,
+            from tailoring.b250c5a_jd_link_recovery import recover_projects
+            projects, recovery_note = recover_projects(generation, execution, baseline, raw_jd, policy, jd_hash)
+            if recovery_note:
+                st.caption(recovery_note)
+            comparison = _comparison_for_scope(scope, base, final, projects, baseline,
                                                raw_jd, policy, jd_hash, base_error, final_error)
         except ValueError as exc:
             _render_native_score(st, current)
@@ -187,8 +201,6 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
 def render_historical_comparison(st, *, application_id, decision, workspace,
                                  baseline_report, raw_jd, repo_root):
     """Display a saved fit for the same frozen decision while its policy is stale."""
-    from database.phase9f_tailoring_execution_manager import get_phase9f_tailoring_execution
-
     fingerprint = (decision or {}).get('decision_fingerprint')
     if not fingerprint:
         return
@@ -201,18 +213,13 @@ def render_historical_comparison(st, *, application_id, decision, workspace,
                 or (generation.get('fit_result') or {}).get('fit_one_page') is not True):
             continue
         generation_id = generation['generation_id']
-        try:
-            execution = get_phase9f_tailoring_execution(application_id, generation_id=generation_id)
-        except (OSError, SQLiteError, ValueError):
-            return
-        if execution:
-            st.markdown('### R\u00e9sum\u00e9 Changes & Selection Decisions')
-            st.caption(f'Saved fitting generation {generation_id[:8]} \u00b7 Read-only')
-            render_saved_comparison(
-                st, application_id=application_id, generation_id=generation_id, generation=generation,
-                execution=execution, decision=decision, baseline_report=baseline_report, raw_jd=raw_jd,
-                native_score=None, repo_root=repo_root,
-            )
+        st.markdown('### Résumé Changes & Selection Decisions')
+        st.caption(f'Saved fitting generation {generation_id[:8]} · Read-only')
+        render_saved_comparison(
+            st, application_id=application_id, generation_id=generation_id, generation=generation,
+            execution=None, decision=decision, baseline_report=baseline_report, raw_jd=raw_jd,
+            native_score=None, repo_root=repo_root, load_execution=True,
+        )
         return
 
 

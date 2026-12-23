@@ -129,6 +129,23 @@ def phase8_native_bonus(receipt, *, raw_jd, final_path, selected_base_sha256):
         return unavailable('The selected verification lacks compatible actual DOCX receipts.')
 
 
+def preserves_native_bonus(before, after):
+    """Require the same bound JD/Base and no loss in an applicable bonus lane."""
+    if (before.get('status') != 'verified' or after.get('status') != 'verified'
+            or before.get('jd_sha256') != after.get('jd_sha256')
+            or before.get('before_docx_sha256') != after.get('before_docx_sha256')
+            or set(before['lanes']) != set(after['lanes'])):
+        return False
+    for key, old in before['lanes'].items():
+        new = after['lanes'][key]
+        if new['status'] != old['status']:
+            return False
+        if old['status'] == 'applicable' and (new['available_units'] != old['available_units']
+                or new['after_units'] + 1e-8 < old['after_units']):
+            return False
+    return True
+
+
 def bind_selected_base_docx(authority, artifact):
     """Bind an existing Selected Base analysis to the actual frozen DOCX bytes."""
     from parse import read_resume_docx

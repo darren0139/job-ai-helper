@@ -136,8 +136,9 @@ class SettingsTests(unittest.TestCase):
         self.assertNotIn('phase9f_auto_bestof_pending_156', self.ui.session_state)
     def test_actual_app_click_capture_precedes_three_dispatches(self):
         app=(ROOT/'app.py').read_text(encoding='utf-8')
-        self.assertEqual(app.count('requested_mode=_b214_requested_optimizer'),3)
-        self.assertLess(app.index('_b214_requested_optimizer = configured_mode'),app.index('normal_fit = run_phase9f_normal_fit('))
+        self.assertEqual(app.count('requested_mode=_b214_requested_optimizer'),2)
+        self.assertLess(app.index('_b214_requested_optimizer = configured_mode'),
+                        app.index('optimizer_mode=_b214_requested_optimizer'))
         self.assertEqual(app.count('_b214_settings_widget(st, current_application_id,'),23)
         self.assertIn('"review_joint_skill_bullet_refinement": review_joint_skills', app)
 

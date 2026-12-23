@@ -76,7 +76,8 @@ class Phase9E1BlueprintLifecycleUsabilityTests(unittest.TestCase):
             lifecycle,
         )
         self.assertIn("phase8_force_open = bool(", app)
-        self.assertIn("expanded=phase8_force_open", app)
+        self.assertIn("if phase8_force_open:", app)
+        self.assertIn("st.session_state[phase8_panel_key] = True", app)
 
 
     def test_global_blueprints_route_reads_application_id_from_session_state(

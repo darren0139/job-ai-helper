@@ -23,6 +23,17 @@ DB_PATH = Path("data/applications.db")
 TAILORED_RESUME_DIR = Path("outputs/tailored_resumes")
 PREVIEW_DIR = Path("outputs/resume_previews")
 TAILORING_PERSISTENCE_VERSION = "tailored-session-persistence-v1"
+_generation_view_marker = object()
+
+
+def invalidate_generation_views():
+    """Expire render-only summaries after committed generation changes."""
+    global _generation_view_marker
+    _generation_view_marker = object()
+
+
+def generation_view_marker():
+    return _generation_view_marker
 
 
 def _connect() -> sqlite3.Connection:
@@ -114,6 +125,7 @@ def save_application_tailoring_generation(
     generation_settings: Any = None,
     docx_path: str | Path | None = None,
     pdf_path: str | Path | None = None,
+    before_write=None,
 ) -> int:
     """
     Insert or update one generation.
@@ -132,6 +144,13 @@ def save_application_tailoring_generation(
     now = datetime.now().isoformat(timespec="seconds")
     connection = _connect()
     cursor = connection.cursor()
+    if before_write is not None:
+        try:
+            cursor.execute("BEGIN IMMEDIATE")
+            before_write()
+        except BaseException:
+            connection.close()
+            raise
 
     cursor.execute(
         """
@@ -214,6 +233,7 @@ def save_application_tailoring_generation(
     )
     row = cursor.fetchone()
     connection.commit()
+    invalidate_generation_views()
     connection.close()
 
     if row is None:
@@ -417,5 +437,6 @@ def delete_application_tailoring_generations(
     )
     deleted = max(0, int(cursor.rowcount or 0))
     connection.commit()
+    invalidate_generation_views()
     connection.close()
     return deleted

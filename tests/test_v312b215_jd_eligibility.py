@@ -58,8 +58,14 @@ def make_handoff_fixture_docx(path):
         'Unity, C#',
     )
     doc = Document()
-    for paragraph in paragraphs:
-        doc.add_paragraph(paragraph)
+    # B2.49's actual-DOCX uniqueness check requires styled project bullets.
+    # Keep every paragraph's text and position unchanged: only the three
+    # Training Application bullets receive an explicit List Bullet style.
+    for index, paragraph in enumerate(paragraphs):
+        doc.add_paragraph(
+            paragraph,
+            style="List Bullet" if 5 <= index <= 7 else "Normal",
+        )
     doc.save(path)
     # Verify the actual serialized fixture, not only the intended text.
     readback = '\n'.join(p.text for p in Document(path).paragraphs)

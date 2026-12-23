@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from tailoring.phase9f_navigation_state import navigation_selectbox
 
 from database.application_blueprint_manager import (
     get_current_application_blueprint_decision,
@@ -15,6 +16,7 @@ from database.tailoring_generation_control import (
     delete_tailoring_generation,
     get_application_generation_control,
     get_tailoring_generation_delete_plan,
+    get_tailoring_generation,
     list_tailoring_generations,
     record_generation_metadata,
     restore_tailoring_generation_as_draft,
@@ -243,6 +245,16 @@ def build_resume_workspace_state(
     }
 
 
+def apply_background_workspace_selection(state, application_id, options, loaded_id):
+    """Synchronize the version picker before it is instantiated on a full rerun."""
+    requested = state.pop(f"background_workspace_selection_{application_id}", None)
+    if requested in options and requested == loaded_id:
+        from tailoring.phase9f_navigation_state import _remember
+        key = f"phase9e1_workspace_version_{application_id}"
+        state[key] = requested
+        _remember(state, key, "", None)
+
+
 def get_resume_workspace_context(
     application_id: int,
 ) -> dict[str, Any]:
@@ -257,9 +269,11 @@ def _get_resume_workspace_context_for_decision(
     decision: dict[str, Any] | None,
 ) -> dict[str, Any]:
     """Assemble read-only state using a decision validated in this render."""
+    from tailoring.generation_view_reads import display_generations
+
     binding = decision if _is_active_binding(decision) else None
     control = get_application_generation_control(int(application_id))
-    generations = list_tailoring_generations(int(application_id))
+    generations = display_generations(application_id, full_reader=list_tailoring_generations)
     loaded_id = _clean(
         st.session_state.get(
             f"tailored_generation_id_{application_id}",
@@ -273,6 +287,14 @@ def _get_resume_workspace_context_for_decision(
         phase9e_binding=binding,
     )
     state["phase9e_binding"] = binding
+    loaded = state.get("loaded_generation")
+    if loaded and loaded.get("_display_summary"):
+        full = get_tailoring_generation(application_id, loaded_id)
+        if (not full or _status(full) != _status(loaded)
+                or not _belongs_to_current_scope(full, binding)):
+            state.update(loaded_generation=None, loaded_mode="none")
+        else:
+            state["loaded_generation"] = full
     return state
 
 
@@ -731,6 +753,9 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
             if _generation_id(version)
         }
         options = list(current_by_id)
+        # A loaded background result is an explicit selection. Apply it before
+        # creating the workspace widget so its remembered value cannot win.
+        apply_background_workspace_selection(st.session_state, application_id, current_by_id, loaded_id)
         default_id = (
             loaded_id
             if loaded_id in current_by_id
@@ -739,7 +764,8 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
             else options[0]
         )
 
-        selected_id = st.selectbox(
+        selected_id = navigation_selectbox(
+            st,
             "Current résumé version",
             options=options,
             index=options.index(default_id),
@@ -751,6 +777,11 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
             key=f"phase9e1_workspace_version_{application_id}",
         )
         selected = current_by_id[selected_id]
+        if selected.get("_display_summary"):
+            selected = get_tailoring_generation(application_id, selected_id)
+            if not selected or not _belongs_to_current_scope(selected, state["phase9e_binding"]):
+                st.info("This saved version changed. Reopen the workspace to refresh the list.")
+                return state
         selected_status = _status(selected)
         selected_is_current_approved = bool(
             approved is not None and selected_id == approved_id
@@ -910,7 +941,9 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
                             revision = _begin_approved_revision(
                                 application_id=int(application_id),
                                 approved=selected,
-                                existing_revision=revision_draft,
+                                existing_revision=(get_tailoring_generation(application_id, _generation_id(revision_draft))
+                                                   if revision_draft and revision_draft.get("_display_summary")
+                                                   else revision_draft),
                             )
                             st.session_state.pop(
                                 revise_confirm_key,
@@ -1113,7 +1146,8 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
                 if _generation_id(version)
             }
             history_ids = list(history_by_id)
-            history_id = st.selectbox(
+            history_id = navigation_selectbox(
+                st,
                 "Historical résumé version",
                 options=history_ids,
                 format_func=lambda value: _history_label(
@@ -1122,6 +1156,11 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
                 key=f"phase9e1_workspace_history_{application_id}",
             )
             historical = history_by_id[history_id]
+            if historical.get("_display_summary"):
+                historical = get_tailoring_generation(application_id, history_id)
+                if not historical:
+                    st.info("This saved version is no longer available.")
+                    return state
             history_plan = get_tailoring_generation_delete_plan(
                 application_id=int(application_id),
                 generation_id=history_id,

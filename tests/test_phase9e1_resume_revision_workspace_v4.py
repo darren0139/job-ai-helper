@@ -179,7 +179,7 @@ class Phase9E1ResumeWorkspaceV4Tests(unittest.TestCase):
 
     def test_app_gates_mutation_while_approved_is_read_only(self) -> None:
         text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
-        self.assertIn("workspace_requires_edit_draft(", text)
+        self.assertIn('workspace_edit_required = timed_ui_call("session_edit_draft_status", workspace_requires_edit_draft,', text)
         self.assertIn("workspace_edit_required", text)
         self.assertIn(
             "Revise approved résumé from the Résumé Workspace",

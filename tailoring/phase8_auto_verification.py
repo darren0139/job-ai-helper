@@ -11,6 +11,7 @@ from tailoring.phase8_verification import (
     build_phase8_generation_snapshot_fingerprint,
     document_artifact_is_current,
 )
+from tailoring.final_uniqueness_b249d import receipt_policy_is_current
 from tailoring.job_match_ab_analysis import inspect_job_match_ab_lifecycle
 
 PHASE8_AUTO_VERIFY_VERSION = "phase8-auto-verify-v1"
@@ -43,6 +44,8 @@ def phase8_verification_is_current(
             and not isinstance(verification.get('document_analysis'), dict)):
         return False  # A legacy profile comparison is not a document-grounded certificate.
     if not document_artifact_is_current(verification, generation_state):
+        return False
+    if not receipt_policy_is_current(verification, generation_state):
         return False
     if str(verification.get("phase8_version") or "").strip() != PHASE8_VERIFICATION_VERSION:
         return False
@@ -81,6 +84,8 @@ def phase8_verification_refresh_reason(
         return 'legacy_profile_only_requires_new_selected_base_docx_verification'
     if not document_artifact_is_current(verification, generation_state):
         return 'actual_final_document_changed_or_unavailable'
+    if not receipt_policy_is_current(verification, generation_state):
+        return 'achievement_uniqueness_requires_fresh_verification'
     if str(verification.get("phase8_version") or "").strip() != PHASE8_VERIFICATION_VERSION:
         return "phase8_version_mismatch"
     if (

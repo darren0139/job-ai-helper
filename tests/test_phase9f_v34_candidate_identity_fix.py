@@ -175,13 +175,39 @@ class UIContract(unittest.TestCase):
         self.assertIn("result.get('status')=='withheld' and run_mode in ('v33-evidence','v35-relevance','v37-same-work')",body)
         self.assertIn('Retry native comparison using the existing fitted résumé',body)
         self.assertIn('retry=execute_trial(run_mode,retry_docx,retry_generation,selected_optimizer,tie=tie_preference,force=True)',body)
-        self.assertIn('checked=evaluate_auto(audit=audit,projects=projects,fit=fit,',body)
-        self.assertIn('return run_cached_trial(execute=fresh,',body)
-        self.assertIn("checked=selected_base_floor_gate(checked,checked.get('a_vs_starting'))",body)
+        self.assertIn('return execute_bestof_trial(',body)
         self.assertIn("'verification_stage': result.get('verification_stage') or ''",body)
         self.assertIn('Compare the existing fitted résumé with a JD-aware alternative',body)
         self.assertIn("'manual_existing_fit_trial':True",body)
         self.assertIn("mode_receipt.get('manual_existing_fit_trial') is True",body)
+        from unittest.mock import Mock, patch
+        from tailoring.phase9f_bestof_trial import execute_bestof_trial
+
+        audit, projects, fit = {}, {}, {}
+        generation = {"generation_id": "fitted"}
+        starting = {"status": "verified"}
+        checked = {"status": "withheld"}
+        boundary = Mock()
+        with (patch("tailoring.phase9f_optimizer_cache_v312b214b3.run_cached_trial",
+                    side_effect=lambda **kwargs: kwargs["execute"]()) as cache,
+              patch("tailoring.phase9f_automatic_bestof_v30.evaluate_auto", return_value=checked) as evaluate,
+              patch("tailoring.phase9f_automatic_bestof_v30.verify_fitted_a_against_baselines",
+                    return_value=starting) as verify,
+              patch("tailoring.phase9f_certified_selection_v36.selected_base_floor_gate",
+                    return_value={"status": "floor_checked"}) as floor):
+            result = execute_bestof_trial(
+                mode="v37-same-work", docx=Path("fitted.docx"), generation=generation,
+                optimizer=Mock(), audit=audit, fit=fit, projects=projects, baseline_report={},
+                raw_jd_text="synthetic JD", repo_root=Path("."), execution={},
+                application_id=7, live_identity={}, force=True, check_boundary=boundary,
+            )
+        self.assertTrue(cache.call_args.kwargs["force"])
+        self.assertIs(evaluate.call_args.kwargs["generation"], generation)
+        self.assertIs(evaluate.call_args.kwargs["check_boundary"], boundary)
+        boundary.assert_called_once()
+        verify.assert_called_once()
+        floor.assert_called_once_with(checked, starting)
+        self.assertEqual(result, {"status": "floor_checked"})
 
 
 if __name__=='__main__':unittest.main()

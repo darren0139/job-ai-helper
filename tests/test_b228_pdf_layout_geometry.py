@@ -4,7 +4,7 @@ import unittest
 
 from docx import Document
 
-from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout
+from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout, single_line_skill_categories
 from resume_builder.skills_section_compactor import compact_skills_one_step
 
 
@@ -52,6 +52,35 @@ class PdfLayoutGeometryTests(unittest.TestCase):
         self.assertEqual(estimate_skill_line_cost(result, "New Category", "Rust"), 1)
         self.assertTrue(page["observed_internal_gaps"]["between_sections"])
         self.assertTrue(page["observed_internal_gaps"]["within_sections"])
+
+    def test_compaction_preserves_complete_short_lines_and_can_trim_wrapped_lines(self):
+        import pymupdf
+
+        lines = [{"category": "Programming", "items": ["Java", "C++"]},
+                 {"category": "Tools", "items": ["Git", "Docker"]}]
+        with TemporaryDirectory() as folder:
+            pdf_path = Path(folder) / "layout.pdf"
+            docx_path = Path(folder) / "layout.docx"
+            Document().save(docx_path)
+            with pymupdf.open() as pdf:
+                page = pdf.new_page()
+                page.insert_text((90, 90), "SKILLS")
+                page.insert_text((90, 110), "Tools: Git,")
+                continuation = pdf.new_page()
+                continuation.insert_text((90, 90), "Docker")
+                continuation.insert_text((90, 110), "Programming: Java, C++")
+                pdf.save(pdf_path)
+            layout = measure_resume_layout(pdf_path, docx_path, skill_categories=["Programming", "Tools"])
+        single = single_line_skill_categories(layout, lines)
+        self.assertEqual(single, {"Programming"})
+        skills = {"skill_lines": lines, "skill_priorities": [
+            {"skill": label, "jd_relevance": 3} for label in ("Java", "C++", "Git", "Docker")
+        ]}
+        reduced, changed, action = compact_skills_one_step(
+            skills, minimum_total_items=2, observed_single_line_categories=frozenset(single))
+        self.assertTrue(changed)
+        self.assertEqual(action["category"], "Tools")
+        self.assertEqual(reduced["skill_lines"][0]["items"], ["Java", "C++"])
 
     def test_adaptive_reduction_can_recover_an_unrelated_singleton_line(self):
         skills = {

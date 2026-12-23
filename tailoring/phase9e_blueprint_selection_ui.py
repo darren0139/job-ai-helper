@@ -280,7 +280,7 @@ def _render_tailoring_base_snapshot_preview(
                         f"phase9e_tailoring_base_download_"
                         f"{application_id}_{selection_key}"
                     ),
-                    use_container_width=True,
+                    width="stretch",
                 )
 
             html = str(visual.get("html") or "")

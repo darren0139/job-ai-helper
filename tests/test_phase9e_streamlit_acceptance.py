@@ -523,7 +523,8 @@ class Phase9EStreamlitAcceptanceTests(unittest.TestCase):
         )
 
     def test_main_app_registers_phase9e_inside_application_sessions(self):
-        source = (HARNESS.parents[1] / "app.py").read_text(encoding="utf-8")
+        from tests.workflow_source import workflow_source
+        source = workflow_source()
         self.assertIn("render_phase9e_blueprint_selection(", source)
         self.assertIn("phase9e_ready", source)
         self.assertIn("phase9e_binding=phase9e_binding", source)

@@ -96,7 +96,8 @@ def represented_profile(profile, text):
 
 
 def analyze_actual_resume_against_jd(*, resume_text, jd_text, jd_profile,
-                                    resume_profile=None, canonical_requirements=None):
+                                    resume_profile=None, canonical_requirements=None,
+                                    keyword_matcher=None):
     """Use native matcher/scorer against the exact text, with bounded candidates."""
     if not str(resume_text or '').strip() or not str(jd_text or '').strip():
         raise ValueError('Exact resume/JD text required for document analysis')
@@ -105,9 +106,11 @@ def analyze_actual_resume_against_jd(*, resume_text, jd_text, jd_profile,
     expected, scope = project_requirement_scope(
         jd_text, canonical_requirements if canonical_requirements is not None else canonical['requirements'])
     keyword_rows = expected if scope else canonical['requirements']
-    keyword = build_deterministic_keyword_match(requirements=keyword_rows,
+    keyword_inputs = dict(requirements=keyword_rows,
         acronym_map=canonical['acronym_map'], resume_profile=profile, raw_resume_text=resume_text,
         include_interpersonal=not reviewed_exact_source_legacy_parser_active(jd_text))
+    keyword = (build_deterministic_keyword_match(**keyword_inputs) if keyword_matcher is None
+               else keyword_matcher(build_deterministic_keyword_match, keyword_inputs))
     stable = build_stable_analysis(jd_profile=jd_profile, keyword_match=keyword,
         raw_jd_text=jd_text, raw_resume_text=resume_text, resume_profile=profile,
         retrieval_mode_override='lexical')

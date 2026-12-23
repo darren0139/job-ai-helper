@@ -24,11 +24,18 @@ B229A1 = B229A0 + '-v312b229a1-jd-context-v1'
 B229B = B229A1 + '-v312b229b-linux-unix-v1'
 B229C = B229B + '-v312b229c-data-activity-v1'
 B229D = B229C + "-v312b229d-interpersonal-evidence-v1"
-DEFAULT_NATIVE_SCORER = B229D
+P3C2A = B229D + "-p3c2a-qualification-duration-v1"
+P3C2_CONTEXT_STACK = P3C2A + "-p3c2-context-stack-v1"
+P3C2D = P3C2_CONTEXT_STACK + "+p3c2d-v1"
+P3C2D1 = P3C2_CONTEXT_STACK + "+p3c2d-v1.1"
+P3C2D2 = P3C2D1 + "+language-implementation-witness-v1"
+P3C2D3 = P3C2D2 + "+experience-and-test-witness-v1"
+DEFAULT_NATIVE_SCORER = P3C2D3
 ROLLBACK_SCORER = 'stable-evidence-v1.16-phase6d20-v312b219a-software-testing-v1'
 POLICY_ONLY_EDGES = frozenset({
     (B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0),
-    (B229A1, B229B), (B229B, B229C), (B229C, B229D),
+    (P3C2_CONTEXT_STACK, P3C2D), (P3C2D, P3C2D1), (P3C2D1, P3C2D2), (P3C2D2, P3C2D3),
+    (B229A1, B229B), (B229B, B229C), (B229C, B229D), (B229D, P3C2A), (P3C2A, P3C2_CONTEXT_STACK),
 })
 JD_SCOPE_EDGES = frozenset({(B229A0, B229A1)})
 

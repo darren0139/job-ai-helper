@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 import copy
 import hashlib
 import json
@@ -161,7 +162,7 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
     def _source_bundle(self) -> dict:
         source_docx = self.root / "source.docx"
         if not source_docx.exists():
-            source_docx.write_bytes(b"phase9f-f-source-docx")
+            Document().save(source_docx)
         artifact_bytes = source_docx.read_bytes()
         return {
             "artifacts": [
@@ -1001,6 +1002,60 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         self.assertEqual(len(skills_calls), 1)
         self.assertEqual(completed["generation"]["generation_id"], incomplete[0]["generation_id"])
 
+    def test_background_runs_real_normal_manager_with_controlled_stages(self) -> None:
+        from functools import partial
+        from tailoring import phase9f_background as background
+
+        state = self._session("full")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        project_calls, fit_calls = [], []
+        with (
+            patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot),
+            patch.object(execution_manager, "resolve_exact_phase9f_d_source",
+                         side_effect=lambda **_kwargs: self._source_bundle()),
+            patch.object(execution_manager, "run_phase9f_normal_generation", partial(
+                execution_manager.run_phase9f_normal_generation,
+                projects_writer=self._projects_writer(project_calls), skills_writer=self._skills_writer,
+            )),
+            patch.object(execution_manager, "run_phase9f_normal_fit", partial(
+                execution_manager.run_phase9f_normal_fit, fit_writer=self._fit_writer(fit_calls),
+            )),
+        ):
+            execution_manager.prepare_or_reuse_phase9f_tailoring_execution(application_id=application_id)
+            queue = background.workspace_queue()
+            with patch.object(background, "start_worker"):
+                job_id, created = background.submit_tailoring(
+                    application_id, model="model-a", submission_action="generate_fit", paid_acknowledged=True,
+                    workspace_view_fingerprint="fixture-view-sha256")
+            self.assertTrue(created)
+            worker = background.start_worker(queue, background.execute_tailoring)
+            worker.join(30)
+            self.assertFalse(worker.is_alive())
+            job = queue.latest(application_id)
+            self.assertEqual(job["status"], "completed", job)
+            self.assertEqual(job["operation"], "generate_fit")
+            self.assertEqual(job["request"]["workspace_view_fingerprint"], "fixture-view-sha256")
+            self.assertTrue(job["progress"]["completed_stages"])
+            self.assertTrue(job["outcome"]["generation"]["created"])
+            # The completed fitting result is compared with the saved generated
+            # draft, so unchanged project selection is an available measurement.
+            self.assertEqual(job["outcome"]["changes"]["projects"], "unchanged")
+            self.assertIn("skills", job["outcome"]["changes"])
+            fitted = background.load_completed_result(application_id, job_id)
+            self.assertEqual(fitted["application_id"], application_id)
+            self.assertTrue(fitted["fit_result"]["fit_one_page"])
+            self.assertEqual(fitted["status"], "draft")
+            self.assertEqual(len(project_calls), 1)
+            self.assertEqual(len(fit_calls), 1)
+            synchronous = execution_manager.run_phase9f_normal_fit(
+                application_id=application_id, generation_id=fitted["generation_id"],
+            )["generation"]
+            self.assertEqual(synchronous["projects"], fitted["projects"])
+            self.assertEqual(synchronous["skills"], fitted["skills"])
+            self.assertEqual(synchronous["fit_result"]["page_count"], fitted["fit_result"]["page_count"])
+            self.assertEqual(len(project_calls), 1)
+
     def test_normal_fit_clones_a_durable_fit_without_paid_generation(self) -> None:
         state = self._session("full")
         application_id = state["application_id"]
@@ -1633,8 +1688,8 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         application_id = state["application_id"]
         self._add_evidence(1)
         source_docx = self.root / "source.docx"
-        original_bytes = b"phase9f-f-source-docx"
-        source_docx.write_bytes(original_bytes)
+        Document().save(source_docx)
+        original_bytes = source_docx.read_bytes()
         project_calls: list[dict] = []
         skill_calls: list[dict] = []
         fit_calls: list[dict] = []

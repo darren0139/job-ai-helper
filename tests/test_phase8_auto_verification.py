@@ -69,10 +69,10 @@ class Phase8AutoVerificationTests(unittest.TestCase):
         )
         self.assertNotIn("job_match_ab", legacy)
 
-    def test_ui_contract_auto_verifies_without_auto_approve(self):
+    def test_ui_contract_exposes_explicit_verification_without_auto_approve(self):
         ui = Path("tailoring/phase8_verification_ui.py").read_text(encoding="utf-8")
         app = Path("app.py").read_text(encoding="utf-8")
-        self.assertIn("Automatically verifying the exact fitted résumé", ui)
+        self.assertIn("Verify exact fitted résumé", ui)
         self.assertIn("Re-run Phase 8 verification", ui)
         self.assertNotIn("Verify Selected Tailored Résumé", ui)
         self.assertNotIn("approve_tailoring_generation(", ui)
