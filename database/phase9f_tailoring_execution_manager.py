@@ -2115,6 +2115,7 @@ def _save_normal_generation(
     base_content_fingerprint: str = "",
     content_fingerprint: str = "",
     content_changed: bool | None = None,
+    before_write: Callable[[], None] | None = None,
 ) -> dict[str, Any]:
     """Persist normal generation state; results never live in the F row."""
     save_application_tailoring_generation(
@@ -2129,6 +2130,7 @@ def _save_normal_generation(
         generation_settings=settings,
         docx_path=(fit_result or {}).get("docx_path") if isinstance(fit_result, dict) else None,
         pdf_path=(fit_result or {}).get("pdf_path") if isinstance(fit_result, dict) else None,
+        **({"before_write": before_write} if before_write is not None else {}),
     )
     record_generation_metadata(
         application_id=int(application_id),
@@ -2154,6 +2156,10 @@ def _save_normal_generation(
 
 
 def _persist_normal_generation_with_retry(**kwargs: Any) -> dict[str, Any]:
+    if kwargs.get("before_write") is not None:
+        # A failed publication fence is a stale execution, not an uncertain
+        # provider response. Stage results were made durable separately.
+        return _save_normal_generation(**kwargs)
     try:
         return _save_normal_generation(**kwargs)
     except Exception as first_error:
@@ -2422,8 +2428,18 @@ def run_phase9f_normal_generation(
     generation_settings: dict[str, Any] | None = None,
     generation_model: str | None = None,
     qualification_canary: dict[str, Any] | None = None,
+    check_boundary: Callable[[], None] | None = None,
+    publication_scope: Callable[[], Any] | None = None,
+    progress_callback: Callable[[str], None] | None = None,
 ) -> dict[str, Any]:
     """Run/resume one normal Application Session generation under frozen F truth."""
+    def report_progress(message: str) -> None:
+        if progress_callback is not None:
+            try:
+                progress_callback(message)
+            except Exception:
+                pass  # Telemetry must never change generation behavior.
+
     execution, prepared, settings, model, inputs = _prepare_normal_generation(
         application_id=application_id,
         actor_label=actor_label,
@@ -2431,6 +2447,7 @@ def run_phase9f_normal_generation(
         generation_model=generation_model,
         **({"qualification_canary": qualification_canary} if qualification_canary is not None else {}),
     )
+    report_progress("Frozen evidence pool prepared")
     generation_input_fingerprint = inputs["generation_input_fingerprint"]
     generation = _find_normal_generation(
         application_id=application_id,
@@ -2438,6 +2455,7 @@ def run_phase9f_normal_generation(
         input_fingerprint=generation_input_fingerprint,
     )
     if generation is not None and _normal_generation_is_complete(generation):
+        report_progress("Compatible saved Projects and Skills generation reused")
         return {
             "execution": execution,
             "generation": generation,
@@ -2504,6 +2522,7 @@ def run_phase9f_normal_generation(
         stage_result_skills: Any = None,
         changed: bool | None = None,
         content_fingerprint: str = "",
+        before_write: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         return _persist_normal_generation_with_retry(
             application_id=application_id,
@@ -2518,10 +2537,13 @@ def run_phase9f_normal_generation(
             base_content_fingerprint=inputs["persisted_context"]["phase9e_base_content_fingerprint"],
             content_fingerprint=content_fingerprint,
             content_changed=changed,
+            **({"before_write": before_write} if before_write is not None else {}),
         )
 
     project_state = (lifecycle.get("stages") or {}).get("projects") or {}
     if scope.get("projects_addressable") and project_state.get("status") != "completed":
+        if check_boundary is not None:
+            check_boundary()
         project_input_fingerprint = _stage_input_for_normal_generation(
             execution=execution,
             generation_input_fingerprint=generation_input_fingerprint,
@@ -2554,6 +2576,7 @@ def run_phase9f_normal_generation(
             },
         )
         reset_call_ledger()
+        report_progress("Project selection stage started")
         projects = projects_writer(
             **_writer_kwargs(
                 projects_writer,
@@ -2593,6 +2616,7 @@ def run_phase9f_normal_generation(
             },
             stage_result_projects=projects,
         )
+        report_progress("Project selection stage completed")
         _record_normal_generation_event(
             execution=execution,
             event_type="normal_generation_stage_completed",
@@ -2603,10 +2627,14 @@ def run_phase9f_normal_generation(
                 "result_fingerprint": lifecycle["stages"]["projects"]["result_fingerprint"],
             },
         )
+        if check_boundary is not None:
+            check_boundary()
 
     lifecycle = _normal_lifecycle_state(generation)
     skills_state = (lifecycle.get("stages") or {}).get("skills") or {}
     if scope.get("skills_addressable") and skills_state.get("status") != "completed":
+        if check_boundary is not None:
+            check_boundary()
         skills_input_fingerprint = _stage_input_for_normal_generation(
             execution=execution,
             generation_input_fingerprint=generation_input_fingerprint,
@@ -2640,6 +2668,7 @@ def run_phase9f_normal_generation(
             },
         )
         reset_call_ledger()
+        report_progress("Skills selection stage started")
         skills = skills_writer(
             **_writer_kwargs(
                 skills_writer,
@@ -2677,6 +2706,7 @@ def run_phase9f_normal_generation(
                 ),
             ),
         )
+        report_progress("Skills selection stage completed")
         _record_normal_generation_event(
             execution=execution,
             event_type="normal_generation_stage_completed",
@@ -2687,6 +2717,8 @@ def run_phase9f_normal_generation(
                 "result_fingerprint": lifecycle["stages"]["skills"]["result_fingerprint"],
             },
         )
+        if check_boundary is not None:
+            check_boundary()
 
     content_identity = _visible_resume_content_identity(
         prepared=prepared,
@@ -2699,24 +2731,27 @@ def run_phase9f_normal_generation(
     lifecycle["generation_status"] = "completed"
     lifecycle["content_identity"] = deepcopy(content_identity)
     persisted_settings["phase9f_f_normal_lifecycle"] = lifecycle
-    generation = persist_current(
-        stage_result_projects=projects,
-        stage_result_skills=skills,
-        fit_estimate=estimate_project_section_length(
-            projects,
-            max_projects=max(1, len(projects.get("recommended_projects") or [])),
-            max_total_bullets=max(
-                1,
-                sum(
-                    len(project.get("draft_bullets") or [])
-                    for project in (projects.get("recommended_projects") or [])
-                    if isinstance(project, dict)
-                ),
+    final_estimate = estimate_project_section_length(
+        projects,
+        max_projects=max(1, len(projects.get("recommended_projects") or [])),
+        max_total_bullets=max(
+            1,
+            sum(
+                len(project.get("draft_bullets") or [])
+                for project in (projects.get("recommended_projects") or [])
+                if isinstance(project, dict)
             ),
         ),
-        changed=bool(content_identity["content_changed"]),
-        content_fingerprint=str(content_identity["content_fingerprint"]),
     )
+    with (publication_scope() if publication_scope is not None else nullcontext()) as before_write:
+        generation = persist_current(
+            stage_result_projects=projects,
+            stage_result_skills=skills,
+            fit_estimate=final_estimate,
+            changed=bool(content_identity["content_changed"]),
+            content_fingerprint=str(content_identity["content_fingerprint"]),
+            before_write=before_write,
+        )
     _record_normal_generation_event(
         execution=execution,
         event_type="normal_generation_completed",
@@ -3871,7 +3906,7 @@ def _historical_native_page_matches(fit, *, digest, artifact):
             pdf.unlink(missing_ok=True)
 
 
-def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progress):
+def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progress, check_boundary=None):
     """Use the best eligible exact document without restoring search state."""
     from database.tailoring_verification_manager import get_latest_tailoring_verification
     from resume_builder.source_template_fidelity_b246 import VERSION as source_format_version
@@ -3892,6 +3927,8 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     quality_mode = selected_mode == "full_pool_optimized" and selected_settings.get("allow_bullet_fusion") is True
     prior = []
     for candidate in list_tailoring_generations(int(saved["application_id"])):
+        if check_boundary is not None:
+            check_boundary()
         reasons = historical_draft_reasons(
             candidate, saved,
             context_matches=_normal_generation_matches_context(execution=execution, generation=candidate),
@@ -3928,6 +3965,8 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     current_bonus = bonus(verification, saved["fit_result"])
     retained = []
     for candidate, receipt in prior:
+        if check_boundary is not None:
+            check_boundary()
         source_id = str(candidate["generation_id"])
         fit = candidate["fit_result"]
         try:
@@ -4005,12 +4044,15 @@ def run_phase9f_normal_fit(
     joint_progress: Callable[[str], None] | None = None,
     cancel_requested: Callable[[], bool] | None = None,
     bypass_evidence_cache: bool = False,
+    publication_scope: Callable[[], Any] | None = None,
 ) -> dict[str, Any]:
     """Fit one completed normal F generation without rerunning paid stages."""
     from tailoring.fit_execution_control import FitExecutionControl
 
     fit_control = FitExecutionControl(cancel_requested=cancel_requested)
     fit_control.check()
+    if joint_progress is not None:
+        joint_progress("Preparing frozen source and fitting input")
     prepared_result = prepare_or_reuse_phase9f_tailoring_execution(
         application_id=int(application_id), actor_label=actor_label
     )
@@ -4178,7 +4220,7 @@ def run_phase9f_normal_fit(
     }
     target_settings["phase9f_f_normal_lifecycle"] = lifecycle
     generation_input_fingerprint = str(lifecycle.get("generation_input_fingerprint") or "")
-    _save_normal_generation(
+    requested_fit_draft = _save_normal_generation(
         application_id=application_id,
         generation_id=str(target["generation_id"]),
         settings=target_settings,
@@ -4291,7 +4333,7 @@ def run_phase9f_normal_fit(
             "render_policy_version": v312b11_effective_render_policy,
         }
         target_settings["phase9f_f_normal_lifecycle"] = lifecycle
-        _save_normal_generation(
+        requested_fit_draft = _save_normal_generation(
             application_id=application_id,
             generation_id=str(target["generation_id"]),
             settings=target_settings,
@@ -4384,6 +4426,8 @@ def run_phase9f_normal_fit(
             v312b141_fit_started = _v312b141_time.perf_counter()
             warm_fit = None
             warm_diagnostics = []
+            if joint_progress is not None:
+                joint_progress("Checking compatible warm-start")
             if (
                 native_selection_enabled and canonical_fit.get("joint_screening_mode") == "complete"
                 and not fitter_payload["lock_projects"] and not fitter_payload["lock_skills"]
@@ -4400,8 +4444,10 @@ def run_phase9f_normal_fit(
                     warm_fit = None
             fit_control.check()
             if warm_fit is None:
+                if joint_progress is not None:
+                    joint_progress("Initial native fitting started")
                 initial_payload = dict(fitter_payload)
-                if native_selection_enabled and cancel_requested is not None:
+                if cancel_requested is not None:
                     initial_payload["control"] = fit_control
                 fit_result = deepcopy(fit_writer(**_fitter_kwargs_with_prepared_input(
                     fit_writer, initial_payload, prepared_input,
@@ -4410,6 +4456,8 @@ def run_phase9f_normal_fit(
                 fit_result = warm_fit
                 fitting_input_snapshot = deepcopy(warm_fit["fitting_input_snapshot"])
                 fitting_input_fingerprint = str(warm_fit["fitting_input_fingerprint"])
+            if joint_progress is not None:
+                joint_progress("Initial native fitting completed")
             v312b141_incumbent_fit_elapsed = round(_v312b141_time.perf_counter()-v312b141_fit_started,3)
             fit_result["fitting_input_snapshot"] = deepcopy(
                 fitting_input_snapshot
@@ -4423,6 +4471,8 @@ def run_phase9f_normal_fit(
                 or canonical_fit.get("adaptive_projects_mode") == "manual"
             )
             if native_selection_enabled:
+                if joint_progress is not None:
+                    joint_progress("Auditing fitted achievement uniqueness")
                 from tailoring.final_uniqueness_b249d import audit_fit
                 from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
                 from tailoring.phase9f_prefit_dedupe_v39 import repair_fitted_projects
@@ -4452,6 +4502,8 @@ def run_phase9f_normal_fit(
                     == "portfolio-quality-v312b1-fit-input-marginal-v1"
             )
             if v312b14_native_guarded_swap_active:
+                if joint_progress is not None:
+                    joint_progress("Portfolio comparison started")
                 from tailoring.portfolio_quality_v312b141 import compare_and_select
                 from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
                 try:
@@ -4534,6 +4586,8 @@ def run_phase9f_normal_fit(
                 uniqueness_checked_fit = fit_result
 
             if canonical_fit.get("joint_optimization_effort"):
+                if joint_progress is not None:
+                    joint_progress("Joint optimization started")
                 from tailoring.b228_live_joint import run_live_joint
                 from tailoring.portfolio_quality_v312b1 import audit_fitted_portfolio_docx
                 from tailoring.phase9f_native_bonus_v312b220 import phase8_native_bonus
@@ -4897,18 +4951,26 @@ def run_phase9f_normal_fit(
         lifecycle["content_identity"] = content_identity
     target_settings["phase9f_f_normal_lifecycle"] = lifecycle
     fit_control.check()
-    saved = _save_normal_generation(
-        application_id=application_id,
-        generation_id=str(target["generation_id"]),
-        settings=target_settings,
-        generation_input_fingerprint=generation_input_fingerprint,
-        projects=projects,
-        skills=skills,
-        fit_result=fit_result,
-        base_content_fingerprint=str(content_identity.get("base_content_fingerprint") or ""),
-        content_fingerprint=str(content_identity.get("content_fingerprint") or ""),
-        content_changed=not base_retained,
-    )
+    with (publication_scope() if publication_scope is not None else nullcontext()) as before_write:
+        if publication_scope is not None:
+            live_target = get_tailoring_generation(application_id, str(target["generation_id"]))
+            keys = ("status", "projects", "skills", "generation_settings", "fit_result")
+            if not live_target or any(live_target.get(key) != requested_fit_draft.get(key) for key in keys):
+                raise Phase9FFExecutionError("The draft changed during background fitting.",
+                                             code="background_fit_draft_changed", stage="normal_fit")
+        saved = _save_normal_generation(
+            application_id=application_id,
+            generation_id=str(target["generation_id"]),
+            settings=target_settings,
+            generation_input_fingerprint=generation_input_fingerprint,
+            projects=projects,
+            skills=skills,
+            fit_result=fit_result,
+            base_content_fingerprint=str(content_identity.get("base_content_fingerprint") or ""),
+            content_fingerprint=str(content_identity.get("content_fingerprint") or ""),
+            content_changed=not base_retained,
+            **({"before_write": before_write} if before_write is not None else {}),
+        )
     _record_normal_generation_event(
         execution=execution,
         event_type="normal_fit_completed",
@@ -4924,6 +4986,7 @@ def run_phase9f_normal_fit(
         try:
             previous = _retain_compatible_verified_draft(
                 execution=execution, saved=saved, artifact=artifact, joint_progress=joint_progress,
+                **({"check_boundary": fit_control.check} if cancel_requested is not None else {}),
             )
         except (KeyError, OSError, TypeError, ValueError, sqlite3.Error) as exc:
             # The new draft is already durable; do not pretend an unverified old
@@ -4931,6 +4994,8 @@ def run_phase9f_normal_fit(
             print("[B2.31a.1] Historical protection unavailable:", str(exc), flush=True)
             previous = None
         if previous is not None:
+            if joint_progress is not None:
+                joint_progress("Fitting and verification completed")
             return {
                 "execution": execution, "generation": previous,
                 "fit_result": deepcopy(previous["fit_result"]),
@@ -4938,6 +5003,8 @@ def run_phase9f_normal_fit(
                 "new_draft_generation_id": saved["generation_id"],
                 "attempted_fit_result": deepcopy(fit_result),
             }
+    if joint_progress is not None:
+        joint_progress("Fitting and verification completed")
     return {
         "execution": execution,
         "generation": saved,

@@ -150,6 +150,12 @@ fragment updates independently. Check a second application's bookmark separately
 
 ### Execution roadmap following B2.52e.6
 
+B2.54a and B2.54b implement the normal Phase 9F path with a durable worker and
+application-level cancellation. See [Background tailoring](B254_Background_Tailoring.md)
+for the execution contract, review checks and Windows live validation. B2.54c
+remains the global monitoring milestone. B2.55c remains the parallel execution
+milestone. The original design notes below describe the starting checkpoint.
+
 Generation and fitting currently run synchronously. The Phase 9F manager already
 owns frozen identities, generation persistence, uncertain model-attempt recovery
 and normal fitting's cooperative cancellation callback. The UI still supplies a

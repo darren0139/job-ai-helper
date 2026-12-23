@@ -245,6 +245,16 @@ def build_resume_workspace_state(
     }
 
 
+def apply_background_workspace_selection(state, application_id, options, loaded_id):
+    """Synchronize the version picker before it is instantiated on a full rerun."""
+    requested = state.pop(f"background_workspace_selection_{application_id}", None)
+    if requested in options and requested == loaded_id:
+        from tailoring.phase9f_navigation_state import _remember
+        key = f"phase9e1_workspace_version_{application_id}"
+        state[key] = requested
+        _remember(state, key, "", None)
+
+
 def get_resume_workspace_context(
     application_id: int,
 ) -> dict[str, Any]:
@@ -743,6 +753,9 @@ def render_resume_workspace(*, application_id: int) -> dict[str, Any]:
             if _generation_id(version)
         }
         options = list(current_by_id)
+        # A loaded background result is an explicit selection. Apply it before
+        # creating the workspace widget so its remembered value cannot win.
+        apply_background_workspace_selection(st.session_state, application_id, current_by_id, loaded_id)
         default_id = (
             loaded_id
             if loaded_id in current_by_id

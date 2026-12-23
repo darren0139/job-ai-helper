@@ -203,8 +203,6 @@ from database.phase9f_tailoring_execution_manager import (
     create_application_jd_rephrase_generation,
     delete_phase9f_tailoring_execution,
     get_phase9f_tailoring_execution,
-    run_phase9f_normal_fit,
-    run_phase9f_normal_generation,
     run_phase9f_tailoring_fit,
     run_phase9f_tailoring_projects_skills,
 )
@@ -1609,6 +1607,15 @@ def create_full_debug_bundle(
     debug_bundle["jd_score_optimizer_debug"] = (
         jd_score_optimizer_debug
     )
+    if application_id is not None:
+        from tailoring.phase9f_background import workspace_queue
+
+        try:
+            background_job = workspace_queue().latest(application_id)
+        except sqlite3.Error:
+            background_job = None
+        if background_job:
+            debug_bundle["background_tailoring"] = background_job
     json_bytes = json.dumps(
         debug_bundle,
         indent=2,
@@ -2186,56 +2193,37 @@ def _restore_application_tailoring_to_session(
     Sessions created before persistence was added can still recover their latest
     generated DOCX/PDF file when it remains on disk.
     """
+    loaded_background = st.session_state.get(f"background_loaded_{application_id}") or {}
+    if loaded_background and loaded_background.get("generation_id") == st.session_state.get(f"tailored_generation_id_{application_id}"):
+        from tailoring.phase9f_background import load_completed_result
+        try:
+            restored = load_completed_result(application_id, loaded_background["job_id"])
+        except (ValueError, RuntimeError, OSError, KeyError, sqlite3.Error):
+            st.session_state.pop(f"background_loaded_{application_id}", None)
+        else:
+            restore_generation_to_session(application_id, restored)
+            st.session_state[f"background_workspace_selection_{application_id}"] = restored["generation_id"]
+            return True
+
     state = get_restorable_application_tailoring(
         application_id
     )
     if not isinstance(state, dict):
         return False
 
-    prefix_values = {
-        f"project_candidate_pool_{application_id}": state.get(
-            "candidate_pool"
-        ),
-        f"debug_project_tailor_inputs_{application_id}": state.get(
-            "project_inputs"
-        ),
-        f"tailored_projects_fit_{application_id}": state.get(
-            "fit_estimate"
-        ),
-        f"tailored_projects_result_{application_id}": state.get(
-            "projects"
-        ),
-        f"tailored_skills_result_{application_id}": state.get(
-            "skills"
-        ),
-        f"tailored_resume_fit_result_{application_id}": state.get(
-            "fit_result"
-        ),
-    }
-
-    for key, value in prefix_values.items():
+    # Use the same final fitted Projects/Skills projection as the explicit
+    # generation loader. Raw generated sections can differ from the content
+    # actually used by the saved fitted document.
+    for suffix, value in (
+        ("project_candidate_pool", state.get("candidate_pool")),
+        ("debug_project_tailor_inputs", state.get("project_inputs")),
+        ("tailored_projects_fit", state.get("fit_estimate")),
+    ):
         if value is not None:
-            st.session_state[key] = value
+            st.session_state[f"{suffix}_{application_id}"] = value
+    restore_generation_to_session(application_id, state)
 
-    generation_id = str(
-        state.get("generation_id") or ""
-    ).strip()
-    if generation_id:
-        st.session_state[
-            f"tailored_generation_id_{application_id}"
-        ] = generation_id
-
-    docx_path = str(
-        state.get("docx_path") or ""
-    ).strip()
-    if docx_path and Path(docx_path).exists():
-        st.session_state[
-            f"tailored_resume_copy_path_{application_id}"
-        ] = docx_path
-
-    settings = state.get(
-        "generation_settings"
-    )
+    settings = state.get("generation_settings")
     restored_settings_key = (
         f"restored_tailoring_settings_{application_id}"
     )
@@ -2404,6 +2392,11 @@ if bind_workspace_view(st.session_state, navigation_workspace_db):
     init_session_state()
     bind_workspace_view(st.session_state, navigation_workspace_db)
 begin_generation_view_reads()
+from tailoring.phase9f_background_ui import resume_background_queue
+try:
+    resume_background_queue(str(Path(navigation_workspace_db).resolve()))
+except (ValueError, OSError, sqlite3.Error):
+    st.warning("Background tailoring storage is unavailable.")
 if flash_message:
     st.success(flash_message)
 
@@ -3844,6 +3837,20 @@ elif page == "Application Sessions":
         phase9f_f_normal_lifecycle = bool(
             phase9f_f_active and not phase9f_f_legacy_private_execution
         )
+        background_job_blocker = ""
+        background_job = None
+        if phase9f_f_normal_lifecycle:
+            from tailoring.phase9f_background_ui import latest_job
+
+            try:
+                background_job = latest_job(int(current_application_id))
+                if background_job and background_job["ended"] is None:
+                    background_job_blocker = (
+                        f"App {current_application_id} already has a background job "
+                        f"({background_job['status'].replace('_', ' ')})."
+                    )
+            except sqlite3.Error:
+                background_job_blocker = "Background tailoring storage is unavailable."
         phase9f_f_generation_snapshot = (
             deepcopy(phase9f_f_stage_outputs.get("generation_settings") or {})
             if phase9f_f_legacy_private_execution
@@ -4604,6 +4611,12 @@ elif page == "Application Sessions":
                             ),
                         )
 
+            background_retry_ack = False
+            if background_job and background_job["status"] in ("recovery_required", "interrupted", "cancelled", "failed"):
+                background_retry_ack = st.checkbox(
+                    "Allow an explicit retry if a prior background model response could not be saved",
+                    key=f"background_retry_{background_job['id']}",
+                )
             low_confidence_project_selection_ready = True
             if (
                 phase9e_ready
@@ -4871,70 +4884,52 @@ elif page == "Application Sessions":
                     allocation_mode=bullet_allocation_mode, max_bullets_per_project=max_bullets,
                 )
 
+            projects_skills_blockers = [
+                reason for reason, blocked in (
+                    (background_job_blocker, bool(background_job_blocker)),
+                    ("Confirm the Tailoring Base first.", not phase9e_ready),
+                    ("Open an editable working draft.", workspace_edit_required),
+                    ("Apply section scope changes.", update_scope_dirty),
+                    ("The frozen execution scope prevents generation.", phase9f_f_blocked),
+                    ("Resolve the low-confidence project selection.", not low_confidence_project_selection_ready),
+                    ("Acknowledge paid generation or recovery.", phase9f_f_active and not phase9f_f_paid_acknowledgement),
+                ) if blocked
+            ]
+            if projects_skills_blockers:
+                st.caption("Projects & Skills unavailable · " + " ".join(projects_skills_blockers))
             if st.button(
                 generation_plan["button_label"],
                 type="primary",
                 width="stretch",
                 key=f"generate_projects_skills_{current_application_id}",
-                disabled=(
-                    not phase9e_ready
-                    or workspace_edit_required
-                    or update_scope_dirty
-                    or phase9f_f_blocked
-                    or not low_confidence_project_selection_ready
-                    or (
-                        phase9f_f_active
-                        and not phase9f_f_paid_acknowledgement
-                    )
-                ),
+                disabled=bool(projects_skills_blockers),
             ):
                 try:
                     if phase9f_f_active:
                         if phase9f_f_normal_lifecycle:
-                            with st.spinner(
-                                "Generating Projects and Skills from the frozen application context..."
-                            ):
-                                normal_generation = run_phase9f_normal_generation(
-                                    application_id=int(current_application_id),
-                                    acknowledge_uncertain_model_retry=(
-                                        phase9f_f_paid_acknowledgement
-                                    ),
-                                    generation_settings={
-                                        "max_projects": max_projects,
-                                        "max_bullets": max_bullets,
-                                        "bullet_allocation_mode": bullet_allocation_mode,
-                                    },
-                                    generation_model=get_active_model("analysis"),
-                                )
-                            generation = normal_generation["generation"]
-                            st.session_state[tailored_projects_key] = deepcopy(
-                                normal_generation.get("projects") or {}
+                            from tailoring.phase9f_background import submit_tailoring
+                            from tailoring.phase9f_background_ui import (
+                                remember_workspace_submission,
+                                workspace_view_fingerprint,
                             )
-                            st.session_state[tailored_skills_key] = deepcopy(
-                                normal_generation.get("skills") or {}
+                            workspace_baseline_fingerprint = workspace_view_fingerprint(
+                                st.session_state, int(current_application_id)
                             )
-                            st.session_state[tailored_fit_key] = deepcopy(
-                                generation.get("fit_estimate") or {}
+                            background_job_id, _background_created = submit_tailoring(
+                                int(current_application_id), generate_only=True,
+                                baseline_generation_id=str(st.session_state.get(tailored_generation_id_key) or ""),
+                                workspace_view_fingerprint=workspace_baseline_fingerprint,
+                                submission_action="projects_skills",
+                                paid_acknowledged=phase9f_f_paid_acknowledgement,
+                                acknowledge_retry=background_retry_ack,
+                                generation_settings={
+                                    "max_projects": max_projects,
+                                    "max_bullets": max_bullets,
+                                    "bullet_allocation_mode": bullet_allocation_mode,
+                                },
+                                model=get_active_model("analysis"),
                             )
-                            st.session_state.pop(tailored_docx_key, None)
-                            st.session_state.pop(tailored_fit_result_key, None)
-                            st.session_state[tailored_generation_id_key] = str(
-                                generation.get("generation_id") or ""
-                            )
-                            st.session_state[f"phase7_flash_{current_application_id}"] = (
-                                "Created or restored the exact normal Application "
-                                "Session generation. Generation controls remain "
-                                "available for a new settings/model combination."
-                            )
-                            # jd_score_optimizer_arm_after_generate_v2_2s
-                            _arm_jd_score_optimizer_for_generation(
-                                application_id=int(
-                                    current_application_id
-                                ),
-                                generation_id=st.session_state.get(
-                                    tailored_generation_id_key
-                                ),
-                            )
+                            remember_workspace_submission(st.session_state, int(current_application_id), background_job_id)
                             st.rerun()
                         phase9f_sections = run_phase9f_tailoring_projects_skills(
                             application_id=int(current_application_id),
@@ -5742,6 +5737,7 @@ elif page == "Application Sessions":
                     panel.json(debug_inputs)
 
             if project_result:
+                section_navigation.add("generated-projects", "Generated projects", marker=True)
                 st.write("### Recommended Projects Section")
 
                 low_confidence_selection = (
@@ -5889,6 +5885,7 @@ elif page == "Application Sessions":
                     st.json(project_result.get("unsupported_jd_skills", []))
 
             if skills_result:
+                section_navigation.add("generated-skills", "Generated skills", marker=True)
                 st.write("### Recommended Skills Section")
 
                 skills_preview_fingerprint = (
@@ -7450,7 +7447,7 @@ elif page == "Application Sessions":
                         "No saved DOCX found for this session. Upload a DOCX resume, "
                         "tick the save checkbox, and run Analyze Resume again."
                     )
-            elif not project_result and not skills_result:
+            elif not project_result and not skills_result and not phase9f_f_normal_lifecycle:
                 recovered_path = st.session_state.get(
                     tailored_docx_key
                 )
@@ -8280,6 +8277,9 @@ elif page == "Application Sessions":
                     "the changes first. Bullet tailoring is optional; Generate & Fit will not "
                     "silently create or apply bullet rewrites."
                 )
+                if phase9f_f_normal_lifecycle and not st.session_state.get(tailored_generation_id_key):
+                    st.caption("With no selected draft, this action generates Projects and Skills before fitting. "
+                               "Paid generation requires the acknowledgement above.")
 
                 # Select the after-fit optimizer before the action it controls.
                 # mark_fit_request snapshots this value on each successful fit.
@@ -8303,6 +8303,10 @@ elif page == "Application Sessions":
                 v312b12_fit_trace_key = f"v312b12_fit_dispatch_{current_application_id}"
                 v312b12_fit_blockers = [
                     reason for reason, blocked in (
+                        (background_job_blocker, bool(background_job_blocker)),
+                        ("Acknowledge paid generation when no draft is selected",
+                         phase9f_f_normal_lifecycle and not st.session_state.get(tailored_generation_id_key)
+                         and not phase9f_f_paid_acknowledgement),
                         ("Phase 9E not ready", not phase9e_ready),
                         ("Workspace requires edit draft", workspace_edit_required),
                         ("Section scope has unapplied changes", update_scope_dirty),
@@ -8315,7 +8319,7 @@ elif page == "Application Sessions":
                 if v312b12_fit_blockers:
                     st.caption("Generate & Fit unavailable: " + "; ".join(v312b12_fit_blockers))
                 v312b12_previous = st.session_state.get(v312b12_fit_trace_key)
-                if isinstance(v312b12_previous, dict):
+                if isinstance(v312b12_previous, dict) and not phase9f_f_normal_lifecycle:
                     st.info(
                         "Last Generate & Fit: " + str(v312b12_previous.get("status", "unknown"))
                         + " | route=" + str(v312b12_previous.get("route", "unknown"))
@@ -8329,33 +8333,12 @@ elif page == "Application Sessions":
                         + (" | message=" + str(v312b12_previous.get("message", ""))
                            if v312b12_previous.get("message") else "")
                     )
-                # B1.7: the last result survives the Streamlit rerun (session only).
-                v312b17_last_key = f"v312b17_generate_fit_{current_application_id}"
-                v312b17_last = st.session_state.get(v312b17_last_key)
-                if isinstance(v312b17_last, dict) and v312b17_last.get("status") in ("completed", "failed"):
-                    st.caption(
-                        "Last Generate & Fit: " + str(v312b17_last.get("status"))
-                        + " | normal Phase 9F | "
-                        + str(v312b17_last.get("elapsed_seconds", "?")) + "s"
-                        + (" | restored generation=" + str(v312b17_last.get("generation_id", ""))
-                           if v312b17_last.get("generation_id") else "")
-                        + (" | " + str(v312b17_last.get("message"))
-                           if v312b17_last.get("message") else "")
-                    )
                 if st.button(
                     "Generate and Fit Tailored Resume DOCX",
                     type="primary",
                     width="stretch",
                     key=f"generate_docx_{current_application_id}",
-                    disabled=(
-                        not phase9e_ready
-                        or workspace_edit_required
-                        or update_scope_dirty
-                        or phase9f_f_blocked
-                        or phase9f_f_fit_settings_locked
-                        or not adaptive_selection_valid
-                        or not adaptive_project_selection_valid
-                    ),
+                    disabled=bool(v312b12_fit_blockers),
                 ):
                     # Capture the click before any fitting/restoration can alter widget state.
                     if bypass_evidence_cache:
@@ -8375,136 +8358,62 @@ elif page == "Application Sessions":
                             st.session_state.get(tailored_generation_id_key) or ""
                         ),
                     }
-                    # B1.7: progress is attached to this click, never a background fit.
-                    v312b17_progress_status = None
-                    v312b17_progress_started = None
                     try:
                         if phase9f_f_active:
                             if phase9f_f_normal_lifecycle:
-                                current_generation_id = str(
-                                    st.session_state.get(
-                                        tailored_generation_id_key
-                                    )
-                                    or ""
+                                from tailoring.phase9f_background import submit_tailoring
+                                from tailoring.phase9f_background_ui import (
+                                    remember_workspace_submission,
+                                    workspace_view_fingerprint,
                                 )
-                                if not current_generation_id:
-                                    raise ValueError(
-                                        "Load a completed normal generation before "
-                                        "running Build and Fit."
-                                    )
-                                st.session_state[v312b12_fit_trace_key]["status"] = "dispatched_to_normal_fit"
-                                st.session_state[v312b12_fit_trace_key]["submitted_generation_id"] = current_generation_id
-                                # B1.7: do not claim percentage or hidden render-stage progress.
-                                import time as v312b17_time
-                                import inspect as v312b17_inspect
-                                v312b17_progress_started = v312b17_time.perf_counter()
-                                st.session_state[v312b17_last_key] = {"status": "running"}
-                                v312b17_progress_status = st.status(
-                                    "Generating and fitting your resume", state="running", expanded=True
+                                workspace_baseline_fingerprint = workspace_view_fingerprint(
+                                    st.session_state, int(current_application_id)
                                 )
-                                v312b17_progress_status.write("1/3  Input validated and generation selected")
-                                v312b17_progress_status.write(
-                                    "2/3  Building, fitting and checking the one-page DOCX; "
-                                    "Word/PDF conversions may take several minutes"
+                                current_generation_id = str(st.session_state.get(tailored_generation_id_key) or "")
+                                background_job_id, _background_created = submit_tailoring(
+                                    int(current_application_id),
+                                    submission_action="generate_fit",
+                                    paid_acknowledged=bool(phase9f_f_paid_acknowledgement) if not current_generation_id else False,
+                                    generation_id=current_generation_id,
+                                    baseline_generation_id=current_generation_id,
+                                    workspace_view_fingerprint=workspace_baseline_fingerprint,
+                                    model=get_active_model("analysis") if not current_generation_id else None,
+                                    generation_settings={
+                                        "max_projects": max_projects,
+                                        "max_bullets": max_bullets,
+                                        "bullet_allocation_mode": bullet_allocation_mode,
+                                    },
+                                    optimizer_mode=_b214_requested_optimizer,
+                                    bypass=bypass_evidence_cache,
+                                    acknowledge_retry=background_retry_ack,
+                                    fit_settings={
+                                        "use_compact_before_delete": use_compact_before_delete,
+                                        "allow_bullet_fusion": allow_bullet_fusion,
+                                        "prefer_balanced_bullets": prefer_balanced_bullets,
+                                        "allow_skills_compaction": allow_skills_compaction,
+                                        "review_joint_skill_bullet_refinement": review_joint_skills,
+                                        **({"joint_optimization_effort": joint_optimization_effort} if joint_optimization_effort != "fast" else {}),
+                                        **joint_search_controls,
+                                        "adaptive_skills_mode": adaptive_skills_mode,
+                                        "adaptive_skill_keys": adaptive_manual_keys,
+                                        **({
+                                            "adaptive_projects_mode": adaptive_projects_mode,
+                                            "adaptive_project_keys": adaptive_project_keys,
+                                        } if adaptive_projects_mode != "legacy" else {}),
+                                        "page_density_mode": page_density_mode,
+                                        "allow_margin_compaction": allow_margin_compaction,
+                                        "project_header_layout": project_header_layout,
+                                        "project_metadata_style": project_metadata_style,
+                                        "spacing_mode": spacing_mode,
+                                        "add_spacing_before_first_project": add_spacing_before_first_project,
+                                        "project_spacing_pt": project_spacing_pt,
+                                        "after_projects_spacing_pt": after_projects_spacing_pt,
+                                        "blank_lines_between_projects": blank_lines_between_projects,
+                                        "blank_lines_after_projects": blank_lines_after_projects,
+                                    },
                                 )
-                                v312b17_spinner_options = (
-                                    {"show_time": True}
-                                    if "show_time" in v312b17_inspect.signature(st.spinner).parameters
-                                    else {}
-                                )
-                                with v312b17_progress_status:
-                                    with st.spinner(
-                                        "One-page fitting and document verification are running...",
-                                        **v312b17_spinner_options,
-                                    ):
-                                        normal_fit = run_phase9f_normal_fit(
-                                            application_id=int(current_application_id),
-                                            generation_id=current_generation_id,
-                                            **({"bypass_evidence_cache": True} if bypass_evidence_cache else {}),
-                                            **({"joint_progress": v312b17_progress_status.write} if joint_optimization_effort != "fast" else {}),
-                                            fit_settings={
-                                                "use_compact_before_delete": use_compact_before_delete,
-                                                "allow_bullet_fusion": allow_bullet_fusion,
-                                                "prefer_balanced_bullets": prefer_balanced_bullets,
-                                                "allow_skills_compaction": allow_skills_compaction,
-                                                "review_joint_skill_bullet_refinement": review_joint_skills,
-                                                **({"joint_optimization_effort": joint_optimization_effort} if joint_optimization_effort != "fast" else {}),
-                                                **joint_search_controls,
-                                                "adaptive_skills_mode": adaptive_skills_mode,
-                                                "adaptive_skill_keys": adaptive_manual_keys,
-                                                **({
-                                                    "adaptive_projects_mode": adaptive_projects_mode,
-                                                    "adaptive_project_keys": adaptive_project_keys,
-                                                } if adaptive_projects_mode != "legacy" else {}),
-                                                "page_density_mode": page_density_mode,
-                                                "allow_margin_compaction": allow_margin_compaction,
-                                                "project_header_layout": project_header_layout,
-                                                "project_metadata_style": project_metadata_style,
-                                                "spacing_mode": spacing_mode,
-                                                "add_spacing_before_first_project": add_spacing_before_first_project,
-                                                "project_spacing_pt": project_spacing_pt,
-                                                "after_projects_spacing_pt": after_projects_spacing_pt,
-                                                "blank_lines_between_projects": blank_lines_between_projects,
-                                                "blank_lines_after_projects": blank_lines_after_projects,
-                                            },
-                                        )
-                                v312b17_progress_status.write(
-                                    "2/3  Fitting returned; restoring the saved draft"
-                                )
-                                generation = normal_fit["generation"]
-                                attempted_fit = normal_fit.get("attempted_fit_result")
-                                if attempted_fit:
-                                    st.session_state[f"optimizer_latest_attempt_{current_application_id}"] = {
-                                        "fit": attempted_fit,
-                                        "generation_id": normal_fit.get("new_draft_generation_id") or generation.get("generation_id"),
-                                        "active_generation_id": generation.get("generation_id"),
-                                    }
-                                # Record the native fit handler response BEFORE any
-                                # other downstream action or st.rerun can fail.
-                                v312b12_fit_result = generation.get("fit_result") or {}
-                                v312b12_lifecycle = (
-                                    (generation.get("generation_settings") or {})
-                                    .get("phase9f_f_normal_lifecycle") or {}
-                                )
-                                v312b12_fit_state = v312b12_lifecycle.get("fit") or {}
-                                st.session_state[v312b12_fit_trace_key].update({
-                                    "status": "normal_fit_returned",
-                                    "result_generation_id": str(generation.get("generation_id") or ""),
-                                    "cache_status": str(normal_fit.get("cache_status") or ""),
-                                    "render_policy": str(v312b12_fit_state.get("render_policy_version") or ""),
-                                    "b1_audit_present": bool(v312b12_fit_result.get("portfolio_quality_b1_final_audit")),
-                                })
-                                restore_generation_to_session(
-                                    current_application_id,
-                                    generation,
-                                )
-                                # One automatic actual-DOCX A/B trial after the
-                                # existing explicit Build and Fit action.
-                                if (v312b12_fit_result.get("fit_one_page") is True
-                                        and not v312b12_fit_result.get("retained_selected_base")):
-                                    from tailoring.phase9f_automatic_bestof_v30_ui import mark_fit_request
-                                    mark_fit_request(st, int(current_application_id), generation.get("generation_id"), requested_mode=_b214_requested_optimizer)
-                                # Mark complete only after the generation was restored and
-                                # any existing optional best-of request was registered.
-                                v312b17_elapsed = round(
-                                    v312b17_time.perf_counter() - v312b17_progress_started, 2
-                                )
-                                v312b17_progress_status.write(
-                                    "3/3  Generation restored; open Phase 8 separately for final verification"
-                                )
-                                v312b17_progress_status.update(
-                                    label="Generate & Fit completed", state="complete", expanded=False
-                                )
-                                st.session_state[v312b17_last_key] = {
-                                    "status": "completed",
-                                    "elapsed_seconds": v312b17_elapsed,
-                                    "generation_id": str(generation.get("generation_id") or ""),
-                                    "cache_status": str(normal_fit.get("cache_status") or ""),
-                                }
-                                st.session_state[f"phase7_flash_{current_application_id}"] = (
-                                    "Built or restored the exact deterministic fit "
-                                    "for the selected normal generation. Changed fit "
-                                    "settings create a separate fitted draft."
+                                remember_workspace_submission(
+                                    st.session_state, int(current_application_id), background_job_id
                                 )
                                 st.rerun()
                             phase9f_fit = run_phase9f_tailoring_fit(
@@ -8803,34 +8712,12 @@ elif page == "Application Sessions":
                         st.rerun()
 
                     except ValueError as exc:
-                        if v312b17_progress_status is not None:
-                            v312b17_elapsed = round(
-                                v312b17_time.perf_counter() - v312b17_progress_started, 2
-                            )
-                            v312b17_progress_status.update(
-                                label="Generate & Fit failed", state="error", expanded=True
-                            )
-                            st.session_state[v312b17_last_key] = {
-                                "status": "failed", "elapsed_seconds": v312b17_elapsed,
-                                "message": type(exc).__name__ + ": " + str(exc)[:180],
-                            }
                         st.session_state[v312b12_fit_trace_key].update({
                             "status": "value_error_before_fit_or_during_fit",
                             "message": str(exc)[:350],
                         })
                         st.warning(str(exc))
                     except Exception as exc:
-                        if v312b17_progress_status is not None:
-                            v312b17_elapsed = round(
-                                v312b17_time.perf_counter() - v312b17_progress_started, 2
-                            )
-                            v312b17_progress_status.update(
-                                label="Generate & Fit failed", state="error", expanded=True
-                            )
-                            st.session_state[v312b17_last_key] = {
-                                "status": "failed", "elapsed_seconds": v312b17_elapsed,
-                                "message": type(exc).__name__ + ": " + str(exc)[:180],
-                            }
                         st.session_state[v312b12_fit_trace_key].update({
                             "status": "exception_before_fit_or_during_fit",
                             "message": type(exc).__name__ + ": " + str(exc)[:350],
@@ -8842,6 +8729,13 @@ elif page == "Application Sessions":
             if phase9f_f_active and current_application_id is not None:
                 from database.tailoring_version_manager import DB_PATH as evidence_cache_workspace_db
                 from tailoring.evidence_cache_management_ui import render_application_cache
+                if phase9f_f_normal_lifecycle:
+                    from tailoring.phase9f_background_ui import render_background_status
+
+                    render_background_status(
+                        int(current_application_id), restore_generation_to_session,
+                        controls_blocked=bool(background_job_blocker),
+                    )
                 section_navigation.add("execution-cache", "Cache & Evidence Intelligence", marker=True)
 
                 render_application_cache(
@@ -9113,6 +9007,12 @@ elif page == "Application Sessions":
                 except Exception:
                     saved_bestof = False  # Display-only store: never block fitting.
                 open_key = f"phase9f_open_bestof_{int(current_application_id)}_{score_preferred_generation_id}"
+                background_open = st.session_state.pop(
+                    f"background_open_bestof_{int(current_application_id)}", None)
+                if background_open == score_preferred_generation_id:
+                    # Open the saved comparison after an explicit result load.
+                    # This does not arm a new optimizer trial.
+                    st.session_state[open_key] = True
                 st.session_state.setdefault(open_key, bool(pending_bestof))
                 bestof_visible = st.checkbox("Open Best-of résumé comparison", key=open_key)
                 if saved_bestof and not bestof_visible:
@@ -9313,6 +9213,13 @@ elif page == "Application Sessions":
                         mime="application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                         width="stretch",
                         key=f"download_tailored_docx_{current_application_id}",
+                    )
+                saved_pdf = Path(str(fit_result.get("pdf_path") or ""))
+                if saved_pdf.is_file():
+                    st.download_button(
+                        "Download Tailored Resume PDF", data=saved_pdf.read_bytes(),
+                        file_name=saved_pdf.name, mime="application/pdf", width="stretch",
+                        key=f"download_tailored_pdf_{current_application_id}",
                     )
 
             st.divider()

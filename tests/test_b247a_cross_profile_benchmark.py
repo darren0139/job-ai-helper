@@ -1,6 +1,7 @@
 import json
 from contextlib import contextmanager
 from copy import deepcopy
+import os
 from pathlib import Path
 import shutil
 import unittest
@@ -269,7 +270,12 @@ class BenchmarkTests(unittest.TestCase):
         with unittest.mock.patch.object(m,'packet_cases',return_value=(manifest,loaded)), \
              unittest.mock.patch.object(m,'evaluate',return_value=measured) as evaluate, \
              unittest.mock.patch.object(m,'emit') as emit:
-            result=m.run(Path('unused'),output,Path.cwd(),True,case_ids=['synthetic_b'])
+            clean_git_environment = {
+                key: value for key, value in os.environ.items()
+                if not key.upper().startswith('GIT_CONFIG_')
+            }
+            with unittest.mock.patch.dict(os.environ,clean_git_environment,clear=True):
+                result=m.run(Path('unused'),output,Path.cwd(),True,case_ids=['synthetic_b'])
         self.assertEqual(set(result['cases']),{'synthetic_b'})
         self.assertEqual(evaluate.call_count,1)
         self.assertEqual(evaluate.call_args.args[0]['case_id'],'synthetic_b')

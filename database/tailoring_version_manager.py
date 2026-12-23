@@ -125,6 +125,7 @@ def save_application_tailoring_generation(
     generation_settings: Any = None,
     docx_path: str | Path | None = None,
     pdf_path: str | Path | None = None,
+    before_write=None,
 ) -> int:
     """
     Insert or update one generation.
@@ -143,6 +144,13 @@ def save_application_tailoring_generation(
     now = datetime.now().isoformat(timespec="seconds")
     connection = _connect()
     cursor = connection.cursor()
+    if before_write is not None:
+        try:
+            cursor.execute("BEGIN IMMEDIATE")
+            before_write()
+        except BaseException:
+            connection.close()
+            raise
 
     cursor.execute(
         """

@@ -60,7 +60,8 @@ class ConfigTests(unittest.TestCase):
                         app.index('"Generate and Fit Tailored Resume DOCX",'))
         result=(root/'tailoring/phase9f_automatic_bestof_v30_ui.py').read_text(encoding='utf-8')
         self.assertNotIn("st.checkbox('Use V3.1 flexible bullet-count Auto-optimize",result)
-        self.assertEqual(app.count('mark_fit_request(st, int(current_application_id)'),3)
+        self.assertEqual(app.count('mark_fit_request(st, int(current_application_id)'),2)
+        self.assertEqual(app.count('optimizer_mode=_b214_requested_optimizer'),1)
 
 
 class SelectionTests(unittest.TestCase):

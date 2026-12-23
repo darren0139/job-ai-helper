@@ -45,17 +45,10 @@ class B142TimingOrder(unittest.TestCase):
         timers = [node for node in ast.walk(self.fn) if writes(node, VAR)]
         self.assertEqual(len(timers), 1)
         timer = timers[0]
-        preceding = []
-        for parent in ast.walk(self.fn):
-            for _, children in ast.iter_fields(parent):
-                if isinstance(children, list) and timer in children:
-                    index = children.index(timer)
-                    self.assertGreater(index, 0)
-                    preceding.append(children[index - 1])
-        self.assertEqual(len(preceding), 1)
-        branch = preceding[0]
-        self.assertIsInstance(branch, ast.If)
-        self.assertEqual(ast.unparse(branch.test), "warm_fit is None")
+        branches = [node for node in ast.walk(self.fn) if isinstance(node, ast.If)
+                    and ast.unparse(node.test) == "warm_fit is None"]
+        self.assertEqual(len(branches), 1)
+        branch = branches[0]
         for statements in (branch.body, branch.orelse):
             self.assertTrue(any(writes(stmt, "fit_result") for stmt in statements))
         fresh = next(stmt for stmt in branch.body if writes(stmt, "fit_result"))

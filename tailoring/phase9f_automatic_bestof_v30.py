@@ -255,8 +255,11 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                   application_id:int, optimizer:Callable, generator:Callable,
                   scorer:Callable=native_document_score,base_reviewed:bool=False,
                   guarded_floor_binding:dict|None=None, native_bonus_policy:bool=False,
-                  rank_native_bonus:bool=False, qualification_canary:dict|None=None) -> dict[str,Any]:
+                  rank_native_bonus:bool=False, qualification_canary:dict|None=None,
+                  check_boundary:Callable[[],None]|None=None) -> dict[str,Any]:
     """Run at most one A/B trial when explicit Build&Fit creates a new generation."""
+    if check_boundary is not None:
+        check_boundary()
     if not isinstance(audit,dict) or audit.get('verified') is not True:return hold('Verified final DOCX audit unavailable.')
     if not isinstance(generation,dict) or str(generation.get('generation_id') or '')!=str(audit.get('generation_id') or ''):
         return hold('Generation source differs from exact final audit.')
@@ -321,7 +324,7 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
                     source_docx=source_docx,repo_root=repo_root,application_id=application_id,
                     optimizer=lambda _a,_p, v=variant: deepcopy(v),generator=generator,
                     scorer=scorer,base_reviewed=base_reviewed,native_bonus_policy=native_bonus_policy,
-                    qualification_canary=qualification_canary)
+                    qualification_canary=qualification_canary,check_boundary=check_boundary)
                 trial_results.append(trial)
                 trial_summary.append({'trial':index,'status':trial.get('status'),
                     'winner':trial.get('winner'), 'reason':trial.get('reason'),
@@ -389,6 +392,8 @@ def evaluate_auto(*, audit:dict, projects:dict, fit:dict, generation:dict,
             stage='verify_guarded_incumbent'
             guard.verify_guarded_incumbent(guarded_floor_binding,guarded_scope,a)
         stage='materialize_and_render_b'
+        if check_boundary is not None:
+            check_boundary()
         output=generator(source_docx=p,audit_sha=audit['docx_sha256'],proposal=proposal,
                          repo_root=root,application_id=application_id,generation_id=str(audit['generation_id']))
         dest=Path(str(output.get('docx_path') or '')).resolve()
