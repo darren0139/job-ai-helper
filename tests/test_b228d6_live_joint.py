@@ -89,6 +89,35 @@ class LiveJoint(unittest.TestCase):
         self.assertEqual(receipt["final_restoration"]["reason"], "density_disabled")
         self.assertEqual(receipt["final_restoration"]["render_requests"], 0)
 
+    def test_post_repair_density_rejects_reintroduced_duplicates_and_wrong_generation(self):
+        from docx import Document
+        from unittest.mock import patch
+        from tailoring.b228_live_joint import restore_unique_fit_density
+
+        def document_fit(name, bullets, generation="same"):
+            fit = {**self.fit(name), "generation_id": generation}
+            document = Document()
+            document.add_paragraph("Projects")
+            document.add_paragraph("Example")
+            for bullet in bullets:
+                document.add_paragraph(bullet, style="List Bullet")
+            document.add_paragraph("Skills")
+            document.save(fit["docx_path"])
+            fit["docx_sha256"] = sha256(Path(fit["docx_path"]).read_bytes()).hexdigest()
+            return fit
+
+        incumbent = document_fit("repaired", ["Built a parser."])
+        duplicate = document_fit("duplicate", ["Built a parser.", "Built a parser."])
+        wrong = document_fit("wrong", ["Built a parser."], generation="other")
+        good = document_fit("good", ["Built a parser.", "Implemented an editor."])
+        for challenger in (duplicate, wrong, good):
+            with self.subTest(challenger=challenger["docx_path"]):
+                with patch("tailoring.b228_live_joint.restore_live_joint_winner",
+                           return_value=(challenger, {"adopted": True})):
+                    selected, receipt = restore_unique_fit_density(incumbent_fit=incumbent)
+                self.assertEqual(receipt["adopted"], challenger is good)
+                self.assertIs(selected, good if challenger is good else incumbent)
+
     def test_verified_historical_incumbent_can_receive_a_missing_density_pass(self):
         from unittest.mock import patch
 

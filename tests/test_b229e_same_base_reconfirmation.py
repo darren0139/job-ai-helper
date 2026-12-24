@@ -67,7 +67,9 @@ class SameBaseReconfirmationTests(TestCase):
                     projects_writer=lambda **kw: phase9f_projects_for_document_verification(kw["resume_profile"]),
                     skills_writer=lambda **kw: phase9f_skills_for_document_verification(kw["resume_profile"]),
                 )["generation"]
-                execution.run_phase9f_normal_fit(
+                # Construct the historical fitted state without the newer
+                # automatic Phase 8 wrapper. Reconfirmation must not verify it.
+                execution._run_phase9f_normal_fit(
                     application_id=app, generation_id=generation["generation_id"],
                     fit_writer=lambda **kw: write_phase9f_document_verification_fit(
                         state["blueprint"]["docx_path"], self.fixture.output_docx, self.fixture.output_pdf, **kw,

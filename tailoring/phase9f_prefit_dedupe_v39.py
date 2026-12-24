@@ -30,7 +30,8 @@ SUPPORTED_RECEIPT_VERSIONS = {VERSION, 'phase9f-v39-pre-fit-dedupe-v1',
                               'phase9f-v39-pre-fit-dedupe-v2', 'phase9f-v39-pre-fit-dedupe-v3',
                               'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v2',
                               'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v3',
-                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v4'}
+                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v4',
+                              'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v5'}
 
 
 def _key(value: Any) -> str:

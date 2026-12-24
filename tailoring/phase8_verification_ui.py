@@ -819,7 +819,8 @@ def render_phase8_verification(
                 application_id=application_id,
                 generation_id=selected_id,
             )
-            return {"cache_status": phase9f_result.get("cache_status")}
+            return {"cache_status": phase9f_result.get("receipt_cache_status")
+                    or phase9f_result.get("cache_status")}
 
         result = build_phase8_verification(
             baseline_report=baseline_report,
@@ -850,11 +851,20 @@ def render_phase8_verification(
                       if receipt_is_selected(latest, selected_id) else "verification_missing")
     current = refresh_reason == "current"
     if current:
+        st.session_state.pop(f"phase8_auto_failure_{int(application_id)}_{selected_id}", None)
         st.success(f"Phase 8 loaded for {short_id} — current exact fitted snapshot. "
                    "Approval remains a separate explicit user action.")
     else:
         st.warning(f"No current Phase 8 receipt for {short_id}. Scores and downloads are withheld.")
         st.caption("Verification status · " + refresh_reason.replace("_", " "))
+        automatic_failure = st.session_state.get(
+            f"phase8_auto_failure_{int(application_id)}_{selected_id}"
+        )
+        if automatic_failure:
+            st.error(
+                "Automatic Phase 8 verification failed: " + str(automatic_failure)
+                + ". The fitted document is preserved; use Verify exact fitted résumé to retry."
+            )
 
     if st.button(
         "Re-run Phase 8 verification" if current else "Verify exact fitted résumé",

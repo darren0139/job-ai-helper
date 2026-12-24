@@ -40,6 +40,7 @@ from database.tailoring_generation_control import (
     restore_tailoring_generation_as_draft,
 )
 from database.tailoring_verification_manager import (
+    get_latest_tailoring_verification,
     get_tailoring_verification_approval_gate,
     refresh_tailoring_verification_readiness,
     save_tailoring_verification,
@@ -3995,7 +3996,7 @@ def _retain_compatible_verified_draft(*, execution, saved, artifact, joint_progr
     return None
 
 
-def run_phase9f_normal_fit(
+def _run_phase9f_normal_fit(
     *,
     application_id: int,
     generation_id: str,
@@ -4725,6 +4726,23 @@ def run_phase9f_normal_fit(
                     fit_result, uniqueness = repair_uniqueness(fit_result)
                     if early_uniqueness:
                         uniqueness["before_joint"] = early_uniqueness
+                    # A post-joint correction can free space after the normal
+                    # density pass has already run. Reuse its bounded native
+                    # restoration on the corrected artifact when enabled.
+                    if (uniqueness.get("status") == "verified_repair"
+                            and canonical_fit.get("joint_optimization_effort")
+                            and joint_settings.get("joint_source_pool")
+                            and joint_settings.get("page_density_mode") not in (None, "none")
+                            and not joint_settings.get("lock_projects")
+                            and not joint_settings.get("lock_skills")):
+                        from tailoring.b228_live_joint import restore_unique_fit_density
+
+                        fit_result, restoration = restore_unique_fit_density(
+                            source_projects=projects, incumbent_fit=fit_result, render=render_exact_slate,
+                            verify=_b228_live_verify, bonus=_b228_live_bonus, settings=joint_settings,
+                            progress=joint_progress,
+                        )
+                        uniqueness["post_repair_density"] = restoration
                 if fit_result is not previous:
                     for key in ("b228_live_joint", "optimizer_warm_start"):
                         if key in previous:
@@ -4945,6 +4963,101 @@ def run_phase9f_normal_fit(
         "attempted_fit_result": fit_result,
         "cache_status": "normal_fit_completed",
     }
+
+
+def run_phase9f_normal_fit(
+    *,
+    application_id: int,
+    generation_id: str,
+    actor_label: str = "Local user",
+    fit_writer: Callable[..., dict[str, Any]] = generate_tailored_resume_copy_fit_one_page,
+    fit_settings: dict[str, Any] | None = None,
+    joint_progress: Callable[[str], None] | None = None,
+    cancel_requested: Callable[[], bool] | None = None,
+    bypass_evidence_cache: bool = False,
+) -> dict[str, Any]:
+    """Fit, then automatically verify the exact selected one-page generation.
+
+    Phase 8 is a separate deterministic lifecycle stage. A verification error
+    must be visible to the caller while preserving the already saved fit.
+    Keeping this wrapper at the manager boundary covers fresh fits, exact fit
+    reuse, warm starts and historical incumbent selection with one shared path.
+    """
+    result = _run_phase9f_normal_fit(
+        application_id=application_id,
+        generation_id=generation_id,
+        actor_label=actor_label,
+        fit_writer=fit_writer,
+        fit_settings=fit_settings,
+        joint_progress=joint_progress,
+        cancel_requested=cancel_requested,
+        bypass_evidence_cache=bypass_evidence_cache,
+    )
+    generation = result.get("generation") if isinstance(result, dict) else None
+    fit = (generation or {}).get("fit_result") if isinstance(generation, dict) else None
+    if not isinstance(generation, dict) or not isinstance(fit, dict) or fit.get("fit_one_page") is not True:
+        return result
+
+    selected_id = _clean(generation.get("generation_id"))
+    try:
+        phase8 = run_or_reuse_phase9f_normal_generation_phase8(
+            application_id=int(application_id),
+            generation_id=selected_id,
+            actor_label=actor_label,
+        )
+        verification = phase8.get("verification") or {}
+        if phase8.get("cache_status") == "phase8_retry_required":
+            issues = phase8.get("issues") or []
+            from tailoring.phase8_auto_verification import phase8_verification_is_current
+
+            selected = get_tailoring_generation(int(application_id), selected_id)
+            review_only = bool(issues) and set(issues) <= {
+                "verification_approval_readiness_failed", "verification_verdict_invalid",
+            }
+            if review_only and phase8_verification_is_current(verification, selected):
+                result["phase8_verification"] = {
+                    "status": "verified", "generation_id": selected_id,
+                    "verification_id": verification.get("verification_id"),
+                    "verification_fingerprint": verification.get("verification_fingerprint"),
+                    "cache_status": phase8.get("receipt_cache_status"),
+                    "approval_ready": False, "approval_issues": issues,
+                }
+            else:
+                result["phase8_verification"] = {
+                    "status": "failed",
+                    "generation_id": selected_id,
+                    "reason": "; ".join(str(value) for value in issues)
+                        or "Phase 8 receipt did not pass currentness validation.",
+                    "verification_id": verification.get("verification_id"),
+                }
+        else:
+            result["phase8_verification"] = {
+                "status": "verified",
+                "generation_id": selected_id,
+                "verification_id": verification.get("verification_id"),
+                "verification_fingerprint": verification.get("verification_fingerprint"),
+                "cache_status": phase8.get("receipt_cache_status") or phase8.get("cache_status"),
+            }
+    except Exception as exc:
+        failure = {
+            "status": "failed",
+            "generation_id": selected_id,
+            "reason": f"{type(exc).__name__}: {exc}",
+        }
+        result["phase8_verification"] = failure
+        try:
+            execution = result.get("execution") or get_phase9f_tailoring_execution(int(application_id))
+            if execution:
+                _record_normal_generation_event(
+                    execution=execution,
+                    event_type="normal_phase8_auto_verification_failed",
+                    actor_label=actor_label,
+                    details=failure,
+                )
+        except Exception:
+            # A diagnostic event cannot invalidate the successfully persisted fit.
+            pass
+    return result
 
 
 def _writer_kwargs(
@@ -5832,10 +5945,25 @@ def run_or_reuse_phase9f_normal_generation_phase8(
             stage="phase8",
         )
 
-    prepared = _prepare_frozen_phase8_context(execution)
-    source_contract = selected_source = None
-    baseline_for_verification = prepared["baseline_report"]
-    if not (baseline_for_verification.get('meta') or {}).get('document_analysis'):
+    from tailoring.phase8_auto_verification import phase8_verification_is_current
+
+    latest = get_latest_tailoring_verification(
+        int(application_id), str(generation_id), read_only=True
+    )
+    try:
+        receipt_is_current = phase8_verification_is_current(latest, generation)
+    except (OSError, TypeError, ValueError, OverflowError):
+        receipt_is_current = False
+    if receipt_is_current:
+        # A valid exact receipt bypasses frozen-baseline rebuilding and scoring.
+        prepared = None
+        source_contract = selected_source = None
+        baseline_for_verification = {}
+    else:
+        prepared = _prepare_frozen_phase8_context(execution)
+        source_contract = selected_source = None
+        baseline_for_verification = prepared["baseline_report"]
+    if not receipt_is_current and not (baseline_for_verification.get('meta') or {}).get('document_analysis'):
         # Handoff sessions have an immutable selected-source DOCX, but no
         # independently uploaded Initial DOCX. Never turn that missing Initial
         # into a fabricated historical receipt.
@@ -5858,44 +5986,50 @@ def run_or_reuse_phase9f_normal_generation_phase8(
             jd_text=str(baseline_for_verification.get('raw_jd_text') or ''),
             source_artifact=selected_source,
         )
-    result = build_phase8_verification(
-        baseline_report=baseline_for_verification,
-        generation_state=generation,
-        raw_jd_text=str(baseline_for_verification.get('raw_jd_text') or ''),
-    )
-    if source_contract is not None:
-        result['starting_document_contract'] = source_contract
-        result['verification_mode'] = 'selected_base_docx_vs_final_docx'
-        # The already-sealed Initial role inside Phase 8 represents the first
-        # starting document *for this handoff*. Expose its true Selected Base
-        # role and do not claim a separate uploaded Initial comparison.
-        result['initial_document_status'] = 'not_available_for_handoff'
-    elif (execution.get('source_artifact') or {}).get('artifact_type') == 'docx':
-        from tailoring.phase9f_native_bonus_v312b220 import bind_selected_base_docx
-        try:
-            selected_source = _resolve_prepared_source_artifact(
-                decision=prepared['decision'], confirmation=prepared['confirmation'],
-                expected_identity=execution['source_artifact'],
-            )
-            result['selected_base_bonus_binding'] = bind_selected_base_docx(
-                result['selected_base_analysis']['document_analysis'], selected_source)
-        except (Phase9FFExecutionError, OSError, ValueError, KeyError, TypeError):
-            # The optional bonus comparison needs byte authority. Phase 8's
-            # existing document analysis and readiness keep their own contract.
-            pass
-    if (generation.get("fit_result") or {}).get("b228_base_preservation"):
-        from tailoring.b228_base_preservation import bind_normal_approval_policy
-
-        bind_normal_approval_policy(
-            result, generation, raw_jd=str(baseline_for_verification.get("raw_jd_text") or ""),
-            base_sha256=(execution.get("source_artifact") or {}).get("sha256"),
-            base_docx=(selected_source or {}).get("artifact_bytes"),
+    if receipt_is_current:
+        # Reuse exact receipt and its saved scores; no repeated native scoring.
+        result = latest
+        cache_status = "hit"
+    else:
+        result = build_phase8_verification(
+            baseline_report=baseline_for_verification,
+            generation_state=generation,
+            raw_jd_text=str(baseline_for_verification.get('raw_jd_text') or ''),
         )
-    latest = save_tailoring_verification(
-        application_id=int(application_id),
-        generation_id=str(generation_id),
-        result=result,
-    )
+        if source_contract is not None:
+            result['starting_document_contract'] = source_contract
+            result['verification_mode'] = 'selected_base_docx_vs_final_docx'
+            # The already-sealed Initial role inside Phase 8 represents the first
+            # starting document *for this handoff*. Expose its true Selected Base
+            # role and do not claim a separate uploaded Initial comparison.
+            result['initial_document_status'] = 'not_available_for_handoff'
+        elif (execution.get('source_artifact') or {}).get('artifact_type') == 'docx':
+            from tailoring.phase9f_native_bonus_v312b220 import bind_selected_base_docx
+            try:
+                selected_source = _resolve_prepared_source_artifact(
+                    decision=prepared['decision'], confirmation=prepared['confirmation'],
+                    expected_identity=execution['source_artifact'],
+                )
+                result['selected_base_bonus_binding'] = bind_selected_base_docx(
+                    result['selected_base_analysis']['document_analysis'], selected_source)
+            except (Phase9FFExecutionError, OSError, ValueError, KeyError, TypeError):
+                # The optional bonus comparison needs byte authority. Phase 8's
+                # existing document analysis and readiness keep their own contract.
+                pass
+        if (generation.get("fit_result") or {}).get("b228_base_preservation"):
+            from tailoring.b228_base_preservation import bind_normal_approval_policy
+
+            bind_normal_approval_policy(
+                result, generation, raw_jd=str(baseline_for_verification.get("raw_jd_text") or ""),
+                base_sha256=(execution.get("source_artifact") or {}).get("sha256"),
+                base_docx=(selected_source or {}).get("artifact_bytes"),
+            )
+        latest = save_tailoring_verification(
+            application_id=int(application_id),
+            generation_id=str(generation_id),
+            result=result,
+        )
+        cache_status = "miss"
     already_approved = _clean(generation.get("status")).lower() == "approved"
     issues = [
         issue
@@ -5924,9 +6058,11 @@ def run_or_reuse_phase9f_normal_generation_phase8(
             "execution": execution,
             "verification": latest,
             "cache_status": "phase8_retry_required",
+            "receipt_cache_status": cache_status,
             "issues": issues,
         }
 
+    receipt_cache_status = cache_status
     outputs = deepcopy(execution.get("stage_outputs") or {})
     outputs["normal_lifecycle_adapter_version"] = PHASE9F_F_NORMAL_LIFECYCLE_VERSION
     outputs["normal_phase8"] = {
@@ -5970,4 +6106,5 @@ def run_or_reuse_phase9f_normal_generation_phase8(
         "execution": updated,
         "verification": latest,
         "cache_status": cache_status,
+        "receipt_cache_status": receipt_cache_status,
     }

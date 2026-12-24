@@ -57,6 +57,23 @@ def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify,
     return winner, receipt
 
 
+def restore_unique_fit_density(**kwargs):
+    """Keep a post-repair restoration only if its exact document is still unique."""
+    from tailoring.final_uniqueness_b249d import audit_fit
+
+    incumbent = kwargs["incumbent_fit"]
+    restored, receipt = restore_live_joint_winner(**kwargs)
+    if not receipt.get("adopted"):
+        return incumbent, receipt
+    if (restored.get("generation_id") == incumbent.get("generation_id")
+            and restored.get("fit_one_page") is True
+            and restored.get("page_count") == 1
+            and audit_fit(restored)["status"] == "checked"):
+        return restored, receipt
+    return incumbent, {**receipt, "adopted": False,
+                       "reason": "post_repair_uniqueness_or_identity_failed"}
+
+
 def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                    settings, effort, progress=None, campaign=None, restore_render=None):
     """Return an exact verified fit result or the untouched incumbent plus a receipt.

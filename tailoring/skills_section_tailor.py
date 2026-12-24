@@ -69,7 +69,8 @@ Category consistency rules:
 - Put SQL under Backend & Database, not Tools.
 - Put PostgreSQL, Supabase, databases, APIs, and access-control technologies under
   Backend & Database.
-- Put Git, GitHub, Visual Studio, Android Studio, Docker, and development utilities
+- Put recognised cloud platforms, Docker, and Kubernetes under Cloud & DevOps.
+- Put Git, GitHub, Visual Studio, Android Studio, and development utilities
   under Tools or Web & App as appropriate.
 
 Recommended categories:
@@ -78,6 +79,7 @@ Recommended categories:
 - Backend & Database
 - Web & App
 - Game & Engine
+- Cloud & DevOps
 - Tools
 
 Output only valid JSON matching this schema:

@@ -51,9 +51,9 @@ from tailoring.phase6d_ranking_adapter import (
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
 PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v4"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v5"
 QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
-QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v2"
+QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v3"
 _HARD_LANES = frozenset({"core", "deal_breaker", "required"})
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
@@ -3216,4 +3216,10 @@ def build_deterministic_skills_result(
             "were not used."
         ),
     ]
-    return result
+    # Use the same technology identity and display normalizer used by fitting
+    # at the Generate Projects + Skills boundary. This keeps fresh drafts from
+    # inheriting duplicate aliases or category labels that fitting would later
+    # rewrite, while preserving the full deterministic candidate ranking.
+    from tailoring.technology_display import skills_payload
+
+    return skills_payload(result)

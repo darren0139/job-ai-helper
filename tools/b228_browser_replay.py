@@ -188,7 +188,152 @@ def capture(args):
             server.wait(timeout=20)
 
 
+def phase8_acceptance(output: Path, port: int, browser_path: Path | None = None):
+    """Exercise the existing synthetic Streamlit lifecycle surface in a real browser."""
+    os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "True")
+    from playwright.sync_api import sync_playwright
+
+    repo = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(repo))
+    from database import user_profile_manager
+    from contextlib import chdir
+    from database.tailoring_generation_control import get_tailoring_generation, list_tailoring_generations
+    from database.tailoring_verification_manager import get_latest_tailoring_verification
+    from tailoring.phase8_auto_verification import phase8_verification_is_current
+    from tests.phase9f_d_test_support import configure_database
+    from tests.phase9f_e_test_support import create_d_reuse_session
+    from hashlib import sha256
+
+    started = monotonic()
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    (output / "sources").mkdir()
+    database = output / "synthetic.db"
+    configure_database(database)
+    user_profile_manager.DB_PATH = database
+    user_profile_manager.init_user_profile_library()
+    user_profile_manager.create_evidence_item(
+        category="Project", title="Synthetic integration",
+        description="Built a truthful React and PostgreSQL integration for a target JD.",
+        skills=["React", "PostgreSQL"], tools=["PostgREST"],
+    )
+    state = create_d_reuse_session(database, source_type="global_blueprint",
+                                   artifact_root=output / "sources", confirmed_intensity="full")
+    blueprint = state["blueprint"]
+    frozen = get_tailoring_generation(blueprint["source_application_id"], blueprint["source_generation_id"])
+    sections_path = output / "synthetic-sections.json"
+    sections_path.write_text(json.dumps({"projects": frozen["projects"], "skills": frozen["skills"]}), encoding="utf-8")
+    application = state["application_id"]
+    source = output / "source.docx"
+    shutil.copyfile(output / "sources" / "approved.docx", source)
+    env = {**os.environ, "PYTHONPATH": str(repo), "PYTHON_DOTENV_DISABLED": "1",
+           "LITELLM_LOCAL_MODEL_COST_MAP": "True", "PHASE9F_F_TEST_DATABASE": str(database),
+           "PHASE9F_F_TEST_APPLICATION_ID": str(application), "PHASE9F_F_TEST_SOURCE_DOCX": str(source),
+           "PHASE9F_F_TEST_OUTPUT_DOCX": str(output / "output.docx"),
+           "PHASE9F_F_TEST_OUTPUT_PDF": str(output / "output.pdf"),
+           "PHASE9F_F_TEST_NATIVE_SECTIONS": str(sections_path),
+           "PHASE9F_F_TEST_SURFACE": "settings", "PHASE9F_F_TEST_NATIVE_FIT": "1"}
+    url = f"http://127.0.0.1:{port}"
+    result = {"status": "FAIL", "application": application, "native_fit": True, "assertions": []}
+    server = None
+    try:
+        with (output / "streamlit.log").open("w", encoding="utf-8") as log:
+            server = subprocess.Popen(
+                [sys.executable, "-m", "streamlit", "run",
+                 str(repo / "tests/phase9f_tailoring_execution_streamlit_harness.py"),
+                 "--server.headless=true", "--server.address=127.0.0.1", f"--server.port={port}",
+                 "--browser.gatherUsageStats=false"], cwd=output, env=env, stdout=log, stderr=subprocess.STDOUT)
+            deadline = monotonic() + 45
+            while True:
+                try:
+                    with urlopen(url + "/_stcore/health", timeout=2) as response:
+                        if response.status == 200:
+                            break
+                except OSError:
+                    if server.poll() is not None or monotonic() > deadline:
+                        raise RuntimeError("Streamlit startup failed; inspect streamlit.log")
+                    sleep(0.25)
+            print("RUN synthetic Phase 8 browser acceptance", flush=True)
+            with sync_playwright() as playwright:
+                options = {"headless": True}
+                if browser_path:
+                    options["executable_path"] = str(browser_path)
+                browser = playwright.chromium.launch(**options)
+                try:
+                    page = browser.new_page(accept_downloads=True)
+                    page.goto(url, wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Begin Full tailoring").click(timeout=60000)
+                    acknowledgement = page.get_by_role("checkbox", name=re.compile("I understand this starts paid"))
+                    acknowledgement.focus(timeout=60000)
+                    acknowledgement.press("Space")
+                    assert acknowledgement.is_checked()
+                    page.get_by_role("button", name="Generate Projects + Skills").click(timeout=60000)
+                    page.get_by_role("button", name="Build and Fit").click(timeout=60000)
+                    page.locator('[data-testid="stException"]').or_(
+                        page.get_by_text(re.compile("Automatic Phase 8 test status"))
+                    ).first.wait_for(timeout=240000)
+                    if page.locator('[data-testid="stException"]').count():
+                        raise RuntimeError("Native fit failed; inspect streamlit.log")
+                    page.get_by_text(re.compile("Phase 8 loaded for .*current exact fitted snapshot")).wait_for(timeout=300000)
+                    for label in ("Selected Base Job Match", "Final Job Match"):
+                        page.get_by_text(label, exact=True).filter(visible=True).first.wait_for(timeout=30000)
+                        result["assertions"].append(label)
+                    assert not page.get_by_role("button", name="Verify exact fitted résumé").count()
+                    download_button = page.get_by_role("button", name="Download Phase 8 Verification JSON")
+                    assert download_button.is_visible()
+                    with page.expect_download(timeout=30000) as pending_download:
+                        download_button.click()
+                    download_path = output / "phase8-verification.json"
+                    pending_download.value.save_as(download_path)
+                    downloaded_receipt = json.loads(download_path.read_text(encoding="utf-8"))
+                    result["assertions"].extend(["no manual verification", "Phase 8 JSON downloaded"])
+                    page.screenshot(path=output / "phase8-automatic.png", full_page=True)
+                    with chdir(output):
+                        generations = list_tailoring_generations(application)
+                        fitted = [row for row in generations if (row.get("fit_result") or {}).get("fit_one_page") is True]
+                        assert len(fitted) == 1, "Expected one fitted generation"
+                        selected = fitted[0]
+                        receipt = get_latest_tailoring_verification(application, selected["generation_id"], read_only=True)
+                        assert phase8_verification_is_current(receipt, selected), "Receipt binding is not current"
+                        fit = selected["fit_result"]
+                        digest = sha256(Path(fit["docx_path"]).read_bytes()).hexdigest()
+                        assert receipt["document_analysis"]["final_document_sha256"] == digest
+                        assert downloaded_receipt["generation_id"] == selected["generation_id"]
+                        assert downloaded_receipt["document_analysis"]["final_document_sha256"] == digest
+                        assert receipt.get("approval_ready") is True, "Synthetic final failed approval safeguards"
+                    result.update(status="PASS", generation=selected["generation_id"], docx_sha256=digest)
+                    result["assertions"].append("persisted exact generation and DOCX receipt")
+                except Exception:
+                    if "page" in locals():
+                        page.screenshot(path=output / "phase8-failure.png", full_page=True)
+                        (output / "visible-ui.txt").write_text(page.locator("body").inner_text(), encoding="utf-8")
+                    raise
+                finally:
+                    browser.close()
+    except Exception as exc:
+        result["error"] = f"{type(exc).__name__}: {exc}"
+    finally:
+        if server is not None:
+            server.terminate()
+            try:
+                server.wait(timeout=20)
+            except subprocess.TimeoutExpired:
+                server.kill()
+                server.wait()
+        result["elapsed_seconds"] = round(monotonic() - started, 3)
+        (output / "browser.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        print(f"{result['status']} Phase 8 browser acceptance in {result['elapsed_seconds']}s · {output}", flush=True)
+    return 0 if result["status"] == "PASS" else 1
+
+
 def main():
+    if sys.argv[1:2] == ["phase8-acceptance"]:
+        parser = argparse.ArgumentParser(description="Run disposable native Phase 8 browser acceptance")
+        parser.add_argument("output", type=Path)
+        parser.add_argument("--port", type=int, default=8589)
+        parser.add_argument("--browser", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        raise SystemExit(phase8_acceptance(args.output, args.port, args.browser))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("database", type=Path)
     parser.add_argument("output", type=Path)

@@ -5386,6 +5386,12 @@ elif page == "Application Sessions":
                                 ),
                             )
 
+                        # Fresh and approved-reuse generation paths share the
+                        # same category/technology identity normalization.
+                        from tailoring.technology_display import skills_payload
+
+                        skills_result = skills_payload(skills_result)
+
                     st.session_state["latest_report"] = (
                         persisted_application_report
                     )
@@ -8467,10 +8473,23 @@ elif page == "Application Sessions":
                                     .get("phase9f_f_normal_lifecycle") or {}
                                 )
                                 v312b12_fit_state = v312b12_lifecycle.get("fit") or {}
+                                v312b12_phase8 = normal_fit.get("phase8_verification") or {}
+                                v312b12_phase8_key = (
+                                    f"phase8_auto_failure_{int(current_application_id)}_"
+                                    f"{generation.get('generation_id') or ''}"
+                                )
+                                if v312b12_phase8.get("status") == "verified":
+                                    st.session_state.pop(v312b12_phase8_key, None)
+                                else:
+                                    st.session_state[v312b12_phase8_key] = str(
+                                        v312b12_phase8.get("reason")
+                                        or "Phase 8 did not produce a current receipt."
+                                    )
                                 st.session_state[v312b12_fit_trace_key].update({
                                     "status": "normal_fit_returned",
                                     "result_generation_id": str(generation.get("generation_id") or ""),
                                     "cache_status": str(normal_fit.get("cache_status") or ""),
+                                    "phase8_status": str(v312b12_phase8.get("status") or "unavailable"),
                                     "render_policy": str(v312b12_fit_state.get("render_policy_version") or ""),
                                     "b1_audit_present": bool(v312b12_fit_result.get("portfolio_quality_b1_final_audit")),
                                 })
@@ -8489,22 +8508,30 @@ elif page == "Application Sessions":
                                 v312b17_elapsed = round(
                                     v312b17_time.perf_counter() - v312b17_progress_started, 2
                                 )
+                                phase8_ready = v312b12_phase8.get("status") == "verified"
                                 v312b17_progress_status.write(
-                                    "3/3  Generation restored; open Phase 8 separately for final verification"
+                                    "3/3  Generation restored; current Phase 8 receipt is ready"
+                                    if phase8_ready else
+                                    "3/3  Fitted generation restored; Phase 8 needs recovery"
                                 )
                                 v312b17_progress_status.update(
-                                    label="Generate & Fit completed", state="complete", expanded=False
+                                    label=("Generate & Fit completed" if phase8_ready
+                                           else "Fit saved — Phase 8 needs recovery"),
+                                    state="complete", expanded=False
                                 )
                                 st.session_state[v312b17_last_key] = {
                                     "status": "completed",
                                     "elapsed_seconds": v312b17_elapsed,
                                     "generation_id": str(generation.get("generation_id") or ""),
                                     "cache_status": str(normal_fit.get("cache_status") or ""),
+                                    "phase8_status": str(v312b12_phase8.get("status") or "unavailable"),
                                 }
                                 st.session_state[f"phase7_flash_{current_application_id}"] = (
-                                    "Built or restored the exact deterministic fit "
-                                    "for the selected normal generation. Changed fit "
-                                    "settings create a separate fitted draft."
+                                    "Built or restored the exact deterministic fit and completed current Phase 8 verification. "
+                                    "Changed fit settings create a separate fitted draft."
+                                    if phase8_ready else
+                                    "The fitted résumé was saved, but automatic Phase 8 verification failed. "
+                                    "The document is preserved; review the Phase 8 panel for the failure and recovery action."
                                 )
                                 st.rerun()
                             phase9f_fit = run_phase9f_tailoring_fit(

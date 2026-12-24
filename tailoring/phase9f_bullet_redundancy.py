@@ -10,7 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 import re
 
-VERSION = "project-achievement-relationships-v5"
+VERSION = "project-achievement-relationships-v6"
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -56,6 +56,41 @@ _DELIVERY_VERB = re.compile(r"(?:built|created|developed|implemented) (?P<work>.
 _REGRESSION_ARTIFACT = re.compile(
     r"\b(?:regression|audit)(?: and (?:regression|audit))? (?:tooling|harness|runner|checks|suite)\b"
 )
+
+# Accept only compact, list-shaped descriptions of implemented game features.
+# The feature items themselves, rather than a shared project or technology
+# keyword, establish equivalence. This keeps unrelated contributions in the
+# same game distinct while allowing alternate lead-in wording.
+_GAMEPLAY_FEATURE_CLAIM = re.compile(
+    r"(?P<action>scripted|implemented|built|developed|created) "
+    r"(?:(?:(?P<technology>[\w+#.-]+) )?gameplay features including )?"
+    r"(?P<features>.+?) (?:for|in|within) (?:a |the )?"
+    r"(?:(?:published|mobile) )*game(?: (?:published|released|distributed) on "
+    r"(?P<publication>[\w.-]+(?: [\w.-]+){0,3}))?"
+)
+
+
+def _gameplay_feature_claim(text: str) -> tuple[str, frozenset[str]] | None:
+    candidate = " ".join(str(text or "").casefold().strip().rstrip(" .!?").split())
+    if _has(r"\b(?:not|never|without|planned|proposed|would|instead|rather|or)\b|[;:]", candidate):
+        return None
+    match = _GAMEPLAY_FEATURE_CLAIM.fullmatch(candidate)
+    if not match:
+        return None
+    features = []
+    for item in re.split(r",|\band\b", match["features"]):
+        normalized = _norm(re.sub(r"^(?:and|or)\s+", "", item).strip())
+        if normalized:
+            features.append(normalized)
+    if not features:
+        return None
+    return match["action"], frozenset(features)
+
+
+def _gameplay_context(text: str) -> tuple[str, str]:
+    candidate = " ".join(str(text or "").casefold().strip().rstrip(" .!?").split())
+    match = _GAMEPLAY_FEATURE_CLAIM.fullmatch(candidate)
+    return ((match["technology"] or "", match["publication"] or "") if match else ("", ""))
 
 
 def _regression_artifact(text):
@@ -117,6 +152,9 @@ def _achievement(text: str) -> tuple[str, int]:
 
 
 def achievement_detail(text: str) -> int:
+    if _gameplay_feature_claim(text):
+        technology, publication = _gameplay_context(text)
+        return 2 * bool(technology) + bool(publication)
     return _achievement(_norm(text))[1]
 
 
@@ -134,6 +172,18 @@ def _confirmed_relationship(left: str, right: str) -> str:
         return ''
     if a == b or ((integration := _setup_integration(a)) and integration == _setup_integration(b)):
         return 'equivalent'
+    left_gameplay = _gameplay_feature_claim(left)
+    right_gameplay = _gameplay_feature_claim(right)
+    if left_gameplay and right_gameplay and left_gameplay[0] == right_gameplay[0]:
+        if any(a and b and a != b for a, b in zip(_gameplay_context(left), _gameplay_context(right))):
+            return ''
+        left_features, right_features = left_gameplay[1], right_gameplay[1]
+        if left_features == right_features:
+            return 'equivalent'
+        if right_features < left_features:
+            return 'left_subsumes'
+        if left_features < right_features:
+            return 'right_subsumes'
     if (artifact := _regression_artifact(a)) and artifact == _regression_artifact(b):
         return 'equivalent'
     left_clauses, right_clauses = _navigation_clauses(left), _navigation_clauses(right)
@@ -191,6 +241,12 @@ def partial_overlap(left: str, right: str) -> str:
     if same_achievement(left, right):
         return ""
     a, b = _norm(left), _norm(right)
+    left_gameplay = _gameplay_feature_claim(left)
+    right_gameplay = _gameplay_feature_claim(right)
+    if (left_gameplay and right_gameplay
+            and left_gameplay[0] == right_gameplay[0]
+            and left_gameplay[1] & right_gameplay[1]):
+        return "gameplay_feature_scripting"
     first, second = _ENGINE_PATHFINDING.fullmatch(a), _ENGINE_PATHFINDING.fullmatch(b)
     if (first and _OBSTACLE_NAVIGATION.fullmatch(b)) or (second and _OBSTACLE_NAVIGATION.fullmatch(a)):
         return 'enemy_navigation'
@@ -242,6 +298,8 @@ def compare_project_bullets(
                 'reason':'The wordings are identical after normalization; one source wording should be displayed, not two independent accomplishments.'}
     if confirmed_relationship:
         activity, _ = _achievement(_norm(base))
+        if not activity and _gameplay_feature_claim(base):
+            activity = 'gameplay_feature_scripting'
         return {
             'status': 'equivalent_achievement', 'shared_activities': [activity],
             'relationship': confirmed_relationship,

@@ -1219,6 +1219,328 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         self.assertTrue(self.output_docx.exists())
         self.assertTrue(self.output_pdf.exists())
 
+    def test_normal_fit_automatically_verifies_and_reuses_exact_receipt(self) -> None:
+        """Cold fit verifies; the Phase 8 cache reuses only a current bound receipt."""
+        from tailoring.phase8_auto_verification import phase8_verification_is_current
+
+        state = self._session("minor")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        project_calls: list[dict] = []
+        fit_calls: list[dict] = []
+        writers, fit_writer = self._document_verification_writers(state, project_calls, fit_calls)
+        with patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot):
+            generated = execution_manager.run_phase9f_normal_generation(
+                application_id=application_id,
+                **writers,
+            )
+            cold = execution_manager.run_phase9f_normal_fit(
+                application_id=application_id,
+                generation_id=generated["generation"]["generation_id"],
+                fit_writer=fit_writer,
+            )
+            generation = cold["generation"]
+            cold_receipt = get_latest_tailoring_verification(
+                application_id, generation["generation_id"], read_only=True
+            )
+            self.assertEqual(cold["phase8_verification"]["status"], "verified")
+            self.assertTrue(phase8_verification_is_current(cold_receipt, generation))
+
+            # The V3.9 policy deliberately refuses to reuse synthetic fitted
+            # fixtures without a lead audit. Model the already-approved exact
+            # fit-cache return at the inner boundary, while exercising the
+            # production public wrapper and the real receipt lifecycle.
+            cached_fit_result = {
+                "execution": cold["execution"],
+                "generation": generation,
+                "fit_result": copy.deepcopy(generation["fit_result"]),
+                "cache_status": "exact_normal_fit_reused",
+            }
+
+            def public_cached_fit(*, cache_status="exact_normal_fit_reused"):
+                cached = copy.deepcopy(cached_fit_result)
+                cached["cache_status"] = cache_status
+                if cache_status == "compatible_verified_draft_retained":
+                    cached["new_draft_generation_id"] = "synthetic-newer-challenger"
+                    cached["attempted_fit_result"] = {"fit_one_page": True}
+                with patch.object(
+                    execution_manager,
+                    "_run_phase9f_normal_fit",
+                    return_value=cached,
+                ):
+                    return execution_manager.run_phase9f_normal_fit(
+                        application_id=application_id,
+                        generation_id=generation["generation_id"],
+                        fit_writer=fit_writer,
+                    )
+
+            # A warm fit-cache return reuses its exact current Phase 8 receipt
+            # without calling the scorer.
+            with patch.object(
+                execution_manager,
+                "build_phase8_verification",
+                side_effect=AssertionError("Current Phase 8 receipt must be reused"),
+            ):
+                warm = public_cached_fit()
+            self.assertEqual(warm["cache_status"], "exact_normal_fit_reused")
+            self.assertEqual(warm["phase8_verification"]["status"], "verified")
+            self.assertEqual(warm["phase8_verification"]["cache_status"], "hit")
+            self.assertEqual(
+                warm["phase8_verification"]["verification_id"],
+                cold_receipt["verification_id"],
+            )
+
+            # Historical protection may return an older incumbent after a
+            # newer challenger was fitted. The shared lifecycle must bind or
+            # reuse Phase 8 for the returned incumbent, not the challenger.
+            historical = public_cached_fit(
+                cache_status="compatible_verified_draft_retained"
+            )
+            self.assertEqual(
+                historical["generation"]["generation_id"],
+                generation["generation_id"],
+            )
+            self.assertNotEqual(
+                historical["new_draft_generation_id"],
+                historical["generation"]["generation_id"],
+            )
+            self.assertEqual(historical["phase8_verification"]["cache_status"], "hit")
+            self.assertEqual(
+                historical["phase8_verification"]["verification_id"],
+                cold_receipt["verification_id"],
+            )
+            self.assertEqual(len(fit_calls), 1, "Warm fitting must not render again")
+
+            original_builder = execution_manager.build_phase8_verification
+
+            def force_stale(field: str, value: str) -> None:
+                connection = tailoring_version_manager._connect()
+                try:
+                    row = connection.execute(
+                        "SELECT id,result_json FROM application_tailoring_verifications "
+                        "WHERE application_id=? AND generation_id=? ORDER BY id DESC LIMIT 1",
+                        (application_id, generation["generation_id"]),
+                    ).fetchone()
+                    payload = json.loads(row["result_json"])
+                    payload[field] = value
+                    connection.execute(
+                        "UPDATE application_tailoring_verifications SET result_json=? WHERE id=?",
+                        (json.dumps(payload, ensure_ascii=False), int(row["id"])),
+                    )
+                    connection.commit()
+                finally:
+                    connection.close()
+
+            for field, value in (
+                ("verified_generation_snapshot_fingerprint", "stale-snapshot"),
+                ("generation_id", "different-generation"),
+                ("application_id", application_id + 1),
+            ):
+                force_stale(field, value)
+                with patch.object(
+                    execution_manager,
+                    "build_phase8_verification",
+                    wraps=original_builder,
+                ) as builder:
+                    refreshed = public_cached_fit()
+                builder.assert_called_once()
+                self.assertEqual(refreshed["cache_status"], "exact_normal_fit_reused")
+                self.assertEqual(refreshed["phase8_verification"]["cache_status"], "miss")
+                self.assertTrue(
+                    phase8_verification_is_current(
+                        get_latest_tailoring_verification(
+                            application_id, generation["generation_id"], read_only=True
+                        ),
+                        generation,
+                    )
+                )
+
+            connection = tailoring_version_manager._connect()
+            try:
+                connection.execute(
+                    "DELETE FROM application_tailoring_verifications WHERE application_id=? AND generation_id=?",
+                    (application_id, generation["generation_id"]),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+            with patch.object(
+                execution_manager,
+                "build_phase8_verification",
+                wraps=original_builder,
+            ) as builder:
+                recovered = public_cached_fit()
+            builder.assert_called_once()
+            self.assertEqual(recovered["cache_status"], "exact_normal_fit_reused")
+            self.assertEqual(recovered["phase8_verification"]["cache_status"], "miss")
+            self.assertTrue(
+                phase8_verification_is_current(
+                    get_latest_tailoring_verification(
+                        application_id, generation["generation_id"], read_only=True
+                    ),
+                    generation,
+                )
+            )
+
+    def test_bestof_failure_preserves_automatic_phase8_receipt(self) -> None:
+        """A withheld challenger cannot erase the fitted incumbent's receipt."""
+        from tailoring.phase8_auto_verification import phase8_verification_is_current
+        from tailoring.phase9f_automatic_bestof_v30 import evaluate_auto
+
+        state = self._session("minor")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        owned_output = self.root / "outputs" / "tailored_resumes"
+        owned_output.mkdir(parents=True, exist_ok=True)
+        self.output_docx = owned_output / f"app_{application_id}_fitted.docx"
+        self.output_pdf = owned_output / f"app_{application_id}_fitted.pdf"
+        project_calls: list[dict] = []
+        fit_calls: list[dict] = []
+        writers, fit_writer = self._document_verification_writers(
+            state, project_calls, fit_calls
+        )
+        with patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot):
+            generated = execution_manager.run_phase9f_normal_generation(
+                application_id=application_id,
+                **writers,
+            )
+            fitted = execution_manager.run_phase9f_normal_fit(
+                application_id=application_id,
+                generation_id=generated["generation"]["generation_id"],
+                fit_writer=fit_writer,
+            )
+
+        generation = fitted["generation"]
+        fit = generation["fit_result"]
+        receipt_before = get_latest_tailoring_verification(
+            application_id, generation["generation_id"], read_only=True
+        )
+        self.assertTrue(phase8_verification_is_current(receipt_before, generation))
+        prepared = execution_manager._prepare_frozen_phase8_context(
+            fitted["execution"]
+        )
+        baseline = prepared["baseline_report"]
+        requirement_rows = baseline["stable_analysis"]["canonical_requirements"]
+
+        def scorer(*, expected_sha256, **_kwargs):
+            return {
+                "actual_docx_evidence": True,
+                "docx_sha256": expected_sha256,
+                "scoring_version": "phase8-bestof-failure-test-v1",
+                "deterministic_alignment_score": 50,
+                "claim_review_required_count": 0,
+                "canonical_requirements": [
+                    {
+                        "requirement_id": row["requirement_id"],
+                        "importance": row.get("importance") or "core",
+                        "match_label": "direct",
+                    }
+                    for row in requirement_rows
+                ],
+            }
+
+        def fail_challenger(**_kwargs):
+            raise RuntimeError("synthetic Best-of challenger render failure")
+
+        bestof = evaluate_auto(
+            audit={
+                "verified": True,
+                "generation_id": generation["generation_id"],
+                "docx_sha256": hashlib.sha256(
+                    Path(fit["docx_path"]).read_bytes()
+                ).hexdigest(),
+            },
+            projects=generation["projects"],
+            fit=fit,
+            generation=generation,
+            baseline_report=baseline,
+            raw_jd_text=str(baseline["raw_jd_text"]),
+            source_docx=Path(fit["docx_path"]),
+            repo_root=self.root,
+            application_id=application_id,
+            optimizer=lambda *_args, **_kwargs: {
+                "status": "candidate",
+                "version": "synthetic-bestof-v1",
+                "requires_base_review": False,
+                "projects": [],
+            },
+            generator=fail_challenger,
+            scorer=scorer,
+        )
+        self.assertEqual(bestof["status"], "withheld")
+        self.assertEqual(bestof["verification_stage"], "materialize_and_render_b")
+        receipt_after = get_latest_tailoring_verification(
+            application_id, generation["generation_id"], read_only=True
+        )
+        self.assertEqual(receipt_after["verification_id"], receipt_before["verification_id"])
+        self.assertTrue(phase8_verification_is_current(receipt_after, generation))
+
+    def test_automatic_phase8_failure_preserves_fit_and_reports_recovery_reason(self) -> None:
+        state = self._session("minor")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        project_calls: list[dict] = []
+        fit_calls: list[dict] = []
+        writers, fit_writer = self._document_verification_writers(state, project_calls, fit_calls)
+        with patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot):
+            generated = execution_manager.run_phase9f_normal_generation(
+                application_id=application_id,
+                **writers,
+            )
+            with patch.object(
+                execution_manager,
+                "run_or_reuse_phase9f_normal_generation_phase8",
+                side_effect=RuntimeError("synthetic receipt persistence failure"),
+            ):
+                fitted = execution_manager.run_phase9f_normal_fit(
+                    application_id=application_id,
+                    generation_id=generated["generation"]["generation_id"],
+                    fit_writer=fit_writer,
+                )
+
+        generation = fitted["generation"]
+        self.assertTrue((generation.get("fit_result") or {}).get("fit_one_page"))
+        self.assertTrue(Path(generation["fit_result"]["docx_path"]).is_file())
+        self.assertEqual(fitted["phase8_verification"]["status"], "failed")
+        self.assertIn(
+            "synthetic receipt persistence failure",
+            fitted["phase8_verification"]["reason"],
+        )
+        self.assertIsNone(
+            get_latest_tailoring_verification(
+                application_id, generation["generation_id"], read_only=True
+            )
+        )
+
+    def test_current_automatic_receipt_can_require_approval_review(self) -> None:
+        from tailoring.phase8_auto_verification import phase8_verification_is_current
+
+        state = self._session("minor")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        writers, fit_writer = self._document_verification_writers(state, [], [])
+        build = execution_manager.build_phase8_verification
+
+        def review_required(**kwargs):
+            receipt = build(**kwargs)
+            receipt.update(approval_ready=False, verdict="requires_review")
+            return receipt
+
+        with (patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot),
+              patch.object(execution_manager, "build_phase8_verification", side_effect=review_required)):
+            generated = execution_manager.run_phase9f_normal_generation(application_id=application_id, **writers)
+            fitted = execution_manager.run_phase9f_normal_fit(
+                application_id=application_id, generation_id=generated["generation"]["generation_id"],
+                fit_writer=fit_writer,
+            )
+        generation = fitted["generation"]
+        receipt = get_latest_tailoring_verification(application_id, generation["generation_id"], read_only=True)
+        self.assertTrue(phase8_verification_is_current(receipt, generation))
+        self.assertFalse(receipt["approval_ready"])
+        self.assertEqual(fitted["phase8_verification"]["status"], "verified")
+        self.assertFalse(fitted["phase8_verification"]["approval_ready"])
+        self.assertIn("verification_approval_readiness_failed", fitted["phase8_verification"]["approval_issues"])
+
     def test_normal_approval_with_missing_ab_waits_for_phase8_then_recovers(self) -> None:
         """Approval rejects an incomplete comparison and accepts a verified retry."""
         state = self._session("minor")
@@ -1246,6 +1568,18 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
                 fit_writer=fit_writer,
             )["generation"]
             generation_id = fitted["generation_id"]
+            # The fit manager now automatically saved a valid Phase 8 receipt.
+            # Simulate a genuinely missing receipt before exercising the
+            # invalid-A/B recovery path below.
+            connection = tailoring_version_manager._connect()
+            try:
+                connection.execute(
+                    "DELETE FROM application_tailoring_verifications WHERE application_id=? AND generation_id=?",
+                    (application_id, generation_id),
+                )
+                connection.commit()
+            finally:
+                connection.close()
             with patch.object(execution_manager, "build_phase8_verification", side_effect=without_comparison):
                 preapproval = execution_manager.run_or_reuse_phase9f_normal_generation_phase8(
                     application_id=application_id, generation_id=generation_id,

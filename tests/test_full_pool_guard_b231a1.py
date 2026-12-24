@@ -25,11 +25,37 @@ class FullPoolTests(unittest.TestCase):
         rows = self.rows(4)
         rows[0]['resume_support'] = False
         rows[0]['fit_selected_project_support'] = True
+        rows[0]['evidence_strength'] = 3
+        rows[0]['supporting_project_evidence'] = [{'fit_selected_project': {'title': 'Selected'},
+                                                   'evidence_id': 9, 'content_fingerprint': 'fp'}]
         rows[1]['evidence_strength'] = 1
         rows[3]['resume_support'] = False
         args = rows, ['Skill0','Skill1','Skill2','Skill3'], ['Skill2'], str
-        self.assertEqual(full_pool_horizontal_keys(*args, project_support_verified=False), set())
-        self.assertEqual(full_pool_horizontal_keys(*args, project_support_verified=True), {'Skill0'})
+        self.assertEqual(full_pool_horizontal_keys(*args, project_support_verified=False), {'Skill1'})
+        self.assertEqual(full_pool_horizontal_keys(*args, project_support_verified=True), {'Skill0','Skill1'})
+
+    def test_horizontal_admits_band_zero_authenticated_retained_project_skill(self):
+        useful = {'skill':'PostgreSQL', 'selection_relevance_band':0, 'evidence_strength':3,
+                  'resume_support':False, 'fit_selected_project_support':True,
+                  'supporting_project_evidence':[{'fit_selected_project':{'title':'Service'},
+                      'evidence_id':44,'content_fingerprint':'abc'}]}
+        unsupported = {'skill':'Unrelated', 'selection_relevance_band':0, 'evidence_strength':5,
+                       'resume_support':False, 'fit_selected_project_support':False,
+                       'supporting_project_evidence':[]}
+        weak_link = {'skill':'Incidental', 'selection_relevance_band':0, 'evidence_strength':5,
+                     'resume_support':False, 'fit_selected_project_support':True,
+                     'supporting_project_evidence':[{'fit_selected_project':{'title':'Service'}}]}
+        keys = full_pool_horizontal_keys([useful, unsupported, weak_link],
+            ['PostgreSQL','Unrelated','Incidental'], [], lambda value:value,
+            project_support_verified=True)
+        self.assertEqual(keys, {'PostgreSQL'})
+
+    def test_band_zero_without_verified_retained_project_is_excluded(self):
+        row = {'skill':'PostgreSQL','evidence_strength':5,'resume_support':False,
+               'fit_selected_project_support':True,'supporting_project_evidence':[
+                   {'fit_selected_project':{'title':'Service'},'evidence_id':44,'content_fingerprint':'abc'}]}
+        self.assertEqual(full_pool_horizontal_keys([row],['PostgreSQL'],[],lambda value:value,
+            project_support_verified=False), set())
 
 class GuardTests(unittest.TestCase):
     def setUp(self):
@@ -99,7 +125,7 @@ class FullPoolOptimizedPolicyTests(unittest.TestCase):
                     programming,
                 )
                 self.assertCountEqual(
-                    [item for line in chosen["skill_lines"] if line["category"] == "Tools"
+                    [item for line in chosen["skill_lines"] if line["category"] in {"Tools", "Cloud & DevOps"}
                      for item in line["items"]],
                     ["GitHub", "GitHub Actions", "Skill 0"],
                 )

@@ -101,7 +101,7 @@ class SourceRecoveryTests(unittest.TestCase):
     def test_normal_fit_can_continue_budget_limited_search(self):
         tree = ast.parse((ROOT / 'database/phase9f_tailoring_execution_manager.py').read_bytes())
         normal = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                      and node.name == 'run_phase9f_normal_fit')
+                      and node.name == '_run_phase9f_normal_fit')
         names = {node.id for node in ast.walk(normal) if isinstance(node, ast.Name)}
         self.assertIn('resume_requested', names)
         self.assertIn('_compatible_warm_start', names)

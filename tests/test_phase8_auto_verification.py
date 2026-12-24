@@ -16,9 +16,34 @@ from tailoring.phase8_verification import (
 
 
 class Phase8AutoVerificationTests(unittest.TestCase):
+    def test_verification_fingerprint_tracks_jd_evidence_policy_and_base(self):
+        from copy import deepcopy
+        from tailoring.phase8_verification import _verification_fingerprint
+
+        baseline = {"stable_analysis": {"input_fingerprint": "evidence-a",
+                    "canonical_requirements": [{"requirement_id": "req-a"}]},
+                    "meta": {"document_analysis": {"source_sha256": "base-a"}}}
+        generation = {"generation_id": "g1", "fit_result": {}}
+
+        def fingerprint(report, jd):
+            return _verification_fingerprint(report, generation, jd, audited_docx_sha256="doc-a")
+
+        original = fingerprint(baseline, "original job description")
+        changed_evidence = deepcopy(baseline)
+        changed_evidence["stable_analysis"]["input_fingerprint"] = "evidence-b"
+        changed_base = deepcopy(baseline)
+        changed_base["meta"]["document_analysis"]["source_sha256"] = "base-b"
+        self.assertNotEqual(original, fingerprint(baseline, "different job description"))
+        self.assertNotEqual(original, fingerprint(changed_evidence, "original job description"))
+        self.assertNotEqual(original, fingerprint(changed_base, "original job description"))
+        with patch("tailoring.phase8_verification.SCORING_VERSION", "different-policy"):
+            self.assertNotEqual(original, fingerprint(baseline, "original job description"))
+
     def setUp(self):
-        self.generation = {"generation_id": "g1", "fit_result": {"fit_one_page": True, "page_count": 1}}
+        self.generation = {"application_id": 12, "generation_id": "g1", "fit_result": {"fit_one_page": True, "page_count": 1}}
         self.verification = {
+            "application_id": 12,
+            "generation_id": "g1",
             "phase8_version": PHASE8_VERIFICATION_VERSION,
             "approval_gate_version": PHASE8_PREAPPROVAL_GATE_VERSION,
             "verified_generation_snapshot_fingerprint": "snap1",
@@ -42,6 +67,20 @@ class Phase8AutoVerificationTests(unittest.TestCase):
         self.assertEqual(
             phase8_verification_refresh_reason(self.verification, self.generation),
             "current",
+        )
+
+    def test_receipt_must_bind_to_exact_application_and_generation(self):
+        wrong_generation = {**self.verification, "generation_id": "g2"}
+        self.assertFalse(phase8_verification_is_current(wrong_generation, self.generation))
+        self.assertEqual(
+            phase8_verification_refresh_reason(wrong_generation, self.generation),
+            "generation_binding_mismatch",
+        )
+        wrong_application = {**self.verification, "application_id": 13}
+        self.assertFalse(phase8_verification_is_current(wrong_application, self.generation))
+        self.assertEqual(
+            phase8_verification_refresh_reason(wrong_application, self.generation),
+            "application_binding_mismatch",
         )
 
     @patch(

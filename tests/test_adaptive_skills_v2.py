@@ -39,9 +39,11 @@ class AdaptiveSkillsV2Tests(unittest.TestCase):
         for keys in (["unknown"],[],["skill02","Skill-02"]):
             with self.assertRaises(ValueError):
                 apply_adaptive_skill_selection(_fixture(),mode="manual",selected_keys=keys)
-    def test_legacy_is_unchanged_copy_and_fails_without_rank(self):
-        saved={"skill_lines":[{"category":"Tools","items":["Python"]}]}
-        self.assertEqual(apply_adaptive_skill_selection(saved,mode="legacy"),saved)
+    def test_legacy_preserves_canonical_selection_and_fails_without_rank(self):
+        saved={"skill_lines":[{"category":"Programming","items":["Python"]}]}
+        result=apply_adaptive_skill_selection(saved,mode="legacy")
+        self.assertEqual(result,saved)
+        self.assertIsNot(result,saved)
         with self.assertRaises(ValueError):apply_adaptive_skill_selection(saved,mode="balanced")
     def test_invalid_controls_rejected(self):
         for mode in ("", "all", "manual_typo"):

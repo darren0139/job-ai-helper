@@ -44,11 +44,18 @@ def full_pool_horizontal_keys(rows, admitted, shortlist, key_fn, *, project_supp
     result = set()
     for row in rows:
         key = key_fn(row.get('skill_key') or row['skill'])
-        if key not in eligible or int(row.get('evidence_strength') or 0) < 4:
+        if key not in eligible:
             continue
-        if row.get('resume_support') is True or (
-            project_support_verified and row.get('fit_selected_project_support') is True
-        ):
+        supported = row.get('resume_support') is True
+        retained_project_support = (
+            project_support_verified
+            and row.get('fit_selected_project_support') is True
+            and int(row.get('evidence_strength') or 0) >= 3
+            and any(ref.get('fit_selected_project') and ref.get('evidence_id') is not None
+                    and ref.get('content_fingerprint')
+                    for ref in row.get('supporting_project_evidence') or [])
+        )
+        if supported or retained_project_support:
             result.add(key)
     return result
 

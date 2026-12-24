@@ -5,7 +5,13 @@ from tailoring.stable_tailoring_ranking import (
 from tailoring.technology_database_evidence_v312b219b import DB
 from taxonomy_discovery.technology_registry import get_default_registry, normalise
 
-VERSION = "resume-technology-display-v1"
+VERSION = "resume-technology-display-v3"
+CLOUD_DEVOPS_CATEGORY = "Cloud & DevOps"
+_CLOUD_PLATFORM_IDS = frozenset({
+    "amazon.web.services",
+    "microsoft.azure",
+    "google.cloud.platform",
+})
 
 
 def _registry_entries():
@@ -51,19 +57,37 @@ def _display_label(label):
 def intrinsic_category(label, *, entries=None):
     key = display_key(label)
     entry = (entries if entries is not None else _registry_entries()).get(normalise(label)) or {}
-    if key in _PROGRAMMING_LANGUAGE_KEYS or entry.get("entry_kind") == "language":
-        return "Programming"
+    capabilities = {
+        row.get("capability_id")
+        for row in entry.get("capability_relationships", [])
+        if row.get("status") == "approved"
+        and row.get("relationship_type") == "maps_to_capability"
+    }
+    if entry.get("technology_id") in _CLOUD_PLATFORM_IDS or key == "cloud computing":
+        return CLOUD_DEVOPS_CATEGORY
+    # Keep capability-mapped delivery, infrastructure and observability
+    # technologies together without adding narrow, space-consuming headers.
+    if capabilities & {
+        "devops.ci_cd", "devops.observability", "devops.containerisation",
+        "devops.kubernetes", "devops.infrastructure_as_code",
+    }:
+        return CLOUD_DEVOPS_CATEGORY
     if key in _BACKEND_HINTS or key in DB or key in {"row level security", "spring boot"}:
         return "Backend & Database"
+    if key in _PROGRAMMING_LANGUAGE_KEYS or entry.get("entry_kind") == "language":
+        return "Programming"
     if key in _GAME_ENGINE_HINTS:
         return "Game & Engine"
-    if key == "github actions":
-        return "Tools"
+    if key in {"github actions", "ci cd", "continuous integration", "continuous delivery", "ghcr",
+               "github container registry"}:
+        return CLOUD_DEVOPS_CATEGORY
+    if key in {"jwt authentication", "json web token authentication"}:
+        return "Backend & Database"
     if key == "kubernetes deployment" or any(
             row.get("status") == "approved" and row.get("capability_id") in {
                 "devops.containerisation", "devops.kubernetes",
             } for row in entry.get("capability_relationships", [])):
-        return "DevOps & Tools"
+        return CLOUD_DEVOPS_CATEGORY
     return None
 
 
@@ -100,6 +124,8 @@ def skill_lines(lines):
                 continue
             selected.add(key)
             category = intrinsic_category(label, entries=entries) or original_category
+            if category.strip().casefold() == "devops & tools":
+                category = CLOUD_DEVOPS_CATEGORY
             if original_category == "Languages & Frontend" and category == "Programming":
                 category = original_category
             categories.setdefault(category, []).append(_display_label(label))

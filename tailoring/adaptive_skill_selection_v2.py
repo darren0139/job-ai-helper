@@ -164,8 +164,15 @@ def apply_adaptive_skill_selection(
     The original ranked pool is retained in the result for later fitting revisions.
     """
     mode, keys = normalise_adaptive_fit_settings(mode, selected_keys)
-    if mode == "legacy" or not skills:
+    if not skills:
         return deepcopy(skills)
+    if mode == "legacy":
+        # Legacy mode preserves the saved selection, but still applies the
+        # shared technology identity/category display policy used by newer
+        # fitting modes. No evidence or selection is added here.
+        from tailoring.technology_display import skills_payload
+
+        return skills_payload(deepcopy(skills))
     frozen_ranking = skills.get("adaptive_fit_original_skill_ranking", skills.get("deterministic_skill_ranking"))
     source = {**skills, "deterministic_skill_ranking": frozen_ranking}
     full_pool = mode == "full_pool_optimized"

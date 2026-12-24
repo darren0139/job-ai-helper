@@ -1,6 +1,7 @@
 """Self-contained offline replay for the achievement uniqueness contract."""
 from copy import deepcopy
 from hashlib import sha256
+from io import BytesIO
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,7 @@ from tailoring.deterministic_bullet_allocation import (
     BULLET_ALLOCATION_MODE_ALL_CANONICAL,
     BULLET_ALLOCATION_MODE_PREFER_AVAILABLE,
 )
-from tailoring.final_uniqueness_b249d import audit_fit
+from tailoring.final_uniqueness_b249d import audit_bytes, audit_fit
 from tailoring.optimizer_consolidation_b234 import (
     consolidation_credit, propose_project_consolidations, reintroduced_sources,
 )
@@ -87,6 +88,36 @@ def write_doc(path, bullets):
 
 
 class RecognitionTests(unittest.TestCase):
+    def test_v5_receipt_is_not_current_under_v6(self):
+        from hashlib import sha256
+        from unittest.mock import patch
+        from tailoring.final_uniqueness_b249d import VERSION, receipt_policy_is_current
+
+        content = b"synthetic document identity"
+        digest = sha256(content).hexdigest()
+        state = {"fit_result": {"docx_path": "synthetic.docx"}}
+        receipt = {"document_analysis": {"final_document_sha256": digest},
+                   "b249d_uniqueness": {"version": VERSION.replace("relationships-v6", "relationships-v5"),
+                                       "status": "checked", "document_sha256": digest}}
+        with patch("pathlib.Path.read_bytes", return_value=content):
+            self.assertFalse(receipt_policy_is_current(receipt, state))
+            receipt["b249d_uniqueness"]["version"] = VERSION
+            self.assertTrue(receipt_policy_is_current(receipt, state))
+
+    def test_delivery_verb_variants_and_distinct_objects(self):
+        for verb in ("Built", "Created", "Developed", "Implemented"):
+            with self.subTest(verb=verb):
+                self.assertEqual(
+                    achievement_relationship("Built regression tooling for import validation.",
+                                             f"{verb} regression tooling for import validation."),
+                    "equivalent",
+                )
+                self.assertEqual(
+                    achievement_relationship("Built regression tooling for import validation.",
+                                             f"{verb} a unit test suite for routing."),
+                    "distinct",
+                )
+
     def test_relationships_and_false_positive_controls(self):
         web = CASES["web"]
         app = CASES["cross_profile"]
@@ -103,6 +134,40 @@ class RecognitionTests(unittest.TestCase):
         ):
             with self.subTest(expected=expected, left=left, right=right):
                 self.assertEqual(achievement_relationship(left, right), expected, "Recognition stage")
+
+    def test_gameplay_feature_equivalence_reaches_final_document_audit(self):
+        # Anonymized App 163 reproduction: two sources describe the same
+        # gameplay features with different lead-in wording.
+        base = "Scripted power-ups, navigation hazards, and score tracking for a mobile game."
+        library = ("Scripted Unity gameplay features including power-ups, navigation hazards, "
+                   "and score tracking for a mobile game.")
+        self.assertEqual(achievement_relationship(base, library), "equivalent",
+                         "Recognition stage must connect the existing policy to this source wording")
+        document = Document()
+        document.add_paragraph("Projects")
+        document.add_paragraph("Synthetic Game")
+        document.add_paragraph(base, style="List Bullet")
+        document.add_paragraph(library, style="List Bullet")
+        rendered = BytesIO()
+        document.save(rendered)
+        audit = audit_bytes(rendered.getvalue())
+        self.assertEqual(audit["status"], "confirmed_duplicates",
+                         "Actual-document audit must use the same relationship contract")
+        self.assertEqual(audit["confirmed"][0]["relationship"], "equivalent")
+
+        superset = "Scripted power-ups, navigation hazards, and score tracking for a mobile game."
+        subset = "Scripted power-ups and navigation hazards for a mobile game."
+        partial = "Scripted navigation hazards and score tracking for a mobile game."
+        distinct = "Scripted save slots and checkpoint recovery for a mobile game."
+        self.assertEqual(achievement_relationship(superset, subset), "left_subsumes")
+        self.assertEqual(achievement_relationship(subset, partial), "partial_overlap")
+        self.assertEqual(achievement_relationship(subset, distinct), "distinct")
+        self.assertEqual(achievement_relationship(library, library.replace("Unity", "Godot")), "partial_overlap",
+                         "Conflicting named engines need review")
+        first_release = base.replace("mobile game", "game published on Store A")
+        second_release = base.replace("mobile game", "game published on Store B")
+        self.assertEqual(achievement_relationship(first_release, second_release), "partial_overlap",
+                         "Conflicting publication contexts need review")
 
 
     def test_nested_test_scope_is_a_wording_observation(self):
@@ -205,7 +270,6 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual({tuple(receipt["removed_sources"]), tuple(receipt["retained_sources"])},
                          {("Master Resume",), ("Evidence Library",)})
         self.assertIn(distinct, row["draft_bullets"])
-
         with TemporaryDirectory() as raw:
             path = Path(raw) / "candidate.docx"
             write_doc(path, texts)
@@ -214,6 +278,30 @@ class PipelineTests(unittest.TestCase):
                                                 render=self.fail, verify=self.fail)
             self.assertEqual(decision["correction"], "requires_separate_project_edit_or_unlocked_fit")
             self.assertEqual(len(decision["actual"]["confirmed"]), 1)
+
+    def test_gameplay_feature_pair_is_deduped_before_fit_with_source_lineage(self):
+        base = "Scripted power-ups, environmental hazards, and score tracking for a mobile game."
+        library = ("Scripted Unity gameplay features including power-ups, environmental hazards, "
+                   "and score tracking for a mobile game.")
+        raw = {"recommended_projects": [{
+            "title": "Synthetic Game",
+            "draft_bullets": [base, library],
+            "selected_blueprint_bullets": [base, library],
+            "selected_bullet_sources": [["base"], ["library"]],
+            "bullet_evidence_priorities": [
+                {"bullet_text": base, "evidence_value": 8},
+                {"bullet_text": library, "evidence_value": 8},
+            ],
+        }]}
+        result = dedupe_prepared_projects(raw)
+        row = result["recommended_projects"][0]
+        self.assertEqual(len(row["draft_bullets"]), 1)
+        self.assertEqual(row["draft_bullets"][0], library,
+                         "Keep the supported engine detail carried by the Library wording")
+        removal, = result["_v39_auto_dedupe"]["removals"]
+        self.assertEqual(removal["relationship"], "equivalent")
+        self.assertEqual(removal["removed_sources"], ["Base Resume"])
+        self.assertEqual(removal["retained_sources"], ["Evidence Library"])
 
     def test_preparation_rechecks_historical_slate_and_preserves_locks(self):
         with TemporaryDirectory() as raw:
@@ -254,6 +342,8 @@ class PipelineTests(unittest.TestCase):
                          "Native proposal discarded unmatched current evidence")
 
     def test_policy_change_invalidates_fitting_identity(self):
+        from tailoring.phase9f_prefit_dedupe_v39 import SUPPORTED_RECEIPT_VERSIONS
+
         inputs = {"lifecycle": {"generation_input_fingerprint": "frozen-project-selection"},
                   "projects": selection(), "skills": {}, "canonical_fit_settings": {},
                   "source_artifact": {"sha256": "fixture-base"}, "section_scope_fingerprint": "sections"}
@@ -261,6 +351,11 @@ class PipelineTests(unittest.TestCase):
         with patch("tailoring.final_uniqueness_b249d.VERSION", "superseded-policy"):
             old = build_phase9f_normal_fit_input_fingerprint(**inputs)
         self.assertNotEqual(current, old, "Older uniqueness policy reused the normal fit identity")
+        self.assertIn(
+            "phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v5",
+            SUPPORTED_RECEIPT_VERSIONS,
+            "Historical V3.9 receipts remain inspectable after policy-version bump",
+        )
 
     def test_actual_docx_and_cache_validate_current_bytes(self):
         with TemporaryDirectory() as raw:
@@ -409,20 +504,27 @@ class TechnologyDisplayTests(unittest.TestCase):
 
         source = {"skill_lines": [
             {"category": "Game & Engine", "items": ["C#", "Unity Engine", "FMOD"]},
-            {"category": "Tools", "items": ["GitHub Actions (CI)", "CI/CD", "K8s", "Docker", "Spring Boot"]},
+            {"category": "Tools", "items": ["GitHub Actions (CI)", "GitHub", "CI/CD", "K8s", "Docker", "AWS", "Spring Boot"]},
             {"category": "Backend & Database", "items": ["Postgres", "PostgreSQL", "SQLite", "Supabase"]},
-            {"category": "Programming", "items": ["C", "C++", "Python", "Java", "Kubernetes deployment"]},
+            {"category": "Programming", "items": ["C", "C++", "Python", "Java", "SQL", "Kubernetes deployment"]},
             {"category": "Web & App", "items": ["Full-stack development", "GitHub Actions"]},
         ], "deterministic_skill_ranking": [{"skill": "Kubernetes deployment", "source": "evidence_library.skill"}]}
         result = skills_payload(source)
         self.assertEqual(skills_payload(result), result)
         groups = {row["category"]: set(row["items"]) for row in result["skill_lines"]}
         self.assertEqual(groups["Programming"], {"C#", "C", "C++", "Python", "Java"})
-        self.assertEqual(groups["Backend & Database"], {"PostgreSQL", "SQLite", "Supabase", "Spring Boot"})
+        self.assertEqual(groups["Backend & Database"], {"PostgreSQL", "SQLite", "Supabase", "Spring Boot", "SQL"})
         self.assertEqual(groups["Game & Engine"], {"Unity Engine", "FMOD"})
-        self.assertEqual(groups["DevOps & Tools"], {"K8s", "Docker"})
-        self.assertEqual(groups["Tools"], {"GitHub Actions", "CI/CD"})
+        self.assertEqual(groups["Cloud & DevOps"], {"K8s", "Docker", "AWS"})
+        self.assertEqual(groups["Tools"], {"GitHub Actions", "GitHub", "CI/CD"})
         self.assertEqual(groups["Web & App"], {"Full-stack development"})
+        self.assertNotIn("DevOps & Tools", groups)
+        self.assertNotEqual(
+            next(row["items"] for row in result["skill_lines"] if row["category"] == "Tools"),
+            next(row["items"] for row in result["skill_lines"] if row["category"] == "Cloud & DevOps"),
+        )
+        flattened = [item for row in result["skill_lines"] for item in row["items"]]
+        self.assertEqual(len(flattened), len(set(flattened)))
         self.assertIs(result["deterministic_skill_ranking"], source["deterministic_skill_ranking"])
         self.assertEqual({row["category"]: set(row["items"]) for row in
                           skills_payload({**source, "skill_lines": list(reversed(source["skill_lines"]))})["skill_lines"]},
