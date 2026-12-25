@@ -15,10 +15,12 @@ class B142TimingOrder(unittest.TestCase):
     def setUp(self):
         self.text = MANAGER.read_text(encoding="utf-8-sig")
         tree = ast.parse(self.text)
-        functions = [x for x in tree.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))
-                     and x.name == "run_phase9f_normal_fit"]
-        self.assertEqual(len(functions), 1)
-        self.fn = functions[0]
+        functions = [x for x in tree.body if isinstance(x, (ast.FunctionDef, ast.AsyncFunctionDef))]
+        timed = [function for function in functions if any(
+            isinstance(node, ast.Name) and node.id == VAR and isinstance(node.ctx, ast.Store)
+            for node in ast.walk(function))]
+        self.assertEqual(len(timed), 1, "The active fit implementation must own exactly one incumbent timer")
+        self.fn = timed[0]
 
     def test_only_new_version_is_active(self):
         self.assertEqual(self.text.count(POLICY), 1)

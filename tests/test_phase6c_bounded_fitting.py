@@ -82,6 +82,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         render_budget: int | None = None,
         restoration_friendly: bool = False,
         adaptive_skills: dict | None = None,
+        quality_resume_profile: dict | None = None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -209,6 +210,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                         max_bullets_per_project=66,
                         page_density_mode=page_density_mode,
                         lock_projects=lock_projects,
+                        quality_resume_profile=quality_resume_profile,
                         generation_id="bounded-test",
                     )
                 else:
@@ -224,6 +226,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                             max_bullets_per_project=66,
                             page_density_mode=page_density_mode,
                             lock_projects=lock_projects,
+                            quality_resume_profile=quality_resume_profile,
                             generation_id="bounded-test",
                         )
 
@@ -256,6 +259,101 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(set(retained), {"Python", "Rust", "Kotlin"})
         self.assertEqual(skills["skill_lines"][0]["items"], ["Python"])
         self.assertEqual(result["skill_fit_receipt"]["stop_reason"], "no_eligible_changes")
+
+    def test_authenticated_full_pool_skill_can_reinvest_vertical_space(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": "Python", "skill_key": "python", "category": "Programming",
+             "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4,
+             "deterministic_priority_score": 54, "resume_support": True},
+            {"skill": "GitHub", "skill_key": "github", "category": "Tools",
+             "jd_relevance": 0, "evidence_strength": 5, "selection_relevance_band": 1,
+             "deterministic_priority_score": 77, "resume_support": True},
+        ]
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["Python"]}],
+            "skill_priorities": ranked[:1],
+            "deterministic_skill_ranking": ranked,
+            "adaptive_fit_selection": {
+                "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                "mode": "full_pool_optimized",
+                "selected_skill_keys": ["python"],
+                "initially_deferred_skill_keys": ["github"],
+                "restoration_eligible_skill_keys": ["python", "github"],
+            },
+        }
+        with patch(
+            "resume_builder.docx_projects_skills_replacer.estimate_skill_line_cost",
+            return_value=1,
+        ):
+            result, _ = self._run_fit(
+                projects=_projects(bullet_counts=(1,)),
+                page_density_mode="maximize",
+                adaptive_skills=skills,
+            )
+
+        self.assertTrue(result["fit_one_page"])
+        self.assertEqual(result["page_count"], 1)
+        self.assertEqual(result["restored_change_count"], 1)
+        retained = {item for line in result["tailored_skills_used"]["skill_lines"]
+                    for item in line["items"]}
+        self.assertIn("GitHub", retained)
+        self.assertEqual(result["skill_fit_receipt"]["skills"][1]["retained"], True)
+        self.assertEqual(result["attempts"][-1]["estimated_additional_skill_lines"], 1)
+
+    def test_full_pool_generic_skill_overlap_is_rejected_after_native_render(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": "Python", "skill_key": "python", "category": "Programming",
+             "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4,
+             "deterministic_priority_score": 54, "resume_support": True},
+            {"skill": "Audio systems", "skill_key": "audiosystems", "category": "Tools",
+             "jd_relevance": 0, "evidence_strength": 5, "selection_relevance_band": 1,
+             "deterministic_priority_score": 77, "resume_support": True},
+        ]
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["Python"]}],
+            "skill_priorities": ranked[:1],
+            "deterministic_skill_ranking": ranked,
+            "adaptive_fit_selection": {
+                "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                "mode": "full_pool_optimized",
+                "selected_skill_keys": ["python"],
+                "initially_deferred_skill_keys": ["audiosystems"],
+                "restoration_eligible_skill_keys": ["python", "audiosystems"],
+            },
+        }
+        projects = {
+            "recommended_projects": [{
+                "title": "The Great Migration", "display_title": "The Great Migration",
+                "priority": "high", "project_fit_score": 100,
+                "draft_bullets": ["Integrated FMOD audio systems into gameplay features."],
+                "bullet_evidence_priorities": [{
+                    "bullet_index": 0, "supported_requirement_ids": [],
+                    "protected_requirement_ids": [], "unique_required_core_count": 0,
+                    "evidence_value": 1.0, "protect_during_fitting": True, "evidence_priority": 1,
+                }],
+            }],
+        }
+        with patch(
+            "resume_builder.docx_projects_skills_replacer.estimate_skill_line_cost",
+            return_value=1,
+        ):
+            result, _ = self._run_fit(
+                projects=projects, page_density_mode="maximize", adaptive_skills=skills,
+            )
+
+        self.assertTrue(result["fit_one_page"])
+        self.assertEqual(result["page_count"], 1)
+        visible = {item for line in result["tailored_skills_used"]["skill_lines"] for item in line["items"]}
+        self.assertNotIn("Audio systems", visible)
+        rejected = [attempt for attempt in result["attempts"]
+                    if (attempt.get("change_applied") or {}).get("restored_skill") == "Audio systems"]
+        self.assertTrue(rejected)
+        self.assertEqual(rejected[0]["restoration_accepted"], False)
+        self.assertIn("generic Skills overlap", rejected[0]["rejection_reason"])
 
     def test_heavily_overfull_input_is_verified_and_bounded(self) -> None:
         result, observed = self._run_fit()

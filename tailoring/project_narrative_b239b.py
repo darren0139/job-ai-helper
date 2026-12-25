@@ -11,7 +11,8 @@ from functools import lru_cache
 import re
 
 from tailoring.evidence_redundancy_audit_b239a import first_verb, terms, GENERIC
-from tailoring.phase9f_bullet_redundancy import same_achievement
+from tailoring.phase9f_bullet_redundancy import same_achievement, group_coverage_relationship
+from tailoring.claim_observations_b250a import is_broad_summary
 from tailoring.canonical_achievement_b235 import canonical_covers
 from tailoring.optimizer_consolidation_b234 import (
     PROOF as FUSION_PROOF, _metadata, _proof_valid, candidate_wording,
@@ -19,7 +20,7 @@ from tailoring.optimizer_consolidation_b234 import (
 )
 from tailoring.project_narrative_b236 import PROOF as NARRATIVE_PROOF, VERSION as NARRATIVE_VERSION, propose as propose_prior_narrative, _LEAD as _INTEGRATION_LEAD, _SETUP as _INTEGRATION_SETUP, _FEATURES as _INTEGRATION_FEATURES, query_detail_wording
 
-VERSION = 'b239b-general-project-narrative-v1'
+VERSION = 'b239b-general-project-narrative-v2-b254e-group-summary'
 PROOF = 'b239b_narrative_trials'
 # A project-level object must be the direct object, not a platform mentioned
 # after a component, feature, tool, or data-access action. Prefer abstention.
@@ -501,7 +502,11 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
                 if not text or text in ts: continue
                 if car is None:
                     from resume_builder.car_retention import evaluate_car_retention as car
-                audit=car([broad,asset,audio],asset+' '+text)
+                # The asset bullet is retained verbatim as the coverage witness.
+                # CAR receives only the broad and audio claims being replaced;
+                # counting the retained witness as a removed source incorrectly
+                # asks one fused bullet to preserve three source actions.
+                audit=car([broad,audio],asset+' '+text)
                 if not audit.get('preserves_minimum'): continue
                 if fuse is None:
                     from resume_builder.evidence_aware_fitting import fuse_project_bullets as fuse
@@ -643,6 +648,35 @@ def propose(row, items, *, fuse=None, car=None, diagnostics=None):
         finish(c,'compact_heading_publication_context',replaced=[old],retained=text,car_audit=audit)
         if out and out[-1][0] is c:
             c[PROOF][-1]['retained_header_context']=list(row['resume_header_context'])
+    # A broad summary can be tried for removal when multiple specific source
+    # bullets plus authenticated header context cover its recognized facts.
+    # This is only a candidate: preserved requirement links, CAR, the native
+    # fitter and the normal verification path remain mandatory.
+    for old in ts:
+        if (old not in authorized or _protected_removal(meta[old]) or _prior_owned(row,old)
+                or not is_broad_summary(old)):
+            continue
+        witnesses=[text for text in ts if text!=old]
+        context=[text for text in (row.get('resume_header_context') or []) if isinstance(text,str)]
+        relation=group_coverage_relationship(old,witnesses,context=context)
+        if relation.get('relationship')!='group_covered_summary':
+            continue
+        covered_ids=set().union(*(set(meta[text].get('supported_requirement_ids') or []) for text in witnesses)) if witnesses else set()
+        if not set(meta[old].get('supported_requirement_ids') or []) <= covered_ids:
+            continue
+        if car is None:
+            from resume_builder.car_retention import evaluate_car_retention as car
+        audit=car([old],' '.join([*witnesses,*context]))
+        if not audit.get('preserves_minimum'):
+            log('car_rejected',method='remove_group_covered_summary',source=old,reasons=audit.get('reasons',[]));continue
+        c=_remap(row,witnesses,{text:meta[text] for text in witnesses})
+        c['b239b_group_coverage_proof']={
+            'version':VERSION,'method':'remove_group_covered_summary','source':old,
+            'witnesses':list(witnesses),'context':context,'relationship':relation,
+            'car_retention':deepcopy(audit),'requires_native_verification':True,
+        }
+        finish(c,'remove_group_covered_summary',replaced=[old],witness=witnesses,
+               allow_fusion_gain=True,car_audit=audit)
     # Keep one best candidate for each independently constructed text slate;
     # complete source enumeration is cheap; native rendering remains bounded.
     return out

@@ -88,7 +88,7 @@ def write_doc(path, bullets):
 
 
 class RecognitionTests(unittest.TestCase):
-    def test_v5_receipt_is_not_current_under_v6(self):
+    def test_v6_receipt_is_not_current_under_v7(self):
         from hashlib import sha256
         from unittest.mock import patch
         from tailoring.final_uniqueness_b249d import VERSION, receipt_policy_is_current
@@ -97,7 +97,7 @@ class RecognitionTests(unittest.TestCase):
         digest = sha256(content).hexdigest()
         state = {"fit_result": {"docx_path": "synthetic.docx"}}
         receipt = {"document_analysis": {"final_document_sha256": digest},
-                   "b249d_uniqueness": {"version": VERSION.replace("relationships-v6", "relationships-v5"),
+                   "b249d_uniqueness": {"version": VERSION.replace("relationships-v7", "relationships-v6"),
                                        "status": "checked", "document_sha256": digest}}
         with patch("pathlib.Path.read_bytes", return_value=content):
             self.assertFalse(receipt_policy_is_current(receipt, state))
@@ -515,8 +515,8 @@ class TechnologyDisplayTests(unittest.TestCase):
         self.assertEqual(groups["Programming"], {"C#", "C", "C++", "Python", "Java"})
         self.assertEqual(groups["Backend & Database"], {"PostgreSQL", "SQLite", "Supabase", "Spring Boot", "SQL"})
         self.assertEqual(groups["Game & Engine"], {"Unity Engine", "FMOD"})
-        self.assertEqual(groups["Cloud & DevOps"], {"K8s", "Docker", "AWS"})
-        self.assertEqual(groups["Tools"], {"GitHub Actions", "GitHub", "CI/CD"})
+        self.assertEqual(groups["Cloud & DevOps"], {"GitHub Actions", "CI/CD", "K8s", "Docker", "AWS"})
+        self.assertEqual(groups["Tools"], {"GitHub"})
         self.assertEqual(groups["Web & App"], {"Full-stack development"})
         self.assertNotIn("DevOps & Tools", groups)
         self.assertNotEqual(
@@ -568,6 +568,30 @@ class TechnologyDisplayTests(unittest.TestCase):
         self.assertEqual(removal["skill_priority_score"], 400)
         self.assertEqual(removal["removed_skill"], "Kotlin")
         self.assertEqual(result["skill_lines"][0]["items"], ["C++"])
+
+    def test_compaction_lowers_demonstrated_generic_capability_without_penalizing_technology(self):
+        from resume_builder.skills_section_compactor import compact_skills_one_step
+
+        skills = {
+            "skill_lines": [{"category":"Game & Engine", "items":["game systems", "Docker"]}],
+            "skill_priorities": [
+                {"skill":"game systems", "jd_relevance":3, "evidence_strength":3},
+                {"skill":"Docker", "jd_relevance":2, "evidence_strength":4},
+            ],
+            "deterministic_skill_ranking": [
+                {"skill":"game systems", "selection_relevance_band":1},
+                {"skill":"Docker", "technology_id":"docker", "selection_relevance_band":0},
+            ],
+        }
+        projects = {"recommended_projects":[{"title":"Game", "draft_bullets":[
+            "Implemented game systems for a custom engine."]}]}
+        result, changed, removal = compact_skills_one_step(
+            skills, minimum_total_items=1, quality_projects=projects,
+        )
+        self.assertTrue(changed)
+        self.assertEqual(removal["removed_skill"], "game systems")
+        self.assertEqual(result["skill_lines"][0]["items"], ["Docker"])
+        self.assertIsNotNone(removal["marginal_capability_overlap"])
 
     def test_skill_audit_distinguishes_allocation_from_rendering_and_unsupported(self):
         from tailoring.technology_display import audit_docx_display

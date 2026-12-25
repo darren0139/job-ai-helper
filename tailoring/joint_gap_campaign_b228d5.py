@@ -10,7 +10,7 @@ from time import perf_counter
 
 from tailoring.fit_execution_control import FitExecutionControl, FitInterrupted
 
-VERSION = 'b228d5-native-gap-layout-campaign-v1.3'
+VERSION = 'b228d5-native-gap-layout-campaign-v1.4-b254e-content-quality'
 INITIAL_REQUESTS = 9
 MAX_REQUESTS = 15
 SPACE_REINVEST_THRESHOLD_PT = 27.0
@@ -334,6 +334,16 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         limit = max(1, min(int(limit), MAX_REQUESTS))
         initial = min(INITIAL_REQUESTS, limit)
     receipt={'version':complete_version if complete else VERSION,'status':'hold_incumbent','render_request_limit':limit,'initial_request_limit':initial,'probes':[],'rounds':[],'best_feasible':None,'review_only':True,'scorer_modified':False}
+    if full_pool:
+        from tailoring.portfolio_quality_v311 import SCORING_WEIGHTS, VERSION as portfolio_score_version, WEIGHT_CALIBRATION
+        receipt['b2550_project_selection_scoring'] = {
+            'version': portfolio_score_version,
+            'weights': dict(SCORING_WEIGHTS),
+            'weight_calibration': WEIGHT_CALIBRATION,
+            'rank_position': 'final portfolio tie-break after native and established quality safeguards',
+            'uses_native_candidate_geometry': True,
+            'native_scores_changed': False,
+        }
     if complete:
         receipt.update(screening_mode="complete", elapsed_limit_seconds=elapsed_limit,
                        cheap_evaluation_count=0, constructed_candidate_count=0, actual_renders=0,
@@ -394,7 +404,24 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         return v,s,b,digest
     from tailoring.phase9f_native_bonus_v312b220 import preserves_native_bonus as bonus_safe
 
-    def rank(s, fit, density_skill_quality=()):
+    def portfolio_score_detail(fit):
+        if not full_pool or not isinstance(fit, dict):
+            return None
+        try:
+            from tailoring.portfolio_quality_v311 import explain_candidate_portfolio
+            quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
+            return explain_candidate_portfolio(
+                fit.get('tailored_projects_used') or {}, resume_profile=quality_profile,
+                skills=fit.get('tailored_skills_used') or {},
+                analysis=basev['after_stable_analysis'],
+                native_fit=fit,
+            )
+        except Exception as exc:
+            return {'status':'unavailable', 'reason':f'{type(exc).__name__}:{exc}',
+                    'native_job_match_changed':False,
+                    'native_core_or_evidence_score_changed':False}
+
+    def rank(s, fit, density_skill_quality=(), portfolio_breakdown=None):
         rows = s['requirements'].values()
         hard = sum(RANK.get(r['label'], -1) * 10 + r['strength'] for r in rows if r['importance'] in HARD)
         other = sum(RANK.get(r['label'], -1) * 10 + r['strength']
@@ -402,8 +429,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         rank = (s['score'], hard, other)
         if full_pool and automatic_consolidation:
             from tailoring.unified_content_quality_b243 import quality as shared_quality
+            quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
             shared = shared_quality(fit['tailored_projects_used'], fit['tailored_skills_used'],
-                                    basev['after_stable_analysis'])
+                                    basev['after_stable_analysis'], resume_profile=quality_profile)
             # Supported breadth remains diagnostic. Eligibility and tie-breaks
             # need distinct relevant evidence, project quality or native gains.
             rank += shared[:5] + shared[6:]
@@ -440,6 +468,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             rank += (-(len(skill_identities) - len(unique_skills)),)
             if automatic_consolidation:
                 rank += narrative_quality(fit['tailored_projects_used'])
+        if full_pool:
+            breakdown = portfolio_breakdown if portfolio_breakdown is not None else portfolio_score_detail(fit)
+            if isinstance(breakdown, dict) and breakdown.get('weighted_score') is not None:
+                rank += (float(breakdown['weighted_score']),)
         return (*rank, density_skill_quality) if final_density else rank
     try:
         basev,bases,baseb,basehash=bound(incumbent_fit)
@@ -457,7 +489,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     density_credits = {}
     if full_pool and automatic_consolidation:
         from tailoring.unified_content_quality_b243 import audit as content_audit
-        receipt['b243_incumbent_content_audit'] = content_audit(incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],basev['after_stable_analysis'])
+        quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
+        receipt['b243_incumbent_content_audit'] = content_audit(
+            incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],
+            basev['after_stable_analysis'],resume_profile=quality_profile)
     receipt['incumbent_docx_sha256']=basehash
     receipt['normal_fit_vs_selected_base'] = compare_phase8_to_base(basev)
     receipt['incumbent_search_eligible'] = True
@@ -716,9 +751,12 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     from tailoring.unified_content_quality_b243 import skill_tradeoff, quality as shared_content_quality
                     from tailoring.space_aware_marginal_b239g1 import scope as utility_scope, delta as utility_delta
                     frozen=basev['after_stable_analysis']
+                    quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
                     activity_delta=utility_delta(current['tailored_projects_used'],f['tailored_projects_used'],utility_scope(frozen))
-                    old_rep=shared_content_quality(current['tailored_projects_used'],current['tailored_skills_used'],frozen)[0]
-                    new_rep=shared_content_quality(f['tailored_projects_used'],f['tailored_skills_used'],frozen)[0]
+                    old_rep=shared_content_quality(current['tailored_projects_used'],current['tailored_skills_used'],frozen,
+                                                   resume_profile=quality_profile)[0]
+                    new_rep=shared_content_quality(f['tailored_projects_used'],f['tailored_skills_used'],frozen,
+                                                   resume_profile=quality_profile)[0]
                     tradeoff=skill_tradeoff(current['tailored_skills_used'],f['tailored_skills_used'],frozen,
                         before_pt=_geometry(current),after_pt=_geometry(f),
                         native_improved=previous['status']=='improved',distinct_gain=activity_delta[0],
@@ -758,24 +796,29 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                                 raise ValueError("b241b1_marginal_docx_readback_failed")
                 if automatic_consolidation:
                     from tailoring.unified_content_quality_b243 import audit as content_audit
-                    p['b243_candidate_audit'] = content_audit(f['tailored_projects_used'],f['tailored_skills_used'],basev['after_stable_analysis'])
+                    quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
+                    p['b243_candidate_audit'] = content_audit(
+                        f['tailored_projects_used'],f['tailored_skills_used'],
+                        basev['after_stable_analysis'],resume_profile=quality_profile)
                 if automatic_consolidation and normal['status'] == 'equivalent':
-                    from tailoring.content_refinement_b239 import quality as content_quality
-                    old_content = content_quality(current['tailored_projects_used'], current['tailored_skills_used'], basev['after_stable_analysis'])
-                    new_content = content_quality(f['tailored_projects_used'], f['tailored_skills_used'], basev['after_stable_analysis'])
-                    p['b239_content_quality_before'] = list(old_content)
-                    p['b239_content_quality_after'] = list(new_content)
-                    from tailoring.unified_content_quality_b243 import regression
-                    if regression(old_content,new_content):
-                        raise ValueError('b243_known_content_regression')
-                    if new_content > old_content:
+                    from tailoring.resume_quality_inspector_b254e import compare_whole_resume
+                    quality_profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
+                    content_comparison = compare_whole_resume(
+                        current['tailored_projects_used'], current['tailored_skills_used'],
+                        f['tailored_projects_used'], f['tailored_skills_used'],
+                        basev['after_stable_analysis'], resume_profile=quality_profile,
+                        before_fit=current, after_fit=f)
+                    p['b254e_whole_resume_quality_comparison'] = content_comparison
+                    if content_comparison['regression']:
+                        raise ValueError('b254e_whole_resume_quality_regression')
+                    if content_comparison['status'] == 'improved':
                         component = component_floors(basev['after_stable_analysis'], cv['after_stable_analysis'], after)
                         if previous['status'] not in {'equivalent','improved'} or component or not bonus_safe(cb,b):
-                            raise ValueError('b239_content_native_floor')
+                            raise ValueError('b254e_content_native_floor')
                         from tailoring.evidence_redundancy_audit_b239a import read_fitted_projects
                         _, actual_hash = read_fitted_projects(f, Path(f['docx_path']).read_bytes())
                         if actual_hash != digest:
-                            raise ValueError('b239_content_readback_failed')
+                            raise ValueError('b254e_content_readback_failed')
                 credit = ()
                 if final_density:
                     from resume_builder.docx_projects_skills_replacer import _PAGE_DENSITY_MAX_FILL
@@ -806,7 +849,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     p["final_density_verified"] = {"mode": mode, "fill": fill, "target": target,
                                                    "horizontal_lines_preserved": bool(c.get("skills_added")),
                                                    "accepted_frontier_credits": candidate_credits}
-                candidate_rank = rank(s, f, credit)
+                portfolio_breakdown = portfolio_score_detail(f) if full_pool else None
+                if portfolio_breakdown is not None:
+                    p['b2550_project_portfolio_score_breakdown'] = portfolio_breakdown
+                candidate_rank = rank(s, f, credit, portfolio_breakdown=portfolio_breakdown)
                 if full_pool and previous["status"] not in {"equivalent", "improved"}:
                     raise ValueError("current_frontier:" + previous["reason"])
                 skill_only = (

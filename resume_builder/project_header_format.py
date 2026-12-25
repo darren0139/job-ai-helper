@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+
+VERSION = "project-header-format-v2-b254e-deduplicated-source-subtitle"
+
 PROJECT_HEADER_LAYOUTS = ("auto", "stacked", "inline")
 PROJECT_METADATA_STYLES = ("pipes", "parentheses")
 DEFAULT_PROJECT_HEADER_LAYOUT = "auto"
@@ -94,6 +97,16 @@ def _semantic_parts(project: dict[str, Any]) -> dict[str, Any]:
     parsed = split_legacy_project_title(raw_title)
     title = _clean(parsed["title"]) or "Untitled Project"
     subtitle = _clean(project.get("subtitle"))
+    # Source-profile titles can already contain their semantic subtitle while
+    # source-DOCX metadata fallback also supplies it as a separate field.
+    # Normalize that exact suffix once so rebuilding a heading never prints
+    # "Project — Subtitle — Subtitle".
+    if subtitle:
+        for separator in (" — ", " – "):
+            suffix = separator + subtitle
+            if title.casefold().endswith(suffix.casefold()):
+                title = title[:-len(suffix)].rstrip()
+                break
     header_tools = _clean_list(project.get("resume_header_tools"))
     if not header_tools:
         header_tools = _clean_list(parsed.get("resume_header_tools"))

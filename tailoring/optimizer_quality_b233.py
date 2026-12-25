@@ -97,5 +97,6 @@ def compatible_search_policy_revision(previous, current):
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2',
         'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2+b250ef1',
+        'b228h-complete-pool-search-v17-b2431-marginal-utility+b247b2b1+b248+b249c+b250ef-v2+b250ef1+b250ef2',
         current_search_version)}
     return isinstance(previous,str) and isinstance(current,str) and previous in known and current in known and previous != current

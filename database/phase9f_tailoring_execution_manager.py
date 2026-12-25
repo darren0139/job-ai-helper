@@ -1269,10 +1269,12 @@ def build_phase9f_normal_fit_input_fingerprint(
     from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
 
     from tailoring.technology_display import VERSION as technology_display_version
+    from tailoring.quality_cache_inspector_b2550f import fit_policy_identity
 
     return fingerprint_value(
         {
             "achievement_uniqueness": [uniqueness_version, dedupe_version, lead_version],
+            "quality_policy_identity": fit_policy_identity(),
             "technology_display_policy": technology_display_version,
             "lifecycle_version": PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
             "generation_input_fingerprint": lifecycle.get(
@@ -2381,10 +2383,13 @@ def _new_normal_generation_settings(
     inputs: dict[str, Any],
 ) -> dict[str, Any]:
     scope = execution.get("section_scope") or {}
+    from tailoring.quality_cache_inspector_b2550f import generation_policy_identity
+
     lifecycle = {
         "lifecycle_version": PHASE9F_F_NORMAL_LIFECYCLE_VERSION,
         "generation_status": "incomplete",
         "generation_input_fingerprint": inputs["generation_input_fingerprint"],
+        "quality_policy_identity": generation_policy_identity(),
         "model": model,
         "settings": deepcopy(settings),
         "provenance": deepcopy(inputs["persisted_context"]["provenance"]),
@@ -3624,6 +3629,9 @@ def _verify_fit_against_frozen_source(*, baseline, contract, artifact, generatio
                          "selected_base_sha": artifact.get("sha256"), "control": control}
     verification = build_phase8_verification(
         baseline_report=baseline, generation_state=generation, raw_jd_text=raw_jd, **cache_options)
+    verification["b254e_content_quality"] = _b254e_content_quality_receipt(
+        baseline=baseline, generation=generation, verification=verification, artifact=artifact,
+    )
     if contract is not None:
         verification["starting_document_contract"] = deepcopy(contract)
         verification["verification_mode"] = "selected_base_docx_vs_final_docx"
@@ -3634,6 +3642,127 @@ def _verify_fit_against_frozen_source(*, baseline, contract, artifact, generatio
         verification["selected_base_bonus_binding"] = bind_selected_base_docx(
             verification["selected_base_analysis"]["document_analysis"], artifact)
     return verification, raw_jd
+
+
+def _b254e_content_quality_receipt(*, baseline, generation, verification, artifact):
+    """Bind existing B2.43 content-quality checks to exact Phase 8 documents.
+
+    This remains a selection gate over authenticated output. It does not alter
+    the authoritative JD score or grant evidence to a project or skill.
+    """
+    from hashlib import sha256
+    import json
+
+    from tailoring.project_narrative_b239b import authenticated_quality
+    from tailoring.resume_quality_inspector_b254e import (
+        VERSION as INSPECTOR_VERSION, compare_whole_resume, read_exact_document_content,
+    )
+    from tailoring.unified_content_quality_b243 import VERSION
+
+    profile = baseline.get("resume_profile") if isinstance(baseline, dict) else None
+    fit = generation.get("fit_result") if isinstance(generation, dict) else None
+    document = verification.get("document_analysis") if isinstance(verification, dict) else None
+    final_sha = (document or {}).get("final_document_sha256")
+    base_sha = artifact.get("sha256") if isinstance(artifact, dict) else None
+    if not isinstance(profile, dict) or not isinstance(fit, dict) or not final_sha or not base_sha:
+        return {"version": VERSION, "status": "unavailable", "reason": "quality_profile_or_document_identity_missing"}
+    profile_projects = profile.get("projects") or []
+    profile_skills = profile.get("skills") or {}
+    if not isinstance(profile_projects, list) or not isinstance(profile_skills, dict):
+        return {"version": VERSION, "status": "unavailable", "reason": "selected_base_content_profile_unavailable"}
+    analysis = verification.get("after_stable_analysis") or {}
+    source_bytes = artifact.get("artifact_bytes") if isinstance(artifact, dict) else None
+    if not isinstance(source_bytes, (bytes, bytearray)):
+        return {"version": VERSION, "status": "unavailable", "reason": "selected_base_docx_bytes_unavailable",
+                "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
+    source_projects = {"recommended_projects": [
+        {"title": row.get("title") or "", "display_title": row.get("title") or "",
+         "draft_bullets": row.get("bullets") or row.get("achievements") or [],
+         "resume_header_tools": row.get("tools") or [], "resume_header_context": row.get("context") or [],
+         "period": row.get("date") or row.get("period") or row.get("date_range") or ""}
+        for row in profile_projects if isinstance(row, dict)
+    ]}
+    try:
+        exact_base, base_readback_error = read_exact_document_content(bytes(source_bytes), source_projects)
+        exact_candidate, candidate_readback_error = read_exact_document_content(
+            Path(fit.get("docx_path") or "").read_bytes(), fit.get("tailored_projects_used") or {},
+            require_all_projects=False,
+        )
+    except (OSError, TypeError, ValueError) as exc:
+        return {"version": VERSION, "status": "unavailable", "reason": f"exact_document_readback:{type(exc).__name__}:{exc}",
+                "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
+    if exact_base is None or exact_candidate is None:
+        return {"version": VERSION, "status": "unavailable",
+                "reason": f"exact_document_readback:{base_readback_error or candidate_readback_error}",
+                "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
+    before_projects = exact_base["projects"]
+    before_skills = exact_base["skills"]
+    after_projects = exact_candidate["projects"]
+    after_skills = exact_candidate["skills"]
+    if not isinstance(after_projects, dict) or not isinstance(after_skills, dict):
+        return {"version": VERSION, "status": "unavailable", "reason": "fitted_content_payload_unavailable"}
+    # Compare date preferences against one frozen source pool so a candidate
+    # cannot gain recency points merely because the compared project lists
+    # carry different date metadata.
+    frozen_source_pool = deepcopy(source_projects.get("recommended_projects") or [])
+    before_projects["adaptive_fit_original_projects"] = deepcopy(frozen_source_pool)
+    after_projects["adaptive_fit_original_projects"] = deepcopy(frozen_source_pool)
+    try:
+        exact_output_quality = authenticated_quality(
+            fit, final_sha, marginal_analysis=analysis,
+        )
+        if exact_output_quality is None:
+            return {"version": VERSION, "status": "unavailable", "reason": "fitted_project_or_skill_readback_not_authenticated",
+                    "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
+        comparison = compare_whole_resume(
+            before_projects, before_skills, after_projects, after_skills, analysis,
+            resume_profile=profile, before_fit=None, after_fit=fit,
+        )
+        before, after = comparison["before"], comparison["after"]
+        regressed = comparison["regression"]
+        gains = {
+            "representative_content": after["quality"][0] > before["quality"][0],
+            "jd_matched_skills": after["quality"][4] > before["quality"][4],
+            "project_marginal_contribution": after["quality"][9] > before["quality"][9],
+            "project_recency_preference": after["quality"][10] > before["quality"][10],
+            "technical_depth": after["quality"][11] > before["quality"][11],
+            "generic_capability_overlap_reduced": after["quality"][7] > before["quality"][7],
+            "repeated_project_context_reduced": after["quality"][1] > before["quality"][1],
+            "group_covered_summaries_removed": (
+                after.get("group_covered_summary_count", 0) < before.get("group_covered_summary_count", 0)
+            ),
+            "authenticated_skill_breadth": after["quality"][5] > before["quality"][5],
+        }
+        meaningful = not regressed and any(gains.values()) and after["quality"] > before["quality"]
+        profile_fingerprint = sha256(json.dumps(
+            profile, sort_keys=True, ensure_ascii=False, separators=(",", ":"), default=str,
+        ).encode("utf-8")).hexdigest()
+        return {
+            "version": VERSION,
+            "inspector_version": INSPECTOR_VERSION,
+            "status": "improved" if meaningful else "regressed" if regressed else "equivalent",
+            "base_docx_sha256": base_sha,
+            "candidate_docx_sha256": final_sha,
+            "resume_profile_fingerprint": profile_fingerprint,
+            "exact_project_and_skill_readback": True,
+            "authenticated_quality_vector": list(exact_output_quality),
+            "before_quality_vector": before["quality"],
+            "after_quality_vector": after["quality"],
+            "quality_vector_delta": [right-left for left, right in zip(before["quality"], after["quality"])],
+            "regression": regressed,
+            "meaningful_gain_checks": gains,
+            "before_group_covered_summary_count": before.get("group_covered_summary_count", 0),
+            "after_group_covered_summary_count": after.get("group_covered_summary_count", 0),
+            "before_generic_capability_overlap_count": len(before.get("generic_capability_overlap") or []),
+            "after_generic_capability_overlap_count": len(after.get("generic_capability_overlap") or []),
+            "before_project_contribution": before.get("project_contribution"),
+            "after_project_contribution": after.get("project_contribution"),
+            "native_space": comparison.get("native_space"),
+            "native_score_modified": False,
+        }
+    except (KeyError, OSError, TypeError, ValueError) as exc:
+        return {"version": VERSION, "status": "unavailable", "reason": f"{type(exc).__name__}:{exc}",
+                "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
 
 
 def _select_normal_fit_output(*, fit, verify, target, projects, skills, artifact, source_path,
@@ -4060,6 +4189,9 @@ def _run_phase9f_normal_fit(
                     projects,
                     mode=canonical_fit["adaptive_projects_mode"],
                     selected_keys=canonical_fit["adaptive_project_keys"],
+                    resume_profile=((prepared_result["prepared"].get("baseline_report") or {}).get("resume_profile") or {}),
+                    skills=skills,
+                    analysis=((prepared_result["prepared"].get("baseline_report") or {}).get("stable_analysis") or {}),
                 )
             except ValueError as exc:
                 raise Phase9FFExecutionError(
@@ -4154,6 +4286,9 @@ def _run_phase9f_normal_fit(
             "cache_status": "exact_normal_fit_reused",
         }
 
+    from tailoring.quality_cache_inspector_b2550f import fit_policy_identity
+
+    quality_policy_manifest = fit_policy_identity()
     target = generation
     if generation.get("status") == "approved" or isinstance(generation.get("fit_result"), dict):
         target = restore_tailoring_generation_as_draft(
@@ -4171,6 +4306,7 @@ def _run_phase9f_normal_fit(
     lifecycle["fit"] = {
         "status": "requested",
         "input_fingerprint": fit_input_fingerprint,
+        "quality_policy_identity": quality_policy_manifest,
         "settings": deepcopy(canonical_fit),
         "fitting_search_algorithm_version": (
             PHASE6C_SEARCH_ALGORITHM_VERSION
@@ -4231,6 +4367,7 @@ def _run_phase9f_normal_fit(
             )
         fitter_projects = deepcopy(projects)
         base_witness_protection = []
+        quality_resume_profile = None
         if (native_selection_enabled and canonical_fit.get("adaptive_skills_mode") == "full_pool_optimized"
                 and (execution.get("section_scope") or {}).get("projects_addressable")
                 and canonical_fit.get("adaptive_projects_mode") != "manual"
@@ -4242,6 +4379,7 @@ def _run_phase9f_normal_fit(
                 resolved, _ = build_frozen_selected_base_document_report(
                     baseline_report=resolved, jd_text=str(resolved.get("raw_jd_text") or ""), source_artifact=artifact,
                 )
+            quality_resume_profile = deepcopy(resolved.get("resume_profile") or {})
             from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
             if NATIVE_POLICY_ACTIVE:
                 from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
@@ -4283,6 +4421,7 @@ def _run_phase9f_normal_fit(
         lifecycle["fit"] = {
             "status": "requested",
             "input_fingerprint": fit_input_fingerprint,
+            "quality_policy_identity": quality_policy_manifest,
             "fitting_input_fingerprint": fitting_input_fingerprint,
             "fitting_input_snapshot": fitting_input_snapshot,
             "settings": deepcopy(canonical_fit),
@@ -4338,6 +4477,8 @@ def _run_phase9f_normal_fit(
             "project_header_layout": canonical_fit["project_header_layout"],
             "project_metadata_style": canonical_fit["project_metadata_style"],
             "generation_id": str(target["generation_id"]),
+            **({"quality_resume_profile": quality_resume_profile}
+               if isinstance(quality_resume_profile, dict) else {}),
             "source_artifact_identity": deepcopy(
                 execution.get("source_artifact") or {}
             ),
@@ -4768,6 +4909,7 @@ def _run_phase9f_normal_fit(
             lifecycle["fit"] = {
                 "status": "failed",
                 "input_fingerprint": fit_input_fingerprint,
+                "quality_policy_identity": quality_policy_manifest,
                 "fitting_input_fingerprint": fitting_input_fingerprint,
                 "fitting_input_snapshot": fitting_input_snapshot,
                 "settings": deepcopy(canonical_fit),
@@ -4840,6 +4982,7 @@ def _run_phase9f_normal_fit(
         lifecycle["fit"] = {
             "status": "failed",
             "input_fingerprint": fit_input_fingerprint,
+            "quality_policy_identity": quality_policy_manifest,
             "fitting_input_fingerprint": fitting_input_fingerprint,
             "fitting_input_snapshot": fitting_input_snapshot,
             "settings": deepcopy(canonical_fit),
@@ -4898,6 +5041,7 @@ def _run_phase9f_normal_fit(
     lifecycle["fit"] = {
         "status": "completed",
         "input_fingerprint": fit_input_fingerprint,
+        "quality_policy_identity": quality_policy_manifest,
         "fitting_input_fingerprint": fitting_input_fingerprint,
         "settings": deepcopy(canonical_fit),
         "fitting_search_algorithm_version": (

@@ -7581,6 +7581,9 @@ elif page == "Application Sessions":
                                 project_result,
                                 mode=adaptive_projects_mode,
                                 selected_keys=adaptive_project_keys,
+                                resume_profile=(report.get("resume_profile") or {}) if isinstance(report, dict) else {},
+                                skills=skills_result or {},
+                                analysis=(report.get("stable_analysis") or {}) if isinstance(report, dict) else {},
                             )
                             count_projects_fit = len(preview_projects_fit.get("recommended_projects") or [])
                             if adaptive_projects_mode == "portfolio_quality":
@@ -7600,14 +7603,37 @@ elif page == "Application Sessions":
                                                f"{pq.get('hard_floor_candidate_count', 0)} retained all saved Required/Core project evidence; "
                                                f"{pq.get('one_bullet_selected', 0)} selected projects have only one drafted bullet.")
                                     if pq.get("top_candidates"):
-                                        st.dataframe([{
-                                            "Projects": ", ".join(entry["label"] for entry in generated_project_pool
-                                                if entry["key"] in set(item.get("selected_keys") or [])),
-                                            "Proxy utility (not native)": item.get("proxy_utility"),
-                                            "Required/Core evidence losses": item.get("hard_required_core_lost"),
-                                            "One-bullet projects": item.get("one_bullet_projects"),
-                                        } for item in pq["top_candidates"]], hide_index=True,
+                                        def _portfolio_candidate_ui_row(item):
+                                            breakdown = item.get("score_breakdown") or {}
+                                            factors = breakdown.get("factor_scores") or {}
+                                            names = ", ".join(entry["label"] for entry in generated_project_pool
+                                                if entry["key"] in set(item.get("selected_keys") or []))
+                                            return {
+                                                "Projects": names,
+                                                "Weighted estimate": item.get("proxy_utility"),
+                                                "JD relevance": factors.get("jd_relevance"),
+                                                "New coverage": factors.get("complementary_evidence"),
+                                                "Depth / evidence": factors.get("technical_depth_evidence_strength"),
+                                                "Recency": factors.get("recency"),
+                                                "Space efficiency": factors.get("space_efficiency"),
+                                                "Required/Core losses": item.get("hard_required_core_lost"),
+                                            }
+                                        st.dataframe([_portfolio_candidate_ui_row(item)
+                                            for item in pq["top_candidates"]], hide_index=True,
                                                    width="stretch")
+                                        with st.expander("Reasons behind the provisional slate comparisons", expanded=False):
+                                            st.caption(pq.get("weight_calibration") or "Provisional scoring factors.")
+                                            for index, item in enumerate(pq["top_candidates"], start=1):
+                                                breakdown = item.get("score_breakdown") or {}
+                                                names = ", ".join(entry["label"] for entry in generated_project_pool
+                                                    if entry["key"] in set(item.get("selected_keys") or []))
+                                                st.markdown(f"**Comparison {index}: {names}**")
+                                                for reason in item.get("selection_reasons") or []:
+                                                    st.write("• " + str(reason))
+                                                for project in breakdown.get("project_breakdown") or []:
+                                                    st.caption(str(project.get("title") or "Project"))
+                                                    for reason in project.get("reasons") or []:
+                                                        st.write("  • " + str(reason))
                                     st.caption(pq.get("note") or "")
                             st.caption(
                                 f"{count_projects_fit} of {len(generated_project_pool)} "
@@ -8619,6 +8645,9 @@ elif page == "Application Sessions":
                                 projects_for_fit,
                                 mode=adaptive_projects_mode,
                                 selected_keys=adaptive_project_keys,
+                                resume_profile=(report.get("resume_profile") or {}) if isinstance(report, dict) else {},
+                                skills=skills_result or {},
+                                analysis=(report.get("stable_analysis") or {}) if isinstance(report, dict) else {},
                             )
                         fit_effective_max_projects = (
                             len(projects_for_fit.get("recommended_projects") or [])
@@ -8715,6 +8744,10 @@ elif page == "Application Sessions":
                             project_header_layout=project_header_layout,
                             project_metadata_style=project_metadata_style,
                             generation_id=mutable_generation_id,
+                            quality_resume_profile=(
+                                current_analysis_report.get("resume_profile")
+                                if isinstance(current_analysis_report, dict) else None
+                            ),
                         )
 
                         # B1 readback observes the exact fitted document; it

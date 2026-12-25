@@ -113,7 +113,7 @@ def _comparison_for_scope(scope, base, final, projects, report, raw_jd, policy, 
 def render_saved_comparison(st, *, application_id, generation_id, generation, execution, decision,
                             baseline_report, raw_jd, native_score, repo_root, load_execution=False):
     key = f'phase9f_base_final_{application_id}_{generation_id}'
-    panel = st.expander('Selected Base vs Final Tailored', expanded=False, key=key, on_change='rerun')
+    panel = st.expander('Selected Base vs Final Tailored', expanded=True, key=key, on_change='rerun')
     if not panel.open:
         return
     with panel:
@@ -178,8 +178,32 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
         current = matching_fitted_projection(native_score, application_id=application_id,
             generation_id=generation_id, decision=decision, raw_jd=raw_jd,
             base_sha256=base_hash, final_sha256=final_hash)
+        score_context = {
+            'generation_id': generation_id,
+            'receipt_id': (native_score or {}).get('verification_id') if isinstance(native_score, dict) else None,
+            'expected_policy': policy or 'unavailable',
+            'final_docx_sha256': final_hash,
+            'jd_sha256': sha256(raw_jd.encode('utf-8')).hexdigest() if raw_jd else None,
+            'reason': '',
+        }
         if current and current.get('scoring_version') != policy:
+            score_context['reason'] = 'The Phase 8 receipt uses a different scoring policy.'
             current = None
+        elif current is None:
+            if not isinstance(native_score, dict):
+                score_context['reason'] = 'No exact current Phase 8 projection was supplied for this generation.'
+            else:
+                checks = (
+                    ('application_id', application_id), ('generation_id', generation_id),
+                    ('decision_fingerprint', decision.get('decision_fingerprint')),
+                    ('jd_sha256', sha256(raw_jd.encode('utf-8')).hexdigest() if raw_jd else None),
+                    ('base_docx_sha256', base_hash), ('final_docx_sha256', final_hash),
+                )
+                mismatches = [name for name, expected in checks if native_score.get(name) != expected]
+                score_context['reason'] = (
+                    'Phase 8 identity mismatch: ' + ', '.join(mismatches) + '.'
+                    if mismatches else 'The Phase 8 projection is unavailable or failed authority checks.'
+                )
 
         scope = (application_id, generation_id, base_hash, final_hash)
         try:
@@ -191,11 +215,12 @@ def render_saved_comparison(st, *, application_id, generation_id, generation, ex
             comparison = _comparison_for_scope(scope, base, final, projects, baseline,
                                                raw_jd, policy, jd_hash, base_error, final_error)
         except ValueError as exc:
-            _render_native_score(st, current)
+            _render_native_score(st, current, score_context)
             st.info(str(exc))
             return
         digest = sha256(str(scope).encode('utf-8')).hexdigest()[:24]
-        render_comparison(st, comparison, current, key=key + '_' + digest)
+        render_comparison(st, comparison, current, key=key + '_' + digest,
+                          score_context=score_context)
 
 
 def render_historical_comparison(st, *, application_id, decision, workspace,
@@ -259,6 +284,12 @@ def _bullet_card(st, bullet, comparison):
         strengths = [escape(_requirement(rid, comparison)) for rid in sorted(bullet['ids'] or ())]
         if not strengths:
             strengths = ['Saved links unavailable.' if bullet['ids'] is None else 'No saved JD links for this wording.']
+        if bullet['ids'] is None:
+            st.caption('Saved-link status: unavailable; no zero-value assessment is implied.')
+        elif not bullet['ids']:
+            st.caption('Saved-link status: evaluated; zero saved JD-link coverage.')
+        else:
+            st.caption(f"Saved-link status: evaluated; {len(bullet['ids'])} requirement link(s).")
         render_strengths_limits(st, strengths, ['No assessed gaps recorded.'])
         if bullet['lineage']:
             st.caption('Recorded source wording')
@@ -266,17 +297,85 @@ def _bullet_card(st, bullet, comparison):
                 st.markdown(f'<p style="overflow-wrap:anywhere">{escape(text)}</p>', unsafe_allow_html=True)
 
 
-def _render_native_score(st, current):
+def _render_native_score(st, current, score_context=None):
     st.markdown('#### Native whole-résumé Job Match')
-    if current:
+    identity_fields = ('generation_id', 'verification_id', 'scoring_version', 'final_docx_sha256', 'jd_sha256')
+    if current and all(current.get(field) for field in identity_fields):
         render_base_to_fitted(st, current)
+        st.caption(
+            f"Generation {current['generation_id']} · Phase 8 receipt {current['verification_id']} · "
+            f"scoring policy {current['scoring_version']} · "
+            f"DOCX SHA-256 {current['final_docx_sha256']} · JD SHA-256 {current['jd_sha256']}"
+        )
     else:
-        st.caption('Current native verification unavailable')
+        st.caption('Current native verification unavailable.')
+        if score_context:
+            receipt = score_context.get('receipt_id') or 'no current receipt identified'
+            st.caption(
+                f"Generation {score_context.get('generation_id') or 'unavailable'} · "
+                f"Phase 8 receipt {receipt} · expected policy {score_context.get('expected_policy') or 'unavailable'}"
+            )
+            if score_context.get('final_docx_sha256') or score_context.get('jd_sha256'):
+                st.caption(
+                    f"DOCX SHA-256 {score_context.get('final_docx_sha256') or 'unavailable'} · "
+                    f"JD SHA-256 {score_context.get('jd_sha256') or 'unavailable'}"
+                )
+            if score_context.get('reason'):
+                st.info(score_context['reason'])
+        elif current:
+            missing = ', '.join(field for field in identity_fields if not current.get(field))
+            st.info('The score projection is missing exact identity fields: ' + missing + '.')
 
 
-def render_comparison(st, comparison, current, *, key):
+def _render_saved_project_calculations(st, row):
+    calculations = list((row.get('saved_rank_calculations') or {}).values())
+    if not calculations:
+        st.caption('Project-level saved requirement calculations are unavailable.')
+        return
+    with st.expander('Saved project requirement calculations', expanded=False):
+        display = []
+        for item in calculations:
+            display.append({
+                'Requirement': item.get('requirement_text'),
+                'Importance': item.get('importance') or 'Unavailable',
+                'Saved match': item.get('match_label') or 'Unavailable',
+                'Saved group fraction': item.get('group_weight_fraction'),
+                'Saved points': item.get('saved_coverage_points'),
+                'Policy base points': item.get('policy_base_points'),
+                'Policy multiplier': item.get('policy_match_multiplier'),
+                'Policy replay': item.get('policy_replay_points'),
+                'Replay matches saved': item.get('policy_replay_reconciles_saved'),
+                'Calculation status': item.get('calculation_status'),
+                'Evidence IDs': ', '.join(item.get('evidence_ids') or []),
+                'Relationship overlap': ', '.join(item.get('overlapping_requirement_ids_on_same_evidence') or []),
+            })
+        st.dataframe(display, hide_index=True, width='stretch',
+                     alt='Saved project requirement scoring calculations')
+        st.caption('Saved points and evidence identities are persisted ranking values. Base points and multipliers are replayed from the same production ranking policy and flagged with whether they reconcile to saved points.')
+        if any(item.get('calculation_status') != 'validated_current' for item in calculations):
+            st.warning('These rows are historical or unverified saved rank decisions. They explain the saved calculation but do not establish a current scoring or evidence decision.')
+            reasons = sorted({item.get('policy_validation_reason') for item in calculations
+                              if item.get('policy_validation_reason')})
+            for reason in reasons:
+                st.caption('Current policy validation: ' + str(reason))
+        for item in calculations:
+            if item.get('evidence_snippets'):
+                st.write(item.get('requirement_text'))
+                st.caption(
+                    f"Evidence source: {item.get('source') or 'unavailable'} · "
+                    f"Mapping similarity: {item.get('mapping_similarity') if item.get('mapping_similarity') is not None else 'unavailable'} · "
+                    f"Mapping policy: {item.get('evidence_mapping_version') or 'unavailable'}"
+                )
+                for snippet in item['evidence_snippets']:
+                    st.markdown('<p style="overflow-wrap:anywhere">' + escape(str(snippet)) + '</p>',
+                                unsafe_allow_html=True)
+            if item.get('policy_replay_reconciles_saved') is False:
+                st.warning('The available policy replay does not reconcile with this historical saved point value.')
+
+
+def render_comparison(st, comparison, current, *, key, score_context=None):
     """Display inspection controls and the already verified native score."""
-    _render_native_score(st, current)
+    _render_native_score(st, current, score_context)
     rows = comparison['projects']
     if not rows:
         st.caption('No verified project wording available for comparison.')
@@ -314,6 +413,13 @@ def render_comparison(st, comparison, current, *, key):
             else:
                 presence = PROJECT_PRESENCE.get(status, 'Retained project')
                 st.caption(f"{presence} · Project point change {_fmt(summary['delta'], signed=True)}")
+            if row.get('saved_project_decision_reason'):
+                st.caption('Saved project decision reason: ' + str(row['saved_project_decision_reason']))
+            elif status in {'Retained', 'Added', 'Removed'}:
+                st.caption('Project decision reason: no project-specific reason was persisted with this record.')
+            if row.get('saved_selection_reason'):
+                st.caption('Saved candidate ranking summary: ' + str(row['saved_selection_reason']))
+            _render_saved_project_calculations(st, row)
             _changes(st, summary, comparison)
             for column, side, label in zip(st.columns(2), ('base', 'final'), ('Selected Base', 'Final Tailored')):
                 with column:
@@ -326,7 +432,7 @@ def render_comparison(st, comparison, current, *, key):
                     if item['present'] is False:
                         st.caption('Not in ' + label)
                     if item['reason']:
-                        st.caption(escape(item['reason']))
+                        st.caption(str(item['reason']))
                     for bullet in item['bullets']:
                         _bullet_card(st, bullet, comparison)
 

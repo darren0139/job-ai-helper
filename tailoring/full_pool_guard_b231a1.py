@@ -1,7 +1,7 @@
 """Full-pool seed and conservative historical draft preference (no model calls)."""
 from collections import defaultdict
 
-VERSION = "b231a1-full-pool-protection-v1"
+VERSION = "b231a1-full-pool-protection-v3-b254e-vertical-reinvestment"
 
 
 def seed_supported_rows(rows, skill_lines):
@@ -36,9 +36,12 @@ def seed_supported_rows(rows, skill_lines):
 
 
 def full_pool_horizontal_keys(rows, admitted, shortlist, key_fn, *, project_support_verified):
-    """Screen all admitted rows; only strongly supported additions can pack.
+    """Screen admitted rows for safe reinvestment after selection.
 
-    No new relevance credit, no new categories or extra lines authorized here.
+    This returns strongly supported candidates outside the scored shortlist.
+    The native fitter measures horizontal and vertical cost, enforces its page
+    density ceiling, and chooses among rendered candidates. This function
+    grants no relevance or evidence credit.
     """
     eligible = set(admitted) - set(shortlist)
     result = set()

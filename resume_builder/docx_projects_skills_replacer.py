@@ -57,6 +57,7 @@ from resume_builder.project_header_format import (
     normalise_project_header_layout,
     normalise_project_metadata_style,
     split_legacy_project_title,
+    VERSION as PROJECT_HEADER_FORMAT_VERSION,
 )
 from resume_builder.skills_section_compactor import (
     compact_skills_one_step,
@@ -3885,7 +3886,7 @@ def prepare_fitting_input_snapshot(
             "requested_project_header_layout": requested_project_header_layout,
             "project_metadata_style": active_project_metadata_style,
         },
-        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version + "+" + technology_display_version,
+        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version + "+" + technology_display_version + "+" + PROJECT_HEADER_FORMAT_VERSION,
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -3961,6 +3962,7 @@ def generate_tailored_resume_copy_fit_one_page(
     project_metadata_style: str = "pipes",
     generation_id: str | None = None,
     source_artifact_identity: dict[str, Any] | None = None,
+    quality_resume_profile: dict[str, Any] | None = None,
     prepared_fitting_input: PreparedFittingInput | None = None,
     control: FitExecutionControl | None = None,
 ) -> dict[str, Any]:
@@ -4634,6 +4636,8 @@ def generate_tailored_resume_copy_fit_one_page(
                 skills_state,
                 minimum_total_items=minimum_total_skills,
                 observed_single_line_categories=observed_single_line_categories,
+                quality_projects=projects_state,
+                quality_resume_profile=quality_resume_profile,
             )
             if changed:
                 candidates.append(
@@ -5238,9 +5242,10 @@ def generate_tailored_resume_copy_fit_one_page(
         "ranked_pool_count": len(skills_by_key),
         "admitted_pool_count": len(set(selection.get("restoration_eligible_skill_keys") or [])),
         "restoration_shortlisted_count": len(restoration_shortlist),
-        "horizontal_only_supported_count": len(horizontal_extra_keys),
-        "horizontal_only_supported_keys": sorted(horizontal_extra_keys),
-        "policy": "full_admitted_pool_strong_resume_or_retained_project_support_zero_lines_only",
+        "full_pool_supported_count": len(horizontal_extra_keys),
+        "full_pool_supported_keys": sorted(horizontal_extra_keys),
+        "policy": "authenticated_full_pool_candidates_native_rendered_under_page_density_and_score_safeguards",
+        "guard_version": "b231a1-full-pool-protection-v2-native-space-reinvestment",
     } if horizontal_packing else None
     if adaptive_restoration and allow_skills_compaction and density_max_fill is not None:
         active_changes.extend(deferred_skill_changes(best_skills, horizontal_extra_keys=horizontal_extra_keys))
@@ -5253,6 +5258,18 @@ def generate_tailored_resume_copy_fit_one_page(
         )
 
     best_layout = measure_candidate_layout(best_render, best_skills)
+    from tailoring.unified_content_quality_b243 import VERSION as B243_QUALITY_VERSION
+    from tailoring.unified_content_quality_b243 import audit as audit_marginal_quality, regression as marginal_quality_regression
+
+    def marginal_quality(projects, skills):
+        return audit_marginal_quality(
+            projects or {}, skills or {}, {"canonical_requirements": []},
+            resume_profile=quality_resume_profile,
+        )
+
+    initial_marginal_quality = marginal_quality(best_projects, best_skills)
+    best_marginal_quality = initial_marginal_quality
+    marginal_quality_rejections = []
     restoration_budget = INITIAL_PROBES if adaptive_restoration else FIT_RESTORATION_RENDER_BUDGET
     restoration_deadline = time.perf_counter() + MAX_RESTORATION_SECONDS if adaptive_restoration else None
 
@@ -5289,13 +5306,13 @@ def generate_tailored_resume_copy_fit_one_page(
             source_change = active_changes[
                 change_index
             ]
-            horizontal_only = False
+            full_pool_supported = False
             if adaptive_restoration and source_change.get("section") == "skills":
                 restore_key = _adaptive_skill_key(source_change.get("removed_skill"))
                 if restore_key not in restoration_shortlist:
                     if restore_key not in horizontal_extra_keys:
                         continue
-                    horizontal_only = True
+                    full_pool_supported = True
             change_key = _change_identity(
                 source_change
             )
@@ -5330,8 +5347,6 @@ def generate_tailored_resume_copy_fit_one_page(
                 layout_estimate = estimate_skill_line_cost(
                     best_layout, source_change["category"], source_change["removed_skill"],
                 )
-            if horizontal_only and layout_estimate != 0:
-                continue
             restoration_prepared.append(
                 {
                     "change_index": change_index,
@@ -5340,7 +5355,12 @@ def generate_tailored_resume_copy_fit_one_page(
                     "skills": restored_skills,
                     "quality_gain": quality_gain,
                     "estimated_additional_skill_lines": layout_estimate,
-                    "b231a_horizontal_pack": horizontal_only,
+                    "b231a_horizontal_pack": full_pool_supported and layout_estimate == 0,
+                    "b231a_full_pool_reinvestment": full_pool_supported,
+                    "reinvestment_space_class": (
+                        "horizontal" if full_pool_supported and layout_estimate == 0
+                        else "vertical" if full_pool_supported else "shortlisted"
+                    ),
                     "attempt_type": restore_info.get(
                         "change_type",
                         "restore_content",
@@ -5513,6 +5533,39 @@ def generate_tailored_resume_copy_fit_one_page(
                     _delete_generated_output(rendered["docx_path"], rendered["pdf_path"])
                     entry["temporary_output_deleted"] = True
                     continue
+            if adaptive_restoration:
+                native_projects = rendered.get("tailored_projects_used") or prepared["projects"]
+                native_skills = rendered.get("tailored_skills_used") or prepared["skills"]
+                candidate_marginal_quality = marginal_quality(native_projects, native_skills)
+                content_regressed = marginal_quality_regression(
+                    best_marginal_quality["quality"], candidate_marginal_quality["quality"],
+                )
+                entry["b254e_marginal_quality"] = {
+                    "version": B243_QUALITY_VERSION,
+                    "before_quality": best_marginal_quality["quality"],
+                    "candidate_quality": candidate_marginal_quality["quality"],
+                    "generic_capability_overlap_count": len(candidate_marginal_quality.get("generic_capability_overlap") or []),
+                    "group_covered_summary_count": candidate_marginal_quality.get("group_covered_summary_count", 0),
+                    "regression": content_regressed,
+                }
+                if content_regressed:
+                    entry["restoration_accepted"] = False
+                    entry["rejection_reason"] = (
+                        "Native candidate introduced generic Skills overlap with stronger résumé evidence."
+                    )
+                    permanently_rejected_restorations.add(change_key)
+                    marginal_quality_rejections.append({
+                        "change_key": change_key,
+                        "change_applied": deepcopy(prepared.get("change_applied") or {}),
+                        "before_quality": best_marginal_quality["quality"],
+                        "candidate_quality": candidate_marginal_quality["quality"],
+                        "reason": entry["rejection_reason"],
+                    })
+                    _delete_generated_output(rendered["docx_path"], rendered["pdf_path"])
+                    entry["temporary_output_deleted"] = True
+                    continue
+            else:
+                candidate_marginal_quality = best_marginal_quality
             before_pages = best_layout.get("pages") or []
             after_pages = candidate_layout.get("pages") or []
             if before_pages and after_pages:
@@ -5560,6 +5613,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     "space_consumed_ratio": (
                         space_consumed
                     ),
+                    "marginal_quality": candidate_marginal_quality,
                     "restoration_efficiency_score": (
                         restoration_efficiency
                     ),
@@ -5636,6 +5690,7 @@ def generate_tailored_resume_copy_fit_one_page(
         )
         best_render = chosen["rendered"]
         best_layout = chosen["layout"]
+        best_marginal_quality = chosen["marginal_quality"]
         for index in sorted(chosen["change_indices"], reverse=True):
             active_changes.pop(index)
         restored_change_count += len(chosen["change_indices"])
@@ -5769,6 +5824,15 @@ def generate_tailored_resume_copy_fit_one_page(
             "native_horizontal_probes_line_verified": sum(a.get("b231a_native_horizontal_lines_preserved") is True for a in attempt_logs),
             "native_horizontal_probes_selected": sum(a.get("b231a_native_horizontal_lines_preserved") is True and a.get("restoration_accepted") is True for a in attempt_logs),
         } if horizontal_packing else None),
+        "b254e_marginal_quality_restoration": {
+            "version": B243_QUALITY_VERSION,
+            "resume_profile_supplied": isinstance(quality_resume_profile, dict),
+            "initial_quality": initial_marginal_quality,
+            "final_quality": best_marginal_quality,
+            "quality_rejections": marginal_quality_rejections,
+            "selection_only": True,
+            "authoritative_job_match_modified": False,
+        } if adaptive_restoration else None,
         "skill_fit_receipt": skill_fit_receipt(
             best_skills or {}, best_projects, attempt_logs,
             lock_skills=lock_skills, stop_reason=restoration_stop_reason,

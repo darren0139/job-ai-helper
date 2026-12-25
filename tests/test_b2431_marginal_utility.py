@@ -1,6 +1,6 @@
 
 import unittest
-from tailoring.unified_content_quality_b243 import quality, skill_tradeoff, migration_refinements, migration_compaction
+from tailoring.unified_content_quality_b243 import quality, skill_tradeoff, migration_refinements, migration_compaction, project_contribution
 from tests.test_unified_content_quality_b243 import LEAD,DETAIL,DEPLOY,MIGRATION,TESTING,project,skills,SCOPE
 
 class UtilityTests(unittest.TestCase):
@@ -30,6 +30,23 @@ class UtilityTests(unittest.TestCase):
         a=project([LEAD]); b=project([LEAD]); b["recommended_projects"][0]["resume_header_tools"]=[]
         sk=skills(["Python","Lua","ImGui"])
         self.assertEqual(quality(a,sk,SCOPE),quality(b,sk,SCOPE))
+    def test_project_marginal_recency_and_depth_are_gradual_and_section_aware(self):
+        profile={"experience":[{"bullets":["Configured Docker deployment for a data-processing workflow."]}],
+                 "skills":{"Tools":["Docker"]}}
+        recent={"recommended_projects":[{"title":"Recent","period":"May 2026 - Dec 2026",
+            "resume_header_tools":["Docker"],"draft_bullets":[
+                "Built an AI assistant for document analysis using Python and Streamlit.",
+                "Created automated regression tests for application workflows."]}]}
+        older={"recommended_projects":[{"title":"Older","period":"Jan 2018 - Feb 2018",
+            "resume_header_tools":["Unity Engine"],"draft_bullets":[
+                "Contributed to a project team."]}]}
+        recent_result=project_contribution(recent,skills(["Docker"]),resume_profile=profile)
+        older_result=project_contribution(older,skills(["Docker"]),resume_profile=profile)
+        recent_row=recent_result["projects"][0]
+        older_row=older_result["projects"][0]
+        self.assertGreater(recent_row["recency_preference_units"],older_row["recency_preference_units"])
+        self.assertGreater(recent_row["technical_depth_units"],older_row["technical_depth_units"])
+        self.assertTrue(recent_result["registered_technology_repetition_preserved"])
     def test_protected_refinement_and_blockers(self):
         ts=[DEPLOY,MIGRATION]
         meta={DEPLOY:{"protect_during_fitting":True,"protected_requirement_ids":["req_37773f212860"]},MIGRATION:{}}

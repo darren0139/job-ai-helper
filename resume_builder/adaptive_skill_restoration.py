@@ -5,7 +5,7 @@ from resume_builder.skills_section_compactor import skill_priority_score
 from tailoring.adaptive_skill_selection_v2 import _key
 from tailoring.skill_project_support import reconcile_skill_project_support
 
-VERSION = "b228-adaptive-restoration-v2.1-consistent-shortlist+b231a-horizontal-packing-v1+b231a1-full-pool"
+VERSION = "b228-adaptive-restoration-v2.2-consistent-shortlist+b231a-horizontal-packing-v1+b231a1-full-pool+b254e-marginal-quality"
 ROUND_WIDTH = 3
 INITIAL_PROBES = 6
 MAX_PROBES = 12

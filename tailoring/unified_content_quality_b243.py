@@ -2,10 +2,11 @@
 from collections import Counter
 from functools import lru_cache
 import re
-VERSION="b2431-marginal-utility-refinement-v1"
+VERSION="b2431-marginal-utility-refinement-v3-b254e-whole-resume-contribution"
 ACTION=re.compile(r"^(?:Built|Developed|Created|Implemented|Designed|Engineered|Co-developed|Integrated|Configured|Deployed)\b",re.I)
 NEG=re.compile(r"\b(?:not|never|without|planned|would|will|third.party|tutorial)\b",re.I)
 GENERIC=set("project application app system individual team development software game using with the and for a an in of to based".split())
+GENERIC_CAPABILITY_LABEL=re.compile(r"\b(?:development|systems?|implementation|collaboration|teamwork|management|workflows?)\b",re.I)
 LEAD=re.compile(r"^(?:Built|Developed|Created|Implemented) ((?:a|an|the) full[- ]stack [^.;,]{3,75}?) with ",re.I)
 MIGRATION_DETAIL=re.compile(r"^(?:Implemented|Developed|Automated|Created|Configured) Alembic migrations\b[^.;]*\b(?:schema changes|schema migration|migrations before startup|automated migrations)\b",re.I)
 DEPLOY_MIGRATION=re.compile(r"^(?:Containerized|Deployed)\b[^.;]*(?:; deployed [^.;]*)?, and Alembic migrations\.$",re.I)
@@ -41,6 +42,69 @@ def header_keys(projects):
 def redundant_skill(term, projects, analysis, rank=None):
     return key(term) in header_keys(projects) and not requested(term,analysis) and not real_skill_match(rank or {})
 
+
+def _experience_bullets(resume_profile):
+    if not isinstance(resume_profile, dict):
+        return []
+    result=[]
+    rows=resume_profile.get("experience") or resume_profile.get("work_experience") or []
+    if not isinstance(rows,list):
+        return result
+    for row in rows:
+        if not isinstance(row,dict):
+            continue
+        bullets=row.get("bullets") or row.get("achievements") or []
+        if isinstance(bullets,str):
+            bullets=bullets.splitlines()
+        result.extend(text for text in bullets if isinstance(text,str) and text.strip())
+    return result
+
+
+def marginally_redundant_capability(term, projects, analysis, rank=None, *, resume_profile=None):
+    """Lower only generic capability value already shown by stronger claims.
+
+    Registry-backed concrete technologies keep their positive repetition value.
+    Required/JD-associated skills also remain protected. This is a selection
+    tie-break hint and does not change authoritative JD scoring.
+    """
+    from tailoring.phase9f_bullet_redundancy import claim_facets
+    from taxonomy_discovery.technology_registry import get_default_registry, normalise
+
+    row=rank or {}
+    if requested(term,analysis) or real_skill_match(row) or row.get("technology_id"):
+        return False
+    # Specific domain mechanisms can be repeated usefully between a project
+    # and Skills (for example Row-Level Security). Diminish broad capability
+    # labels, not every skill sharing a demonstrated facet.
+    if not GENERIC_CAPABILITY_LABEL.search(str(term or "")):
+        return False
+    normalized=normalise(term)
+    if any(normalized in {normalise(alias) for alias in (entry.get("label"), *entry.get("aliases", []))}
+           for entry in get_default_registry().entries):
+        return False
+    skill_facts=set(claim_facets(term))
+    if not skill_facts:
+        return False
+    project_facts=set()
+    for project in projects.get("recommended_projects",[]):
+        for text in project.get("draft_bullets",[]):
+            if isinstance(text,str): project_facts.update(claim_facets(text))
+    experience_facts=set()
+    for text in _experience_bullets(resume_profile):
+        experience_facts.update(claim_facets(text))
+    supported=skill_facts & (project_facts | experience_facts)
+    if not supported:
+        return False
+    return {
+        "skill":term,
+        "facets":sorted(skill_facts),
+        "demonstrated_facets":sorted(supported),
+        "evidence_sections":(["projects"] if skill_facts & project_facts else []) +
+                            (["experience"] if skill_facts & experience_facts else []),
+        "disposition":"lower_marginal_selection_value",
+        "native_score_claim":False,
+    }
+
 def migration_compaction(deploy,detail):
     # Only a generic terminal tool mention, with an explicit same-project
     # migration witness. Never remove a distinct deployment assertion.
@@ -69,15 +133,15 @@ def representative(title,text):
     supporting=bool(re.match(r"^(?:Configured|Integrated|Implemented|Developed|Built) (?:an? |the )?(?:login|authentication|session history|database connectivity|migration|test|ci/cd|deployment|monitoring|game levels?)\b",text,re.I))
     return 3 if product and not supporting and len(distinctive&body)>=min(2,len(distinctive)) else 0
 
-def audit(projects,skills,analysis):
+def audit(projects,skills,analysis,*,resume_profile=None):
     from tailoring.content_refinement_b239 import compact_deployment_wording
+    from tailoring.claim_observations_b250a import analyze_project
     rows=projects.get("recommended_projects",[])
-    rep=leads=overlap=docker=duplicates=0
+    rep=leads=overlap=docker=duplicates=group_summaries=0
     issues=[]
     for row in rows:
         title=str(row.get("display_title") or row.get("title") or "")
         ts=[t for t in row.get("draft_bullets",[]) if isinstance(t,str)]
-        rep+=max((representative(title,t) for t in ts),default=0)
         counts=Counter(m.group(1).casefold() for t in ts if (m:=LEAD.match(t)))
         n=sum(x-1 for x in counts.values())
         leads+=n
@@ -89,27 +153,215 @@ def audit(projects,skills,analysis):
         overlap+=n
         if n:issues.append({"kind":"generic_migration_overlap","project":title,"count":n})
         duplicates+=len(ts)-len(set(map(key,ts)))
+        observations=analyze_project(title,row.get("resume_header_context") or [],ts)
+        summaries=[item for item in observations if item.get("kind")=="group_covered_summary"]
+        covered_summary_indexes={
+            occurrence.get("index") for item in summaries
+            for occurrence in (item.get("occurrences") or [])[:1]
+            if occurrence.get("section")=="bullet" and isinstance(occurrence.get("index"),int)
+        }
+        rep+=max((representative(title,text) for index,text in enumerate(ts)
+                  if index not in covered_summary_indexes),default=0)
+        group_summaries+=len(summaries)
+        issues.extend(summaries)
     from tailoring.technology_display import display_key
 
     ranked={display_key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
     visible={key(t):t for g in skills.get("skill_lines",[]) for t in g.get("items",[]) if isinstance(t,str)}
     good=sum(requested(t,analysis) or real_skill_match(ranked.get(display_key(t),{})) for t in visible.values())
     redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t))))
+    capability_overlap=[]
+    for term in visible.values():
+        finding=marginally_redundant_capability(term,projects,analysis,
+            ranked.get(display_key(term)),resume_profile=resume_profile)
+        if finding: capability_overlap.append(finding)
     # Native match and marginal activity protection remain independent gates.
     # Repeated technologies are diagnostic only; supported breadth is positive.
     # Native evidence and the marginal tradeoff gate govern any skill loss.
-    vector=(rep,-leads,-overlap,-docker,good,len(visible),-duplicates)
+    contribution = project_contribution(projects, skills, resume_profile=resume_profile)
+    # The first nine positions are the established content checks. The final
+    # positions compare each project's distinct contribution, gradual recency,
+    # and authenticated technical depth relative to the rest of the résumé.
+    vector=(rep,-leads,-overlap,-docker,good,len(visible),-duplicates,-len(capability_overlap),-group_summaries,
+            contribution["marginal_activity_facets"],contribution["recency_preference"],
+            contribution["technical_depth"])
     return {"version":VERSION,"quality":vector,"issues":issues,"redundant_header_skills":redundant, "low_relevance_header_skills":redundant,
+            "generic_capability_overlap":capability_overlap,
+            "group_covered_summary_count":group_summaries,
+            "project_contribution":contribution,
             "header_overlap_is_diagnostic_only":True,"native_score_claim":False}
 
-def quality(projects,skills,analysis):
-    return audit(projects,skills,analysis)["quality"]
+def quality(projects,skills,analysis,*,resume_profile=None):
+    return audit(projects,skills,analysis,resume_profile=resume_profile)["quality"]
 
 def regression(before,after):
     # For equivalent native score, disallow newly introduced known overlap,
     # loss of representative content or loss of relevant skills. Do not
     # mistake sharing a technology for repeating an achievement.
-    return any(after[i]<before[i] for i in (0,1,2,3,4,6))
+    # A candidate must preserve unique project evidence and cannot exchange it
+    # for more recent or denser material. Recency/depth are preferences only;
+    # their improvements never compensate for a loss of distinct contribution.
+    protected = (0,1,2,3,4,6,7,8)
+    if len(before) > 9 and len(after) > 9:
+        protected += (9,)
+    return any(after[i]<before[i] for i in protected if i < len(before) and i < len(after))
+
+
+def compare(projects_before, skills_before, projects_after, skills_after, analysis, *,
+            resume_profile=None, before_fit=None, after_fit=None):
+    """One authoritative whole-résumé comparison for search and inspection."""
+    left = audit(projects_before, skills_before, analysis, resume_profile=resume_profile)
+    right = audit(projects_after, skills_after, analysis, resume_profile=resume_profile)
+    regressed = regression(left["quality"], right["quality"])
+    native_space = {
+        "before": layout_utilization(before_fit),
+        "after": layout_utilization(after_fit),
+    }
+    return {
+        "version": VERSION,
+        "status": "regressed" if regressed else "improved" if right["quality"] > left["quality"] else "equivalent",
+        "before": left,
+        "after": right,
+        "quality_vector_delta": [b-a for a,b in zip(left["quality"],right["quality"])],
+        "regression": regressed,
+        "native_space": native_space,
+        "native_score_modified": False,
+    }
+
+
+def layout_utilization(fit):
+    """Summarize only measured native layout fields; estimates never authorize."""
+    if not isinstance(fit, dict):
+        return {"status":"unavailable"}
+    geometry = fit.get("layout_geometry") or {}
+    pages = geometry.get("pages") if isinstance(geometry, dict) else None
+    if not isinstance(pages, list) or not pages:
+        return {"status":"unavailable", "page_count":fit.get("page_count")}
+    usable = [row for row in pages if isinstance(row, dict)]
+    if not usable:
+        return {"status":"unavailable", "page_count":fit.get("page_count")}
+    return {
+        "status":"measured_native_geometry",
+        "page_count":fit.get("page_count"),
+        "fit_one_page":fit.get("fit_one_page") is True and fit.get("page_count") == 1,
+        "remaining_bottom_body_pt":round(sum(float(row.get("unused_bottom_body_pt") or 0) for row in usable),2),
+        "text_extent_pt":round(sum(float(row.get("vertical_text_extent_pt") or 0) for row in usable),2),
+        "available_width_pt":round(sum(float(row.get("usable_width_pt") or 0) for row in usable),2),
+        "mean_horizontal_line_utilization":round(
+            sum(float(row.get("mean_horizontal_line_utilization") or 0) for row in usable) / len(usable),4),
+        "rendered_line_count":sum(int(row.get("line_count") or 0) for row in usable),
+        "wrapped_skill_categories":sorted({category for row in usable
+            for category,value in (row.get("skill_categories") or {}).items()
+            if int(value.get("wrapped_lines") or 0)>0}),
+        "horizontal_line_consumption":fit.get("b231a_horizontal_packing"),
+        "native_render_only":True,
+    }
+
+
+def project_contribution(projects, skills=None, *, resume_profile=None):
+    """Measure project contribution against Experience, Projects and Skills.
+
+    This is a deterministic selection hint. It does not create evidence links
+    or change JD scoring. Concrete registered technologies may repeat across
+    sections; they contribute technical depth and are never treated as
+    redundant capability claims.
+    """
+    from tailoring.phase9f_bullet_redundancy import claim_facets
+    from tailoring.claim_observations_b250a import is_broad_summary
+    from resume_builder.source_template_fidelity_b246 import parse_period, date_fact
+    from taxonomy_discovery.technology_registry import get_default_registry, normalise
+
+    profile = resume_profile if isinstance(resume_profile, dict) else {}
+    experience = _experience_bullets(profile)
+    experience_facets = set().union(*(claim_facets(text) for text in experience)) if experience else set()
+    skill_items = [text for row in ((skills or {}).get("skill_lines") or []) if isinstance(row, dict)
+                   for text in (row.get("items") or []) if isinstance(text, str)]
+    profile_skills = profile.get("skills") or {}
+    if isinstance(profile_skills, dict):
+        skill_items.extend(text for values in profile_skills.values()
+                           for text in (values if isinstance(values, list) else str(values).split(","))
+                           if isinstance(text, str))
+    skill_facets = set().union(*(claim_facets(text) for text in skill_items)) if skill_items else set()
+    baseline_facets = experience_facets | skill_facets
+
+    rows = [row for row in (projects or {}).get("recommended_projects", []) if isinstance(row, dict)]
+    pool = (projects or {}).get("adaptive_fit_original_projects") or rows
+    pool_dates = []
+    for row in pool:
+        match = parse_period(row.get("period") or row.get("date") or row.get("date_range")) if isinstance(row, dict) else None
+        if match:
+            try:
+                _, year = date_fact(match["b"])
+                if year:
+                    pool_dates.append(year * 12 + (date_fact(match["b"])[0] or 12))
+            except (KeyError, TypeError, ValueError):
+                pass
+    newest_month = max(pool_dates, default=None)
+    registry = get_default_registry()
+    known = set()
+    for entry in registry.entries:
+        for label in (entry.get("label"), *(entry.get("aliases") or [])):
+            if isinstance(label, str) and label.strip():
+                known.add(normalise(label))
+
+    occupied = set(baseline_facets)
+    contribution_rows = []
+    marginal_count = recency = depth = 0
+    # Date order makes the diminishing-contribution accounting independent of
+    # whatever ordering the upstream candidate pool used.
+    def period_month(row):
+        match = parse_period(row.get("period") or row.get("date") or row.get("date_range"))
+        if not match:
+            return None
+        try:
+            month, year = date_fact(match["b"])
+            return year * 12 + (month or 12) if year else None
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    ordered = sorted(rows, key=lambda row: (-(period_month(row) or -1),
+                                             str(row.get("project_id") or row.get("title") or "").casefold()))
+    for row in ordered:
+        title = str(row.get("display_title") or row.get("title") or "")
+        bullets = [text for text in (row.get("draft_bullets") or []) if isinstance(text, str)]
+        context = [text for text in (row.get("resume_header_context") or []) if isinstance(text, str)]
+        all_claims = [*bullets, *context]
+        facets = set().union(*(claim_facets(text) for text in all_claims)) if all_claims else set()
+        novel = facets - occupied
+        bullet_terms = " " + normalise(" ".join(bullets)) + " "
+        concrete = sorted({term for term in known if term and f" {term} " in bullet_terms})
+        detailed = sum(not is_broad_summary(text) for text in bullets)
+        marginal_count += len(novel)
+        age_units = 0
+        date_month = period_month(row)
+        if newest_month is not None and date_month is not None and novel:
+            years_behind = max(0, (newest_month - date_month) // 12)
+            age_units = max(0, 8 - years_behind)  # gradual; recent projects gain, older work remains eligible
+        depth_units = min(8, len(novel) + min(3, len(concrete)) + min(3, detailed))
+        recency += age_units
+        depth += depth_units
+        contribution_rows.append({
+            "project": title,
+            "unique_activity_facets": sorted(novel),
+            "marginal_activity_count": len(novel),
+            "registered_concrete_technologies": concrete,
+            "specific_bullet_count": detailed,
+            "recency_preference_units": age_units,
+            "technical_depth_units": depth_units,
+            "selection_hint_only": True,
+        })
+        occupied.update(facets)
+
+    return {
+        "experience_facet_count": len(experience_facets),
+        "skills_facet_count": len(skill_facets),
+        "marginal_activity_facets": marginal_count,
+        "recency_preference": recency,
+        "technical_depth": depth,
+        "projects": contribution_rows,
+        "registered_technology_repetition_preserved": True,
+        "native_score_claim": False,
+    }
 
 def initial_skill_order(row):
     return (int(real_skill_match(row)),float(row.get("b243_jd_relevance") or 0))

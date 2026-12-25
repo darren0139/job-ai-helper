@@ -189,6 +189,7 @@ def build_tailoring_input_fingerprint(
 ) -> str:
     """Fingerprint every input that can alter Projects or Skills generation."""
     from tailoring.same_work_admission_b249a import VERSION as achievement_policy
+    from tailoring.quality_cache_inspector_b2550f import generation_policy_identity
 
     stable_analysis = report.get("stable_analysis", {}) or {}
     approved = approved_generation or {}
@@ -196,6 +197,7 @@ def build_tailoring_input_fingerprint(
     payload = {
         "fingerprint_version": TAILORING_FINGERPRINT_VERSION,
         "generator_contract_version": "phase7-projects-skills-cache-v3",
+        "generation_policy_identity": generation_policy_identity(),
         **({"project_achievement_policy": achievement_policy} if not lock_projects else {}),
         "generation_kind": generation_kind,
         "model_id": model_id,

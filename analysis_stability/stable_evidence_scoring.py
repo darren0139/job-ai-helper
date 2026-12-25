@@ -36,6 +36,7 @@ from analysis_stability.evidence_support import (
 )
 from analysis_stability.jd_section_inference import (
     JD_STRUCTURE_INFERENCE_VERSION,
+    infer_responsibility_subheading,
     infer_semantic_list_heading,
     is_understanding_requirement,
 )
@@ -106,7 +107,7 @@ CAPABILITY_NONE_RECOVERY_POLICY_VERSION = "capability-single-row-none-recovery-v
 TECHNOLOGY_REGISTRY_RESOLUTION_VERSION = "technology-registry-stable-resolution-v1"
 CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION = "capability-single-row-reselection-v1"
 NON_REQUIREMENT_FILTER_VERSION = "canonical-non-requirement-filter-v3"
-JD_SEMANTIC_ELIGIBILITY_VERSION = "jd-semantic-eligibility-v1.2"
+JD_SEMANTIC_ELIGIBILITY_VERSION = "jd-semantic-eligibility-v1.3"
 CANONICAL_REQUIREMENT_DECOMPOSITION_VERSION = (
     "jd-atomic-requirement-decomposition-v1.1"
 )
@@ -742,6 +743,7 @@ _RAW_SECTION_HEADINGS = {
             "what you ll do",
             "what youll do",
             "what will you do",
+            "in this role you will",
         }
     ),
     "requirements": frozenset(
@@ -761,6 +763,7 @@ _RAW_SECTION_HEADINGS = {
             "what we re looking for",
             "what were looking for",
             "the ideal candidate should possess",
+            "about you",
         }
     ),
     "core": frozenset(
@@ -823,7 +826,7 @@ def _raw_section_for_heading(value: Any) -> str:
         return ""
 
     if _REVIEW419_LEGACY_PARSER.get() and heading in {
-        "what will you do", "the ideal candidate should possess",
+        "what will you do", "in this role you will", "about you", "the ideal candidate should possess",
         # Preserve immutable exact-source reviewed-419 parser scope.
         "your key responsibilities include", "key responsibilities include",
         "your responsibilities include", "responsibilities include",
@@ -969,6 +972,7 @@ def classify_jd_statement_semantics(
     value: Any,
     *,
     source: str = "",
+    source_context: str = "",
     importance: str = "",
 ) -> dict[str, Any]:
     """Classify whether one JD statement is evidence-bearing for the candidate.
@@ -1238,8 +1242,19 @@ def classify_jd_statement_semantics(
             r"(?:the\s+)?opportunity\s+to\s+(?:learn|gain\s+exposure)\b",
             re.IGNORECASE,
         ),
+        re.compile(
+            r"^(?:through|as\s+part\s+of|under|via)\s+[^.!?]{0,120}?"
+            r"\b(?:you|the\s+candidate)\s+(?:will|['’]ll)\s+"
+            r"(?:get|gain|have|receive)\s+access\s+to\b[^.!?]{0,220}?"
+            r"\b(?:training|learning|coaching|development\s+framework)\b",
+            re.IGNORECASE,
+        ),
     )
-    if any(pattern.match(surface) for pattern in training_patterns):
+    training_surfaces = [surface]
+    if source_context:
+        training_surfaces.extend(_split_requirement_sentences(str(source_context)))
+    if any(pattern.match(candidate.strip()) for candidate in training_surfaces
+           for pattern in training_patterns):
         return {
             **metadata,
             "semantic_type": "training_outcome",
@@ -2399,6 +2414,15 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
         # action-led. The frozen reviewed-419 parser is not affected.
         next_raw = raw_lines[line_offset + 1].strip() if line_offset + 1 < len(raw_lines) else ""
         next_task = re.sub(r"^(?:[-*•]\s+|\d+[.)]\s+)", "", next_raw)
+        if (
+            not _REVIEW419_LEGACY_PARSER.get()
+            and active_section == "responsibilities"
+            and not section and not is_bullet and not continues_pending
+            and infer_responsibility_subheading(raw_lines, line_offset).get("is_subheading")
+        ):
+            flush_pending()
+            block_index += 1
+            continue
         if (
             not _REVIEW419_LEGACY_PARSER.get()
             and active_section == "responsibilities"
@@ -3605,6 +3629,11 @@ def _canonicalise_requirements_impl(
         semantic = classify_jd_statement_semantics(
             row.get("atomic_focus") or row.get("text"),
             source=" ".join(row.get("sources", []) or []),
+            source_context=" ".join(
+                str(item.get("raw_parent_text") or item.get("parent_text") or "")
+                for item in row.get("source_provenance", []) or []
+                if isinstance(item, dict) and item.get("contributes_scoring_allocation", True)
+            ),
             importance=_clean_text(row.get("importance")),
         )
         semantic["credential_policy"] = classify_credential_requirement(

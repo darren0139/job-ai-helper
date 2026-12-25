@@ -173,3 +173,166 @@ work but do not claim ownership of an application execution.
 4. Gate rollout on two-session duplicate submissions, navigation/disconnect during
    work, stale-context publication, worker interruption, cancellation, budget and
    cache parity tests using disposable databases and controlled providers.
+
+### B2.54e quality checkpoint carried into B2.55
+
+The recovered App 163 campaign does not support stale cache as the primary
+cause. Pairwise redundancy checks missed collective coverage and broad summaries;
+candidate acceptance did not consistently compare the full rendered résumé;
+section-local space reinvestment displaced distinct project content; and the
+campaign budget left nine shortlisted candidates unexplored. The detailed
+evidence is in `B254e_Achievement_and_Phase8_Validation.md`.
+
+The shared B2.43 evaluator and B2.54e inspector now bind content checks to exact
+source and final DOCX reads. A bounded native candidate improved over the older
+three-project output but was rejected against its stronger frozen Base after
+losing one unique Job AI Helper achievement. Keep the hold: the measured quality
+vector fell in marginal activity, recency and technical depth despite unchanged
+Job Match and one-page fit.
+
+Carry these implementation items into B2.55: feed whole-résumé contribution
+into candidate ranking and native space reinvestment; retain authenticated
+concrete technology evidence without adding redundant generic capabilities;
+compare complementary project depth and recency against existing Experience;
+apply the same policy after every restoration and substitution; expose every
+mandatory safeguard and rejection reason in the quality inspector; and promote
+the saved App 163 source, probe inputs, outputs and receipts into sanitized
+durable regression fixtures. Preserve the earlier App 162 results and resolve
+the outstanding supported-Python and cross-OS CI failures before claiming full
+acceptance.
+
+### B2.55 explainable marginal project selection checkpoint
+
+The existing `portfolio_quality_v311` selector now recalculates an explainable
+five-factor score for every candidate slate. The current benchmark weights are
+35% saved JD relevance, 25% authenticated marginal requirement coverage,
+20% technical depth and evidence strength, 15% gradual recency, and 5% space
+efficiency. They remain provisional. Missing evidence factors receive no
+credit, and their weights are not redistributed. The score remains separate
+from Job Match, Required/Core, and evidence scores.
+
+Requirement contribution is compared with retained Experience and Skills
+evidence from canonical analysis and with the other projects in each slate.
+Stronger evidence, new Required/Core coverage, overlap, and bounded independent
+corroboration are reported separately. The selector reevaluates every bounded
+portfolio combination. The native joint optimizer uses the same breakdown as
+a final tie-break after its existing native and quality safeguards. The agent
+quality inspector can replace the estimated space factor with measured native
+geometry. UI comparisons label pre-fit alternatives as estimates and show
+which factors and reasons the selected slate used.
+
+The bounded saved-generation comparison covered App 160, App 161, App 162, and
+App 163: three recent generations per application, 12 of 12 previews completed,
+and every candidate slate retained its recorded Required/Core floor. Alternatives
+were compared using saved candidate factors, not separate native renders. The
+exact App 163 document replay had measured one-page geometry and a 74.26/100
+native space factor. The selected project rows in that replay did not contain
+project fit scores or authenticated project-to-requirement links, so its JD
+relevance factor was unavailable and project requirement credit was zero.
+CyberSphere and Job AI Helper were compared from the actual saved rows without
+a forced winner; that document-level comparison lacks JD project links and does
+not establish their final résumé value.
+
+The 82-test focused checkpoint, read-only representative benchmark, exact
+App 163 score breakdown, and reproduction scripts are retained under
+`.private-replay/b254e/app163-ui-r1-review/`. The four-application sample is
+enough to check score explainability and safeguard compatibility, not to claim
+that the weights are optimal. Broader calibration needs representative saved
+profiles with exact project evidence links and native comparisons for actual
+alternative slates.
+
+### B2.54d-R1 standardized Skills classification decision and architecture audit
+
+**Agreed decision (preserved; implementation gated):** All tailored résumés must
+present Skills using these **five fixed display categories, in this exact order**:
+
+1. `Programming Languages`
+2. `Frameworks & Libraries`
+3. `Databases & Data`
+4. `Tools & Platforms`
+5. `Technical Skills`
+
+Empty categories are omitted rather than padded. The implementation must reuse
+the existing authoritative technology registry and normalization mechanisms and
+eliminate:
+
+- conflicting category definitions across ranking, prompt, display, and compaction,
+- inappropriate Base résumé category inheritance,
+- arbitrary AI-generated category names, and
+- ad-hoc fitting category merges (such as `Languages & Frontend`).
+
+**Gate:** Do **not** begin B2.54d-R1 implementation until **B2.54f acceptance**
+and **exact-document validation prerequisites** are satisfied in a supported
+Python 3.13 execution environment.
+
+Investigation of the current Skills pipeline identified why App 26, App 162,
+and App 163 display inconsistent category sets (4 to 7 legacy/ad-hoc names):
+
+- **Legacy category definitions**: `tailoring/stable_tailoring_ranking.py` uses
+  6 legacy categories (`Game & Engine`, `Programming`, `AI & Data`,
+  `Backend & Database`, `Web & App`, `Tools`), and
+  `tailoring/skills_section_tailor.py` prompts the LLM with 7 legacy categories
+  (adding `Cloud & DevOps`).
+- **Inherited Base categories & partial normalization**:
+  `tailoring/technology_display.py` (`resume-technology-display-v3`) keeps
+  `original_category` whenever `intrinsic_category()` returns `None` (allowing
+  `Web & Backend` to survive), renames `DevOps & Tools` to `Cloud & DevOps`,
+  and assigns capability-mapped tools/IDE/testing items loosely into
+  `Cloud & DevOps` or `Backend & Database`.
+- **Ad-hoc category merging during fitting**:
+  `tailoring/joint_gap_campaign_b228d5.py` and
+  `tailoring/b228h_candidate_search.py` merge `Programming` and `Web & App`
+  into `Languages & Frontend` to save one line.
+- **Category ordering drift**: `tailoring/adaptive_skill_selection_v2.py`
+  preserves `original_categories` and sorts unknown categories alphabetically.
+- **Registry coverage gaps**: `taxonomy/technology_registry_v1.json` currently
+  contains 39 approved entries. Representative skills present in App 26/162/163
+  artifacts but missing from the registry include `Jetpack Compose`,
+  `Spring Boot`, `Unity`, `PostgreSQL`, `ChromaDB`, `Android Studio`,
+  `Python unittest`, `Git`, `GitHub`, `MinIO`, `FMOD`, `Streamlit`, `Coil`,
+  `Trivy`, `ImGui`, `ImNodes`, `SQLite`, `Supabase`, `PostgREST`,
+  `OpenAI API`, `LiteLLM`, `pypdf`, `python-docx`, `NVIDIA cuDF`, `Kotlin`, and
+  `Lua`.
+- **Observed artifact defects**:
+  - `app163_v3_after`: 7 categories (`Programming`, `AI & Data`, `Web & Backend`,
+    `Backend & Database`, `Cloud & DevOps`, `Game & Engine`, `Tools`);
+    `Git/GitHub` appears under `Cloud & DevOps` while `GitHub` also appears
+    under `Tools`; `Python unittest`, `Android Studio`, and `Jetpack Compose`
+    are under `Cloud & DevOps`.
+  - `app163_final`: 5 legacy categories (`Game & Engine`, `Programming`,
+    `AI & Data`, `Backend & Database`, `Web & App`).
+  - `app162_latest`: includes merged `Languages & Frontend` containing `React`,
+    `Frontend development`, `Android Studio`, `Jetpack Compose`, `Coil`, and
+    `Streamlit`.
+  - `app26_skills_before_fit`: 6 legacy categories (`Game & Engine`,
+    `Programming`, `Backend & Database`, `Web & App`, `Tools`,
+    `Cloud & DevOps`).
+
+Implementation target for B2.54d-R1 (after B2.54f acceptance and exact-document
+validation prerequisites pass in Python 3.13): enforce the five fixed display
+categories above inside `tailoring/technology_display.py` and
+`tailoring/stable_tailoring_ranking.py`, remove ad-hoc `Languages & Frontend`
+merging from `joint_gap_campaign_b228d5.py` and `b228h_candidate_search.py`,
+align `skills_section_tailor.py` and `adaptive_skill_selection_v2.py`, extend
+`taxonomy/technology_registry_v1.json` for missing concrete technologies, bump
+policy/display versions in `quality_cache_inspector_b2550f.py`, and update legacy
+category assertions across the affected unit tests.
+
+### Separate functional regression task: Cover Letter
+
+- **Status**: Reported broken — separate from optimizer development; reproduction
+  and root-cause triage pending (do not lose during B2.54f / B2.54e-R1 /
+  B2.54d-R1 work).
+- **Primary entry points**:
+  - `app.py` (`generate_cover_letter` L659, `revise_cover_letter` L700,
+    `Tailored Cover Letter` UI L9602–9717)
+  - `database/application_cover_letter_manager.py`
+  - `tailoring/application_output_integrations_ui.py`
+    (`render_application_output_cover_letter` L22)
+  - `tailoring/phase9e_application_result_ui.py` (L191)
+  - `tailoring/phase9f_application_execution_ui.py` (L545)
+- **Test gap**: No dedicated cover-letter unit/UI regression test file exists
+  under `tests/`.
+- **Next step**: Reproduce in the provisioned Python 3.13 environment using a
+  disposable database and controlled provider stub (zero paid API calls),
+  diagnose the failure, fix cleanly, and add focused regression coverage.

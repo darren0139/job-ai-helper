@@ -5,6 +5,7 @@ from tailoring.project_narrative_b239b import (
     role, quality, propose, literal_fusion, literal_credit, reintroduced,
     component_floors, PROOF,
 )
+from resume_builder.car_retention import evaluate_car_retention
 from tailoring.optimizer_consolidation_b234 import consolidation_credit
 from tests.test_optimizer_consolidation_b234 import row, fixture_merge, CI_A, CI_B
 
@@ -80,6 +81,22 @@ class GeneralNarrativeTests(unittest.TestCase):
         c=next(c for c,m,*_ in proposals(r,AUDIO) if m=='replace_broad_with_specific')
         self.assertEqual(c['draft_bullets'],[ASSET,AUDIO])
         self.assertGreater(quality(project(c)),quality(project(r)))
+
+    def test_great_migration_group_compaction_keeps_asset_witness_and_passes_car(self):
+        r=row(ASSET,BROAD2,AUDIO)
+        for meta in r['bullet_evidence_priorities']:
+            meta.update(supported_requirement_ids=[],protected_requirement_ids=[],
+                        protect_during_fitting=False,unique_required_core_count=0)
+        saved=[{'text':text,'sources':['saved-selected-evidence'],'admission':'already_visible',
+                'metadata':deepcopy(meta)}
+               for text,meta in zip(r['draft_bullets'],r['bullet_evidence_priorities'])]
+        candidates=propose(r,saved,fuse=fixture_merge,car=evaluate_car_retention)
+        compact,= [candidate for candidate in candidates if candidate[1]=='compact_engine_team_context']
+        fitted=compact[0]
+        self.assertIn(ASSET,fitted['draft_bullets'])
+        self.assertEqual(len(fitted['draft_bullets']),2)
+        self.assertTrue(compact[0]['b239b_narrative_trials'][-1]['car_retention']['preserves_minimum'])
+        self.assertEqual(r['draft_bullets'],[ASSET,BROAD2,AUDIO])
 
     def test_normal_intro_detail_shared_context_not_duplicate(self):
         r=row('Built a software platform for document analysis.', 'Implemented document analysis using a Rust parsing library.')

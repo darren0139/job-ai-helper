@@ -10,7 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 import re
 
-VERSION = "project-achievement-relationships-v6"
+VERSION = "project-achievement-relationships-v7"
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -274,13 +274,71 @@ def activity_facets(text: str) -> frozenset[str]:
         x.add('security_controls')
     if _has(r'\b(?:database queries|PostgREST data access|backend data access|database access)\b', text):
         x.add('database_access')
-    if _has(r'\b(?:sliders|level.locking screens|UI features|user interfaces|frontend features)\b', text):
+    if _has(r'\b(?:sliders|level.locking screens|UI features|UI implementation|user interfaces|frontend features)\b', text):
         x.add('interface_features')
     if _has(r'\b(?:released on Google Play|published on Google Play|mobile game released)\b', text):
         x.add('release')
     if _has(r'\b(?:stakeholder requirements|requirements gathering|stakeholder interviews)\b', text):
         x.add('requirements_gathering')
     return frozenset(x)
+
+
+def claim_facets(text: str) -> frozenset[str]:
+    """Return conservative, observable work facets for group overlap review.
+
+    These facets are explanatory cues, not equivalence or deletion authority.
+    They extend the existing same-project relationship vocabulary so a broad
+    summary can be compared with several specific bullets together.
+    """
+    value = str(text or "")
+    found = set(activity_facets(value))
+    patterns = {
+        "gameplay_features": r"\b(?:gameplay|power[- ]?ups?|environmental hazards?|high[- ]score tracking)\b",
+        "asset_loading": r"\b(?:asset manager|asset loading|load(?:ing)? assets)\b",
+        "audio_systems": r"\b(?:fmod|audio systems?|proximity[- ]based audio|audio proximity)\b",
+        "engine_systems": r"\b(?:engine[- ]level systems?|game engine systems?|engine systems?|game systems?|asset manager|custom game engine)\b",
+        "team_scope": r"\b(?:small team|team of (?:\d+|two|three|four|five|six|seven|eight|nine|ten)|(?:a|an) (?:\d+|two|three|four|five|six|seven|eight|nine|ten)[- ]person)\b",
+        "team_collaboration": r"\b(?:team collaboration|teamwork|collaborat(?:e|ed|ing|ion))\b",
+        "code_integration": r"\b(?:integrat(?:e|ed|ing) (?:team members['’] )?code|code integration)\b",
+    }
+    for facet, pattern in patterns.items():
+        if _has(pattern, value):
+            found.add(facet)
+    return frozenset(found)
+
+
+def group_coverage_relationship(summary: str, specifics: list[str], *, context: list[str] | None = None) -> dict:
+    """Describe when several claims collectively cover a broad summary.
+
+    A result only identifies a review candidate. Existing evidence and native
+    fitting safeguards decide whether any generated alternative is safe.
+    """
+    if not isinstance(summary, str) or not summary.strip():
+        return {"relationship": "unavailable", "summary_facets": [], "covered_facets": [],
+                "uncovered_facets": [], "supporting_bullet_indexes": []}
+    clean_specifics = [text for text in (specifics or []) if isinstance(text, str) and text.strip()]
+    summary_facets = set(claim_facets(summary))
+    bullet_facets = [set(claim_facets(text)) for text in clean_specifics]
+    context_facets = set().union(*(claim_facets(text) for text in (context or []) if isinstance(text, str)))
+    supported_bullets = [i for i, facets in enumerate(bullet_facets) if facets & summary_facets]
+    covered = context_facets | set().union(*bullet_facets) if bullet_facets else context_facets
+    overlap = summary_facets & covered
+    uncovered = summary_facets - covered
+    if len(summary_facets) >= 2 and len(supported_bullets) >= 2 and not uncovered:
+        relationship = "group_covered_summary"
+    elif overlap:
+        relationship = "partial_conceptual_overlap"
+    else:
+        relationship = "distinct_or_unclassified"
+    return {
+        "relationship": relationship,
+        "summary_facets": sorted(summary_facets),
+        "covered_facets": sorted(overlap),
+        "uncovered_facets": sorted(uncovered),
+        "supporting_bullet_indexes": supported_bullets,
+        "context_covered_facets": sorted(summary_facets & context_facets),
+        "deletion_authority": False,
+    }
 
 
 def compare_project_bullets(

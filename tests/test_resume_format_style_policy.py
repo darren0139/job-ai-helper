@@ -70,6 +70,62 @@ class ResumeFormatStylePolicyTests(unittest.TestCase):
             "React, TypeScript, FastAPI | Individual Project",
         )
 
+    def test_source_title_with_separately_filled_subtitle_is_not_duplicated(self):
+        project = {
+            "title": "Job AI Helper — AI-Powered Resume Tailoring System",
+            "subtitle": "AI-Powered Resume Tailoring System",
+        }
+        self.assertEqual(
+            build_project_title(project),
+            "Job AI Helper — AI-Powered Resume Tailoring System",
+        )
+
+    def test_source_fallback_does_not_duplicate_full_title_subtitle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source_path = Path(temporary) / "base.docx"
+            document = Document()
+            document.add_paragraph("PROJECTS")
+            heading = document.add_paragraph()
+            heading.add_run("Job AI Helper — AI-Powered Resume Tailoring System")
+            heading.add_run("\tMay 2026 - Dec 2026")
+            document.add_paragraph("Python, Streamlit | Team of 2")
+            document.add_paragraph("• Built the source workflow.")
+            document.add_paragraph("SKILLS")
+            document.add_paragraph("Programming: Python")
+            document.save(source_path)
+            incoming = {"recommended_projects": [{
+                "title":"Job AI Helper — AI-Powered Resume Tailoring System",
+                "draft_bullets":["Built the tailored workflow."],
+            }]}
+            enriched = apply_source_project_display_fallbacks(source_path, incoming)
+        project = enriched["recommended_projects"][0]
+        self.assertEqual(project["subtitle"], "AI-Powered Resume Tailoring System")
+        self.assertEqual(project["display_title"], "Job AI Helper — AI-Powered Resume Tailoring System")
+
+    def test_project_header_policy_is_part_of_fit_cache_identity(self):
+        from resume_builder.project_header_format import VERSION
+        from tailoring.quality_cache_inspector_b2550f import (
+            fit_policy_identity, inspect_saved_quality_cache,
+        )
+        from tailoring.resume_quality_inspector_b254e import VERSION as inspector_version
+
+        current = fit_policy_identity()
+        self.assertEqual(current["project_header_format"], VERSION)
+        self.assertEqual(current["resume_quality_inspector"], inspector_version)
+        old = {key:value for key, value in current.items()
+               if key not in {"project_header_format", "resume_quality_inspector"}}
+        report = inspect_saved_quality_cache({"generation_settings": {
+            "phase9f_f_normal_lifecycle": {"fit": {"quality_policy_identity": old}}
+        }})
+        self.assertEqual(report["fit_cache"]["compatibility"], "stale")
+        old_portfolio = dict(current)
+        old_portfolio["portfolio_quality_selection"] = "portfolio-quality-selection-v312b54e-whole-resume-marginal-v2"
+        old_portfolio["adaptive_project_selection"] = "adaptive-project-selection-v3-b254e-whole-resume-marginal-v2"
+        stale_portfolio = inspect_saved_quality_cache({"generation_settings": {
+            "phase9f_f_normal_lifecycle": {"fit": {"quality_policy_identity": old_portfolio}}
+        }})
+        self.assertEqual(stale_portfolio["fit_cache"]["compatibility"], "stale")
+
     def test_legacy_title_parser(self):
         parsed = split_legacy_project_title(
             "CyberSphere (Unity Engine, Team of 2, Published on Google Play)"

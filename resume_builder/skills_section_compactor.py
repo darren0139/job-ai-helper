@@ -14,6 +14,8 @@ from typing import Any
 
 from tailoring.technology_display import display_key
 
+VERSION = "skills-section-compactor-v2-b254e-marginal-capability"
+
 
 def _clean_text(value: Any) -> str:
     return " ".join(str(value or "").split()).strip()
@@ -114,6 +116,8 @@ def compact_skills_one_step(
     minimum_items_per_category: int = 1,
     minimum_total_items: int = 8,
     observed_single_line_categories: frozenset[str] = frozenset(),
+    quality_projects: dict[str, Any] | None = None,
+    quality_resume_profile: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
     """Remove one lowest-value skill without rewriting any skill name."""
     compacted = deepcopy(tailored_skills)
@@ -133,6 +137,11 @@ def compact_skills_one_step(
 
     candidates: list[dict[str, Any]] = []
     priorities = _priority_map(compacted)
+    ranking = {
+        _normalise_key(row.get("skill")): row
+        for row in compacted.get("deterministic_skill_ranking") or []
+        if isinstance(row, dict) and _normalise_key(row.get("skill"))
+    }
     adaptive = (compacted.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version")
 
     for category_index, row in enumerate(skill_lines):
@@ -160,6 +169,17 @@ def compact_skills_one_step(
             ):
                 continue
             value_score = _retention_score(priority)
+            marginal_finding = None
+            if isinstance(quality_projects, dict):
+                from tailoring.unified_content_quality_b243 import marginally_redundant_capability
+                marginal_finding = marginally_redundant_capability(
+                    skill, quality_projects, {}, ranking.get(_normalise_key(skill), priority),
+                    resume_profile=quality_resume_profile,
+                )
+                if marginal_finding:
+                    # Selection hint only; required/preferred and concrete
+                    # technologies are protected by the shared evaluator.
+                    value_score = max(0, value_score - 180)
             candidates.append(
                 {
                     "category_index": category_index,
@@ -167,6 +187,7 @@ def compact_skills_one_step(
                     "item_index": item_index,
                     "skill": skill,
                     "skill_priority_score": value_score,
+                    "marginal_capability_overlap": marginal_finding,
                     "selection_relevance_band": int(priority.get("selection_relevance_band") or 0),
                     "category_item_count": len(items),
                 }
@@ -213,6 +234,7 @@ def compact_skills_one_step(
         "removed_skill": removed_skill,
         "removed_skill_index": target["item_index"],
         "skill_priority_score": target["skill_priority_score"],
+        "marginal_capability_overlap": deepcopy(target.get("marginal_capability_overlap")),
         "selection_relevance_band": target["selection_relevance_band"],
         "category_item_count_before": target["category_item_count"],
     }
