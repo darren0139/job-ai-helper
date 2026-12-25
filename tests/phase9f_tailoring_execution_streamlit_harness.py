@@ -138,7 +138,17 @@ def _fit_writer(**kwargs) -> dict:
         "Worked with an engineering team to document decisions, review changes, "
         "and deliver a stable implementation against the frozen job requirements."
     )
-    document.add_paragraph("Skills: PostgreSQL")
+    document.add_paragraph("PROJECTS")
+    for proj in (kwargs.get("tailored_projects") or {}).get("recommended_projects") or []:
+        document.add_paragraph(str(proj.get("display_title") or proj.get("title") or "Project"))
+        for bullet in proj.get("draft_bullets") or []:
+            document.add_paragraph(str(bullet), style="List Bullet")
+    document.add_paragraph("SKILLS")
+    from tailoring.technology_display import skills_payload
+
+    normalized_skills = skills_payload(copy.deepcopy(kwargs.get("tailored_skills") or {}))
+    for line in normalized_skills.get("skill_lines") or []:
+        document.add_paragraph(f"{line['category']}: {', '.join(line.get('items') or [])}")
     document.save(os.environ["PHASE9F_F_TEST_OUTPUT_DOCX"])
     return {
         "generation_id": kwargs["generation_id"],

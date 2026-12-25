@@ -71,8 +71,18 @@ class AdaptiveRetentionTests(unittest.TestCase):
                 self.assertEqual(sum(bool(r["required_match"]) for r in got["skill_priorities"]), min(matched, expected))
 
     def test_legacy_balanced_manual_and_rejection(self):
+        from tailoring.technology_display import skill_identity, skills_payload
+
         source = fixture()
-        self.assertEqual(select(source, mode="legacy"), source)
+        before = deepcopy(source)
+        legacy = select(source, mode="legacy")
+        self.assertEqual(legacy, skills_payload(source))
+        self.assertEqual(source, before)
+        self.assertEqual(legacy["deterministic_skill_ranking"], before["deterministic_skill_ranking"])
+        self.assertEqual(legacy["skill_priorities"], before["skill_priorities"])
+        source_ids = [skill_identity(item) for line in before["skill_lines"] for item in line["items"]]
+        legacy_ids = [skill_identity(item) for line in legacy["skill_lines"] for item in line["items"]]
+        self.assertEqual(legacy_ids, source_ids)
         self.assertEqual(len(select(source, mode="balanced")["skill_priorities"]), 30)
         self.assertEqual([r["skill_key"] for r in select(source, mode="manual", selected_keys=["tool130"])["skill_priorities"]], ["tool130"])
         with self.assertRaises(ValueError):

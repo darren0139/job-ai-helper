@@ -311,16 +311,27 @@ class FinalDocumentTests(unittest.TestCase):
 
             second = "Documented archive retention procedures."
             write_doc(path, [BULLET, second])
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET, second]
             ordered = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
+            self.assertEqual(ordered["b249d_uniqueness"]["status"], "checked")
             write_doc(path, [second, BULLET])
             self.assertEqual(phase8_verification_refresh_reason(ordered, state),
                              "actual_final_document_changed_or_unavailable")
 
             baseline["meta"].pop("document_analysis")
+            # Mismatched expected payload vs actual DOCX must remain fail-closed.
+            mismatched = deepcopy(state)
+            mismatched["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET]
+            self.assertEqual(
+                build_phase8_verification(baseline_report=baseline, generation_state=mismatched, raw_jd_text=JD)["b249d_uniqueness"]["status"],
+                "incomplete_project_readback",
+            )
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [second, BULLET]
             profile = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
             self.assertIsNone(profile["document_analysis"])
             self.assertEqual(profile["b249d_uniqueness"]["status"], "checked")
             write_doc(path, [BULLET, BULLET])
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET, BULLET]
             self.assertEqual(phase8_verification_refresh_reason(profile, state),
                              "actual_final_document_changed_or_unavailable")
             duplicate = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)

@@ -125,7 +125,7 @@ class FullPoolOptimizedPolicyTests(unittest.TestCase):
                     programming,
                 )
                 self.assertCountEqual(
-                    [item for line in chosen["skill_lines"] if line["category"] in {"Tools", "Cloud & DevOps"}
+                    [item for line in chosen["skill_lines"] if line["category"] == "Tools & Platforms"
                      for item in line["items"]],
                     ["GitHub", "GitHub Actions", "Skill 0"],
                 )

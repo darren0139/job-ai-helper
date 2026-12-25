@@ -521,7 +521,24 @@ class GenerationSequenceIdentityTests(unittest.TestCase):
                 "skills": {"tools": ["GitHub", "Python unittest"]},
             },
             evidence_items=evidence,
-            stable_analysis=_requirements(),
+            stable_analysis={
+                "canonical_requirements": [
+                    {
+                        "requirement_id": "req-github",
+                        "text": "Experience using GitHub",
+                        "importance": "required",
+                        "match_label": "direct",
+                        "explicit_only_requirement": False,
+                        "evidence": [
+                            {
+                                "section": "skills",
+                                "source": "resume_profile.skills.tools",
+                                "text": "GitHub",
+                            }
+                        ],
+                    }
+                ]
+            },
             selected_projects_result=selected,
             max_items=1,
         )
