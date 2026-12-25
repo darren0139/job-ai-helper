@@ -2,7 +2,7 @@
 from collections import Counter
 from functools import lru_cache
 import re
-VERSION="b2431-marginal-utility-refinement-v4-no-raw-skill-count-credit"
+VERSION="b2431-marginal-utility-refinement-v5-authenticated-skill-coverage"
 ACTION=re.compile(r"^(?:Built|Developed|Created|Implemented|Designed|Engineered|Co-developed|Integrated|Configured|Deployed)\b",re.I)
 NEG=re.compile(r"\b(?:not|never|without|planned|would|will|third.party|tutorial)\b",re.I)
 GENERIC=set("project application app system individual team development software game using with the and for a an in of to based".split())
@@ -42,6 +42,14 @@ def _unique_visible_skill_coverage(visible, ranked, analysis):
     covered = set()
     for term in visible.values():
         row = ranked.get(display_key(term)) or {}
+        sources = row.get("skill_sources", row.get("sources", [])) or []
+        if isinstance(sources, str):
+            sources = [sources]
+        provenance = row.get("source_provenance") or row.get("supporting_project_evidence") or []
+        if not any(str(source).strip() for source in sources) and not provenance:
+            # A JD text collision is not evidence that the résumé owner has
+            # the skill. Only ranked, source-backed candidates earn coverage.
+            continue
         details = row.get("requirement_match_details") or []
         ids = {
             str(detail.get("requirement_id")) for detail in details

@@ -2,6 +2,7 @@ import unittest
 from tailoring.content_refinement_b239 import lead_detail_wording, compact_deployment_wording, representative_items, quality, representative_score
 from tailoring.space_aware_marginal_b239g1 import activity
 from tailoring.technical_evidence_linking_p3c2c1 import evaluate
+from tailoring.stable_tailoring_ranking import build_deterministic_skills_result
 
 LEAD="Built a full-stack IT service request tracker with React, TypeScript, FastAPI, and PostgreSQL, spanning application development, database design, and RESTful APIs."
 DETAIL="Developed a full-stack IT service request tracker with JWT authentication, role-based access control, request workflows, comments, and admin-only internal notes."
@@ -29,10 +30,18 @@ class ContentTests(unittest.TestCase):
         self.assertFalse(representative_items(row,[{**incoming,"metadata":{"bullet_text":RAG,"supported_requirement_ids":[]}}],{SQLITE:meta(SQLITE)},set(),set()))
     def test_skill_relevance(self):
         p={"recommended_projects":[{"title":"Game","draft_bullets":["Built a game."],"resume_header_tools":["Lua","ImGui","Python"]}]}
-        a={"canonical_requirements":[{"text":"Python development","score_eligible":True}]}
-        old={"skill_lines":[{"items":["Lua","ImGui","Python"]}]}
-        new={"skill_lines":[{"items":["Python"]}]}
-        self.assertLess(quality(p,new,a),quality(p,old,a))
+        a={"canonical_requirements":[{"requirement_id":"python-development","text":"Python development","score_eligible":True,"evidence_eligible":True}]}
+        old={"skill_lines":[{"category":"Technical Skills","items":["Lua","ImGui","audio systems","UI implementation","game systems"]}]}
+        # Build the relevant item through the production evidence/ranking path:
+        # Profile & Evidence authenticates Python and the canonical JD match.
+        new=build_deterministic_skills_result(
+            raw_result={},
+            resume_profile={"skills":{"languages":["Python"]}},
+            evidence_items=[],
+            stable_analysis=a,
+        )
+        self.assertEqual(new["deterministic_skill_ranking"][0]["skill_sources"],["resume.languages"])
+        self.assertGreater(quality(p,new,a),quality(p,old,a))
         self.assertLess(quality(p,{"skill_lines":[]},a),quality(p,new,a))
     def test_rls_and_context(self):
         self.assertIn("authorization",activity("Implemented Row-Level Security policies for database-backed ticket access."))

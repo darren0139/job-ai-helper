@@ -82,6 +82,27 @@ class TechnologyFirstPolicyTests(unittest.TestCase):
         self.assertFalse(decision["eligible"])
         self.assertEqual(decision["reason"], "capability_is_internal_without_incremental_jd_coverage")
 
+    def test_primary_category_membership_does_not_make_generic_capability_concrete(self):
+        generic = {
+            "skill": "UI implementation", "category": "Tools & Platforms",
+            "skill_sources": ["evidence_library.skill"],
+        }
+        generic_decision = assess_visible_skill_admission(
+            generic, stable_analysis=_analysis(), candidate_rows=[generic],
+        )
+        self.assertFalse(generic_decision["eligible"])
+        self.assertEqual(generic_decision["reason"], "capability_is_internal_without_incremental_jd_coverage")
+
+        concrete = {
+            "skill": "Python", "category": "Technical Skills",
+            "skill_sources": ["resume.languages"],
+        }
+        concrete_decision = assess_visible_skill_admission(
+            concrete, stable_analysis=_analysis(), candidate_rows=[concrete],
+        )
+        self.assertTrue(concrete_decision["eligible"])
+        self.assertEqual(concrete_decision["reason"], "authenticated_concrete_technology")
+
     def test_adaptive_selection_uses_same_admission_and_marks_deferred_vs_internal(self):
         ranked = [
             {"skill": "Python", "skill_key": "python", "category": "Programming",

@@ -8,6 +8,14 @@ from tailoring.adaptive_skill_selection_v2 import (
 
 
 def _row(skill, key=None, *, required=False, preferred=False):
+    if skill in {"C++", "C#", "C", "F#"}:
+        source = "resume.languages"
+    elif skill == "NVIDIA cuDF":
+        source = "resume.frameworks"
+    elif skill.startswith("Recorded Tool "):
+        source = "resume.tools"
+    else:
+        source = "resume.capabilities"
     return {
         "skill": skill,
         "skill_key": key or skill,
@@ -16,6 +24,7 @@ def _row(skill, key=None, *, required=False, preferred=False):
         "preferred_match": preferred,
         "selected_project_support": False,
         "resume_support": True,
+        "skill_sources": [source],
         "evidence_titles": ["Saved evidence"],
         "deterministic_priority_score": 70 if required else 50 if preferred else 30,
     }
@@ -90,7 +99,8 @@ class AdaptiveSkillsSymbolIdentityV201Tests(unittest.TestCase):
         legacy = apply_adaptive_skill_selection(_skills(), mode="legacy")
         self.assertEqual(legacy["skill_lines"], _skills()["skill_lines"])
         self.assertEqual(legacy["deterministic_skill_ranking"], _skills()["deterministic_skill_ranking"])
-        self.assertEqual(legacy["visible_skill_admission_policy_version"], "technology-first-visible-skills-v1")
+        from tailoring.technology_first_skill_admission import VERSION
+        self.assertEqual(legacy["visible_skill_admission_policy_version"], VERSION)
 
     def test_realistic_72_candidate_pool(self):
         saved = _skills()

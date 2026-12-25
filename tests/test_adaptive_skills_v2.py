@@ -44,7 +44,8 @@ class AdaptiveSkillsV2Tests(unittest.TestCase):
         saved={"skill_lines":[{"category":"Programming","items":["Python"]}]}
         result=apply_adaptive_skill_selection(saved,mode="legacy")
         self.assertEqual(result["skill_lines"],saved["skill_lines"])
-        self.assertEqual(result["visible_skill_admission_policy_version"],"technology-first-visible-skills-v1")
+        from tailoring.technology_first_skill_admission import VERSION
+        self.assertEqual(result["visible_skill_admission_policy_version"], VERSION)
         self.assertIsNot(result,saved)
         with self.assertRaises(ValueError):apply_adaptive_skill_selection(saved,mode="balanced")
     def test_invalid_controls_rejected(self):

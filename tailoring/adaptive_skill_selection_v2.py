@@ -169,7 +169,10 @@ def apply_adaptive_skill_selection(
     if mode == "legacy":
         # Legacy mode keeps its selected subset subject to shared visible
         # admission. It does not add candidates or alter ranking.
-        from tailoring.technology_first_skill_admission import assess_visible_skill_admission
+        from tailoring.technology_first_skill_admission import (
+            VERSION as visible_admission_version,
+            assess_visible_skill_admission,
+        )
         from tailoring.technology_display import skills_payload
         out = skills_payload(deepcopy(skills))
         ranking = [row for row in out.get("deterministic_skill_ranking", []) if isinstance(row, dict)]
@@ -196,9 +199,9 @@ def apply_adaptive_skill_selection(
             for line in out.get("skill_lines", []) or [] if isinstance(line, dict)
             if any(_key(item) in allowed for item in line.get("items", []) or [])
         ]
-        out["visible_skill_admission_policy_version"] = "technology-first-visible-skills-v1"
+        out["visible_skill_admission_policy_version"] = visible_admission_version
         out["visible_skill_admission_receipt"] = {
-            "policy_version": "technology-first-visible-skills-v1",
+            "policy_version": visible_admission_version,
             "eligible_skill_keys": sorted(allowed),
             "initially_selected_skill_keys": sorted(allowed),
             "deferred_eligible_skill_keys": [],

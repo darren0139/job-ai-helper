@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-VERSION = "technology-first-visible-skills-v1"
+VERSION = "technology-first-visible-skills-v2-concrete-identity"
 PRIMARY_TECHNOLOGY_CATEGORIES = frozenset({
     "Programming",
     "Frameworks & Libraries",
@@ -90,21 +90,34 @@ def assess_visible_skill_admission(
 ) -> dict[str, Any]:
     """Classify visible eligibility without altering ranking or JD scoring."""
     skill = str(row.get("skill") or "").strip()
-    category = str(row.get("category") or "").strip()
     sources = sorted({
         str(value).strip() for value in row.get("skill_sources", row.get("sources", [])) or []
         if str(value).strip()
     })
     provenance = row.get("source_provenance") or row.get("supporting_project_evidence") or []
     authenticated = bool(sources or provenance or row.get("authenticated_source"))
-    explicit_tools_field = any(
-        str(source).casefold().endswith(".tool") or str(source).casefold() in {"tools", "resume.tools"}
+    technology_source_fields = {
+        "database", "databases", "framework", "frameworks", "language", "languages",
+        "libraries", "library", "platform", "platforms", "tool", "tools",
+        "technologies", "technology",
+    }
+    explicit_technology_field = any(
+        str(source).casefold().rsplit(".", 1)[-1] in technology_source_fields
         for source in sources
     ) or any(
-        isinstance(item, dict) and str(item.get("source_field") or "").casefold() == "tools"
+        isinstance(item, dict)
+        and str(item.get("source_field") or "").casefold() in technology_source_fields
         for item in provenance
     )
-    concrete = bool(skill and authenticated and (category in PRIMARY_TECHNOLOGY_CATEGORIES or explicit_tools_field))
+    from tailoring.technology_display import intrinsic_category
+
+    registered_category = intrinsic_category(skill)
+    concrete = bool(
+        skill and authenticated and (
+            registered_category in PRIMARY_TECHNOLOGY_CATEGORIES
+            or explicit_technology_field
+        )
+    )
     if concrete:
         return {
             "policy_version": VERSION,
