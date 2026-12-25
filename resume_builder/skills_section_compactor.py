@@ -118,6 +118,7 @@ def compact_skills_one_step(
     observed_single_line_categories: frozenset[str] = frozenset(),
     quality_projects: dict[str, Any] | None = None,
     quality_resume_profile: dict[str, Any] | None = None,
+    quality_analysis: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
     """Remove one lowest-value skill without rewriting any skill name."""
     compacted = deepcopy(tailored_skills)
@@ -173,7 +174,10 @@ def compact_skills_one_step(
             if isinstance(quality_projects, dict):
                 from tailoring.unified_content_quality_b243 import marginally_redundant_capability
                 marginal_finding = marginally_redundant_capability(
-                    skill, quality_projects, {}, ranking.get(_normalise_key(skill), priority),
+                    skill,
+                    quality_projects,
+                    quality_analysis if isinstance(quality_analysis, dict) else {},
+                    ranking.get(_normalise_key(skill), priority),
                     resume_profile=quality_resume_profile,
                 )
                 if marginal_finding:

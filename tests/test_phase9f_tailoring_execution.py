@@ -1239,6 +1239,21 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
                 generation_id=generated["generation"]["generation_id"],
                 fit_writer=fit_writer,
             )
+            self.assertEqual(len(fit_calls), 1)
+            quality_analysis = fit_calls[0].get("quality_analysis")
+            self.assertIsInstance(quality_analysis, dict)
+            self.assertIsInstance(
+                quality_analysis.get("canonical_requirements"), list
+            )
+            self.assertEqual(
+                fit_calls[0]["prepared_fitting_input"].fitting_input_snapshot[
+                    "quality_context_fingerprint"
+                ],
+                __import__(
+                    "resume_builder.fitting_provenance",
+                    fromlist=["quality_context_fingerprint"],
+                ).quality_context_fingerprint(quality_analysis),
+            )
             generation = cold["generation"]
             cold_receipt = get_latest_tailoring_verification(
                 application_id, generation["generation_id"], read_only=True

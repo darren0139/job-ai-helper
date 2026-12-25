@@ -4368,24 +4368,43 @@ def _run_phase9f_normal_fit(
         fitter_projects = deepcopy(projects)
         base_witness_protection = []
         quality_resume_profile = None
+        quality_analysis = None
+        frozen_quality_report = None
+        if not target_settings.get("jd_rephrase_preview"):
+            frozen_quality_report = _prepare_frozen_phase8_context(execution)[
+                "baseline_report"
+            ]
+            if not (frozen_quality_report.get("meta") or {}).get(
+                "document_analysis"
+            ):
+                from tailoring.phase9f_v364_document_reverify import (
+                    build_frozen_selected_base_document_report,
+                )
+
+                frozen_quality_report, _ = build_frozen_selected_base_document_report(
+                    baseline_report=frozen_quality_report,
+                    jd_text=str(frozen_quality_report.get("raw_jd_text") or ""),
+                    source_artifact=artifact,
+                )
+            quality_resume_profile = deepcopy(
+                frozen_quality_report.get("resume_profile") or {}
+            )
+            quality_analysis = deepcopy(
+                frozen_quality_report.get("stable_analysis") or {}
+            )
         if (native_selection_enabled and canonical_fit.get("adaptive_skills_mode") == "full_pool_optimized"
                 and (execution.get("section_scope") or {}).get("projects_addressable")
                 and canonical_fit.get("adaptive_projects_mode") != "manual"
                 and not target_settings.get("jd_rephrase_preview")):
             from tailoring.optimizer_quality_b233 import protect_base_witnesses
-            resolved = _prepare_frozen_phase8_context(execution)["baseline_report"]
-            if not (resolved.get("meta") or {}).get("document_analysis"):
-                from tailoring.phase9f_v364_document_reverify import build_frozen_selected_base_document_report
-                resolved, _ = build_frozen_selected_base_document_report(
-                    baseline_report=resolved, jd_text=str(resolved.get("raw_jd_text") or ""), source_artifact=artifact,
-                )
-            quality_resume_profile = deepcopy(resolved.get("resume_profile") or {})
             from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
             if NATIVE_POLICY_ACTIVE:
                 from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
-                fitter_projects = refresh_projects(fitter_projects, resolved.get("stable_analysis") or {})
+                fitter_projects = refresh_projects(
+                    fitter_projects, quality_analysis or {}
+                )
             fitter_projects, base_witness_protection = protect_base_witnesses(
-                fitter_projects, resolved.get("stable_analysis") or {},
+                fitter_projects, quality_analysis or {},
             )
         prepared_input = prepare_fitting_input_snapshot(
             saved_resume_docx_path=source_path,
@@ -4411,6 +4430,7 @@ def _run_phase9f_normal_fit(
             project_header_layout=canonical_fit["project_header_layout"],
             project_metadata_style=canonical_fit["project_metadata_style"],
             source_artifact_identity=deepcopy(execution.get("source_artifact") or {}),
+            quality_analysis=quality_analysis,
         )
         fitting_input_snapshot = deepcopy(
             prepared_input.fitting_input_snapshot
@@ -4479,6 +4499,8 @@ def _run_phase9f_normal_fit(
             "generation_id": str(target["generation_id"]),
             **({"quality_resume_profile": quality_resume_profile}
                if isinstance(quality_resume_profile, dict) else {}),
+            **({"quality_analysis": quality_analysis}
+               if isinstance(quality_analysis, dict) else {}),
             "source_artifact_identity": deepcopy(
                 execution.get("source_artifact") or {}
             ),

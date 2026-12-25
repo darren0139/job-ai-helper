@@ -8748,6 +8748,10 @@ elif page == "Application Sessions":
                                 current_analysis_report.get("resume_profile")
                                 if isinstance(current_analysis_report, dict) else None
                             ),
+                            quality_analysis=(
+                                current_analysis_report.get("stable_analysis")
+                                if isinstance(current_analysis_report, dict) else None
+                            ),
                         )
 
                         # B1 readback observes the exact fitted document; it

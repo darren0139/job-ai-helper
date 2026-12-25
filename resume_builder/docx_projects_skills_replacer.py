@@ -3601,19 +3601,27 @@ def _choose_layout_aware_reduction(
         for candidate in pool:
             if isinstance(candidate.get("b243_quality"), tuple):
                 cand_q = candidate["b243_quality"]
+                evaluation_has_authoritative_context = True
             elif isinstance(candidate.get("projects"), dict) and (
                 isinstance(candidate.get("skills"), dict) or candidate.get("skills") is None
             ):
                 cand_q = b243_audit(
                     candidate["projects"],
                     candidate.get("skills") or {},
-                    analysis or {},
+                    analysis if isinstance(analysis, dict) else {},
                     resume_profile=resume_profile,
                 )["quality"]
+                evaluation_has_authoritative_context = (
+                    isinstance(analysis, dict)
+                    and isinstance(analysis.get("canonical_requirements"), list)
+                )
             else:
                 continue
-            # 0 = evaluated non-regressing, 1 = unevaluated, 2 = evaluated regressing
-            eval_rank = 2 if b243_regression(baseline_quality, cand_q) else 0
+            # 0 = verified non-regressing, 1 = unevaluated/partial, 2 = regressing.
+            regresses = b243_regression(baseline_quality, cand_q)
+            eval_rank = (
+                2 if regresses else 0 if evaluation_has_authoritative_context else 1
+            )
             # Prioritize marginal project facets [9], technical depth [11], and
             # authenticated recency [10] ahead of raw visible Skills count [5].
             q_rank = (
@@ -3780,6 +3788,7 @@ def prepare_fitting_input_snapshot(
     project_header_layout: str,
     project_metadata_style: str,
     source_artifact_identity: dict[str, Any] | None,
+    quality_analysis: dict[str, Any] | None = None,
 ) -> PreparedFittingInput:
     """Build caller/prepared fitting provenance before the first render.
 
@@ -3896,6 +3905,8 @@ def prepare_fitting_input_snapshot(
 
     source_signature = source_docx_signature(saved_resume_docx_path)
     source_docx_bytes = Path(saved_resume_docx_path).read_bytes()
+    from resume_builder.fitting_provenance import quality_context_fingerprint
+
     fitting_input_snapshot = build_fitting_input_snapshot(
         source_docx_sha256=hashlib.sha256(source_docx_bytes).hexdigest(),
         source_docx_byte_size=len(source_docx_bytes),
@@ -3936,6 +3947,7 @@ def prepare_fitting_input_snapshot(
             "project_metadata_style": active_project_metadata_style,
         },
         fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version + "+" + technology_display_version + "+" + PROJECT_HEADER_FORMAT_VERSION,
+        quality_context_fingerprint=quality_context_fingerprint(quality_analysis),
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -4012,6 +4024,7 @@ def generate_tailored_resume_copy_fit_one_page(
     generation_id: str | None = None,
     source_artifact_identity: dict[str, Any] | None = None,
     quality_resume_profile: dict[str, Any] | None = None,
+    quality_analysis: dict[str, Any] | None = None,
     prepared_fitting_input: PreparedFittingInput | None = None,
     control: FitExecutionControl | None = None,
 ) -> dict[str, Any]:
@@ -4031,6 +4044,11 @@ def generate_tailored_resume_copy_fit_one_page(
         raise ValueError(
             "Generate a tailored Projects section or Skills section first."
         )
+
+    quality_context_is_authoritative = (
+        isinstance(quality_analysis, dict)
+        and isinstance(quality_analysis.get("canonical_requirements"), list)
+    )
 
     fitting_started_at = time.perf_counter()
 
@@ -4061,6 +4079,7 @@ def generate_tailored_resume_copy_fit_one_page(
         project_header_layout=project_header_layout,
         project_metadata_style=project_metadata_style,
         source_artifact_identity=source_artifact_identity,
+        quality_analysis=quality_analysis,
     )
     if not isinstance(preparation, PreparedFittingInput):
         raise TypeError("prepared_fitting_input must be a PreparedFittingInput")
@@ -4687,6 +4706,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 observed_single_line_categories=observed_single_line_categories,
                 quality_projects=projects_state,
                 quality_resume_profile=quality_resume_profile,
+                quality_analysis=quality_analysis,
             )
             if changed:
                 candidates.append(
@@ -5143,7 +5163,7 @@ def generate_tailored_resume_copy_fit_one_page(
                             _b243_local_audit(
                                 working_projects or {},
                                 working_skills or {},
-                                {},
+                                quality_analysis if isinstance(quality_analysis, dict) else {},
                                 resume_profile=quality_resume_profile,
                             )["quality"]
                             if local_results
@@ -5153,6 +5173,7 @@ def generate_tailored_resume_copy_fit_one_page(
                             _choose_layout_aware_reduction(
                                 local_results,
                                 baseline_quality=_local_baseline_q,
+                                analysis=quality_analysis,
                                 resume_profile=quality_resume_profile,
                             )
                             if local_results
@@ -5330,7 +5351,8 @@ def generate_tailored_resume_copy_fit_one_page(
 
     def marginal_quality(projects, skills):
         return audit_marginal_quality(
-            projects or {}, skills or {}, {"canonical_requirements": []},
+            projects or {}, skills or {},
+            quality_analysis if isinstance(quality_analysis, dict) else {},
             resume_profile=quality_resume_profile,
         )
 
@@ -5882,6 +5904,16 @@ def generate_tailored_resume_copy_fit_one_page(
             "evidence loss per unit of actual rendered space saved; "
             "do not rerun analysis or project selection."
         ),
+        "quality_evaluation_context": {
+            "status": (
+                "authoritative_jd_analysis_supplied"
+                if quality_context_is_authoritative
+                else "partial_no_authoritative_jd_analysis"
+            ),
+            "fingerprint": fitting_input_snapshot.get(
+                "quality_context_fingerprint"
+            ),
+        },
         "remaining_quality_loss": remaining_quality_loss,
         "restored_change_count": restored_change_count,
         "adaptive_restoration_policy_version": ADAPTIVE_RESTORATION_VERSION if adaptive_restoration else None,
@@ -5894,6 +5926,14 @@ def generate_tailored_resume_copy_fit_one_page(
         "b254e_marginal_quality_restoration": {
             "version": B243_QUALITY_VERSION,
             "resume_profile_supplied": isinstance(quality_resume_profile, dict),
+            "quality_context_status": (
+                "authoritative_jd_analysis_supplied"
+                if quality_context_is_authoritative
+                else "partial_no_authoritative_jd_analysis"
+            ),
+            "quality_context_fingerprint": fitting_input_snapshot.get(
+                "quality_context_fingerprint"
+            ),
             "initial_quality": initial_marginal_quality,
             "final_quality": best_marginal_quality,
             "quality_rejections": marginal_quality_rejections,
