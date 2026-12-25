@@ -11,7 +11,7 @@ from typing import Any
 # intentionally separate from both the evidence-reduction contract and the
 # render-state fingerprint: identical layout states remain render-cacheable.
 PHASE6C_SEARCH_ALGORITHM_VERSION = (
-    "phase6c-bounded-coarse-exact-fitting-v1+canonical-skill-priorities-v2+single-line-skill-retention-v1+b243-quality-reduction-v1+authoritative-quality-context-v2"
+    "phase6c-bounded-coarse-exact-fitting-v1+canonical-skill-priorities-v2+single-line-skill-retention-v1+b243-quality-reduction-v1+authoritative-quality-context-v2+r3d-bounded-quality-branch-search-v1"
 )
 
 # Historical Phase 6C.1 results used an exhaustive lowest-tier tournament and
@@ -28,7 +28,7 @@ UNKNOWN_LEGACY_FITTING_SEARCH_ALGORITHM_VERSION = "unknown_legacy"
 # deterministic invocation.  This is deliberately separate from a render
 # state fingerprint: changing the search procedure must not invalidate a
 # cache entry for an otherwise identical layout state.
-FITTING_INPUT_SNAPSHOT_VERSION = "phase6c-fitting-input-snapshot-v2"
+FITTING_INPUT_SNAPSHOT_VERSION = "phase6c-fitting-input-snapshot-v3"
 FITTING_INPUT_FINGERPRINT_VERSION = "phase6c-fitting-input-fingerprint-v1"
 
 
@@ -46,12 +46,18 @@ def _canonical_value(value: Any) -> Any:
     return str(value)
 
 
-def quality_context_fingerprint(analysis: dict[str, Any] | None) -> str | None:
+def quality_context_fingerprint(
+    analysis: dict[str, Any] | None,
+    resume_profile: dict[str, Any] | None = None,
+) -> str | None:
     """Identify the frozen quality context used by a fitting decision."""
     if not isinstance(analysis, dict):
         return None
     payload = json.dumps(
-        _canonical_value(analysis),
+        {
+            "analysis": _canonical_value(analysis),
+            "resume_profile": _canonical_value(resume_profile),
+        },
         ensure_ascii=False,
         sort_keys=True,
         separators=(",", ":"),

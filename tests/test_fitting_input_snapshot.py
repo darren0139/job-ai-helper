@@ -289,6 +289,29 @@ class FittingInputSnapshotTests(unittest.TestCase):
             snapshot["source_artifact"]["byte_size"], len(self._fixture_source_bytes)
         )
 
+    def test_quality_context_identity_includes_resume_profile_metadata(self) -> None:
+        from resume_builder.fitting_provenance import quality_context_fingerprint
+
+        analysis = {
+            "canonical_requirements": [
+                {"requirement_id": "req-core", "text": "Core evidence"}
+            ]
+        }
+        first = quality_context_fingerprint(
+            analysis,
+            {"experience_years": 4, "profile_identity": "profile-a"},
+        )
+        same = quality_context_fingerprint(
+            analysis,
+            {"profile_identity": "profile-a", "experience_years": 4},
+        )
+        changed = quality_context_fingerprint(
+            analysis,
+            {"experience_years": 5, "profile_identity": "profile-a"},
+        )
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, changed)
+
     def test_named_fingerprint_covers_policy_search_settings_source_and_input(self) -> None:
         baseline = self._prepare().fitting_input_snapshot
         baseline_fingerprint = baseline["fitting_input_fingerprint"]

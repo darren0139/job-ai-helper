@@ -162,7 +162,9 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
     def _source_bundle(self) -> dict:
         source_docx = self.root / "source.docx"
         if not source_docx.exists():
-            Document().save(source_docx)
+            source = Document()
+            source.add_paragraph(resume_text(resume_profile(strong=True)))
+            source.save(source_docx)
         artifact_bytes = source_docx.read_bytes()
         return {
             "artifacts": [
@@ -1252,7 +1254,10 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
                 __import__(
                     "resume_builder.fitting_provenance",
                     fromlist=["quality_context_fingerprint"],
-                ).quality_context_fingerprint(quality_analysis),
+                ).quality_context_fingerprint(
+                    quality_analysis,
+                    fit_calls[0].get("quality_resume_profile"),
+                ),
             )
             generation = cold["generation"]
             cold_receipt = get_latest_tailoring_verification(

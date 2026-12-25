@@ -4431,6 +4431,7 @@ def _run_phase9f_normal_fit(
             project_metadata_style=canonical_fit["project_metadata_style"],
             source_artifact_identity=deepcopy(execution.get("source_artifact") or {}),
             quality_analysis=quality_analysis,
+            quality_resume_profile=quality_resume_profile,
         )
         fitting_input_snapshot = deepcopy(
             prepared_input.fitting_input_snapshot

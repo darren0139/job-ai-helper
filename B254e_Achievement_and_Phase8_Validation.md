@@ -8,8 +8,8 @@
 | `B2.54f` (policy transition & explainability) | **Bounded component accepted** | `P3C2D4` (`+interpersonal-evidence-v2`) registered; historical `v1` receipts stay non-current; `jd-structure-inference-v1.0.4` & `AppTest` `JD_HASH` repaired; standalone populated/stale/unavailable Streamlit UI verified. |
 | `B2.54e-R1` (exact-document validation) | **Bounded component accepted** | Tabless bold project headings recognized; `incomplete_project_readback` fail-closed; `acceptance_eligible` requires `uniqueness.status == "checked"`; header tool dedupe & compound alias dedupe (`Git/GitHub` + `GitHub`) verified. |
 | `B2.54d-R1` (five standardized Skills categories) | **Bounded component accepted** | `resume-technology-display-v4-five-categories`, `phase6b1-skill-ranking-v6-five-categories`, ad-hoc `Languages & Frontend` merge removed. |
-| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (core wired)** | `_choose_layout_aware_reduction()` now integrates shared `B2.43` `audit()` / `regression()`; `source_template` spacing recovers `12.80 pt` on App 163 v3; App 163 `recency=0 vs 28` explained (missing dates on `base_exact`, actual `28 == 28`); App 163 `9 → 8` facet delta explained (`Gameplay scripting` added to Skills covered `The Great Migration`'s `gameplay_features` facet); App 162 `tv id=444` (`5p/11b`, exact fitted Skills) verified. |
-| Integrated acceptance (`app.py` route, `b247a` benchmark, App 26) | **Pending** | Production `app.py` Generate & Fit route replay and App 26 (`keith26`) native acceptance remain pending (App 26 absent from migrated SQLite snapshot). |
+| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (R3d bounded correction, focused tests passed)** | `_choose_layout_aware_reduction()` now integrates shared `B2.43` `audit()` / `regression()` across a bounded coarse branch set, exact boundary, and local candidates; source-template spacing and existing space reinvestment remain. App 163 campaign and App 162 saved-record evidence remain historical. See the R3d defect record below. |
+| Integrated acceptance (`app.py` route, `b247a` benchmark, App 26) | **Pending** | Production `app.py` Generate & Fit route replay and current-policy App 26 native acceptance remain pending. The exact Keith reference DB and fitted DOCX were recovered; its paired historical PDF is missing and its saved Phase 8 receipt is not current. |
 
 ## Scope
 
@@ -22,6 +22,148 @@ approval gates remain responsible for selection and acceptance.
 Post-joint corrections can reuse the existing bounded density restoration when
 joint optimization and density restoration are enabled and an authenticated source
 pool is available. The exact restored document must pass the uniqueness audit.
+
+## B2.54e-R3d permanent defect record — bounded reduction alternatives
+
+**Record ID:** `B2.54e-R3d`
+
+**Discovery checkpoint:** `4886f1197c8b06ea756f9a7697718dcdbe0cc73c` (`4886f11`)
+
+**Area:** Phase 6C one-page fitting; coarse and exact-boundary reduction search
+
+**State:** Corrected in the R3d review checkpoint; focused integration validation is in progress. Native current-policy acceptance remains pending.
+
+### Symptoms and affected applications
+
+The known App 163 history included a one-page candidate that kept the Job Match,
+Required/Core and Evidence scores unchanged, increased Skills, and removed a
+distinct demonstrated regression-testing/CI achievement. Existing downstream
+quality protection rejected that candidate. This was a correct rejection, but it
+did not prove that the search had compared and selected the best feasible
+alternative. App 163 is the motivating case; no new production regression is
+claimed by this record.
+
+Apps 162 and 26 are regression-protection cases for exact achievement
+preservation, authenticated evidence, Required/Core coverage, and PostgreSQL
+Skills competition. Their saved historical artifacts are not evidence that the
+older coarse/exact search compared the R3d candidate set. See the current
+checkpoint report for their compatibility and native-acceptance limits.
+
+### Confirmed root cause and execution paths
+
+Before R3d, the fitter ran these stages:
+
+1. `build_safe_reduction_path()` repeatedly generated one-step reductions and
+   committed the first candidate from the lowest existing protection tier.
+2. Coarse fitting rendered only sampled states on that single cumulative path.
+3. Exact-boundary fitting binary-searched the same path.
+4. Local refinement generated one-step alternatives immediately before the
+   boundary and used `_choose_layout_aware_reduction()`, which calls the shared
+   B2.43 `audit()` and `regression()` mechanisms.
+5. If local refinement did not yield a one-page alternative, the code selected
+   the cumulative boundary state directly and rendered it as the final result.
+6. Downstream selection, historical incumbent comparison, exact-document checks,
+   and automatic Phase 8 verification still applied to successful production
+   fitting.
+
+The defect was a search-completeness and integration gap: the first two stages
+did not compare relevant competing content states using B2.43, and the boundary
+fallback did not pass through the local B2.43 tournament. A downstream rejection
+can stop a regressing result, but it cannot recover a useful alternative that
+was never generated or compared. Likewise, rejecting a candidate does not
+establish that the optimizer found the best feasible combination.
+
+### Previous corrections and why they were insufficient
+
+R3c propagated frozen authoritative JD analysis into fitting, Skills
+compaction, local reduction, restoration, and fitting provenance. It also made
+the local selector rank verified non-regressing, unevaluated, and regressing
+alternatives distinctly. Those changes corrected local decisions and their
+context identity; they did not change the earlier cumulative path construction
+or the special cumulative fallback.
+
+Earlier tests covered local candidate ranking, missing-context handling, Skills
+compaction, context propagation, and downstream quality/receipt safeguards.
+They did not execute coarse branch comparison and boundary fallback together
+through `generate_tailored_resume_copy_fit_one_page()`. As a result, a correct
+local helper test could pass while the actual fitting entry point still chose a
+single-path cumulative reduction.
+
+### Corrected R3d execution path
+
+The deterministic cumulative path and existing safety tiers remain the search
+backbone. At sampled coarse checkpoints, the fitter now generates one-step
+competing alternatives from the immediately preceding path states. It first
+limits these alternatives using the existing protection-tier grouping and
+existing deterministic reduction-loss ordering, then evaluates a bounded set
+with B2.43. The shared evaluator orders meaningful marginal activity facets,
+technical depth, and authenticated recency ahead of the remaining quality tuple;
+no new quality weights or application-specific winners were added.
+
+Coarse path states, branch candidates, exact-boundary path states, and local
+refinement candidates that have verified one-page renders now enter the same
+`_choose_layout_aware_reduction()` tournament. The cumulative boundary is no
+longer accepted through a separate fallback branch. If no rendered one-page
+candidate is available, the fitter does not report a successful fallback.
+Incomplete JD context remains `unevaluated`; it is not promoted to verified
+non-regressing. Existing protection tiers and native feasibility checks remain
+in force.
+
+The branch render set is capped by the existing
+`FIT_LOCAL_REFINEMENT_LIMIT` (8), and all native candidate rendering continues
+to use the existing `FIT_RENDER_BUDGET` (96). B2.43 results are cached within
+the fitting invocation by candidate content plus JD analysis and resume-profile
+context. Existing render-state fingerprints continue to reuse identical native
+layouts. Search remains bounded; the result does not claim that all possible
+combinations were explored.
+
+### Identity and compatibility implications
+
+`PHASE6C_SEARCH_ALGORITHM_VERSION` now carries
+`r3d-bounded-quality-branch-search-v1`, so pre-R3d search decisions are not
+silently described as products of the revised procedure. The fitting input
+snapshot version is now v3. Its quality-context fingerprint includes frozen JD
+analysis and resume-profile metadata, so changed profile metadata cannot reuse
+an incompatible quality decision. Project and achievement metadata remain part
+of the fitting content identity. Historical artifacts retain their historical
+identity and are not upgraded by this change.
+
+### Regression mapping for B2.55.0 ingestion
+
+| Protection | Regression test | Failure prevented |
+| --- | --- | --- |
+| Actual fitting-entry coarse branches and final tournament | `tests.test_phase6c_bounded_fitting.BoundedPhase6CFittingTests.test_real_fit_path_renders_bounded_quality_branches_with_frozen_context` | A source-level helper can pass while the production fitting path skips branch candidates or accepts an unranked fallback. Also checks authoritative context, cache reuse, and the unchanged render budget. |
+| Redundant content versus distinct demonstrated achievement | `tests.test_b254e_r3_quality_reduction.QualityAwareReductionTests.test_low_value_skill_removal_beats_dropping_distinct_achievement` | More Skills or lower estimated reduction loss cannot silently replace a meaningful demonstrated CI achievement when the shared quality assessment prefers preserving it. |
+| Declared Skills versus demonstrated project activity | `tests.test_b254e_r3_quality_reduction.QualityAwareReductionTests.test_declared_skill_does_not_erase_demonstrated_project_facet` | A generic declared Skill cannot erase a distinct project activity facet. |
+| Missing or partial JD context | `tests.test_b254e_r3_quality_reduction.QualityAwareReductionTests.test_unevaluated_candidate_ranks_after_evaluated_nonregressing` and `...test_partial_quality_audit_is_not_ranked_as_verified` | Missing context cannot be labeled verified non-regressing. |
+| Frozen context propagation | `tests.test_b254e_r3_quality_reduction.QualityAwareReductionTests.test_layout_reduction_evaluates_with_frozen_jd_context` | Local quality evaluation cannot substitute an empty or different JD context. |
+| Profile-sensitive quality identity | `tests.test_fitting_input_snapshot.FittingInputSnapshotTests.test_quality_context_identity_includes_resume_profile_metadata` | Changed resume-profile metadata cannot reuse an incompatible quality-context fingerprint. |
+| Historical App 162 content and display policy | `tests.test_b254e_r3_quality_reduction.QualityAwareReductionTests.test_app162_disposable_record_retains_five_projects_eleven_bullets_and_five_categories` | Reconstruction cannot truncate the saved five-project/eleven-achievement payload or revive obsolete Skills categories. |
+| Bounded restoration after space reinvestment | `tests.test_phase6c_bounded_fitting.BoundedPhase6CFittingTests.test_restoration_remains_bounded` | The old synthetic renderer assumed reduction would always leave an extra slot for a restoration pass. R3d can use that slot in the quality-ranked reduction itself; the test now checks the unchanged render cap and one-page result without requiring an unnecessary second addition. |
+| Joint reinvestment and incumbent protection | Existing `tests.test_b228d5_joint_gap_campaign`, `tests.test_b228d5_space_reinvestment`, and `tests.test_phase9f_tailoring_execution` protections | R3d does not bypass joint-search safeguards or automatic Phase 8 lifecycle behavior. |
+
+The Phase 9F lifecycle fixture was also corrected to use a text-bearing Base
+DOCX. Its former empty `Document()` fixture was rejected by the existing
+document-grounded verifier before fitting, so it could not validate lifecycle
+behavior. The test now supplies the established synthetic resume text and keeps
+the same lifecycle assertions.
+
+### Provenance and limits
+
+The defect was confirmed at discovery checkpoint `4886f11`. The available
+history does not identify a commit that introduced the gap or a revision proven
+to be fully good for coarse/exact quality comparison; neither is assigned here.
+`4886f11` is the discovery checkpoint, not an asserted introducing commit.
+
+The R3d focused integration test exercises the real fitter entry point with
+controlled native-render substitutes. It is not a representative native
+application replay. Historical App 163 campaign evidence remains bounded and
+does not establish that the earlier search found the best combination. App 26
+still lacks the historical PDF paired with its exact DOCX, and its saved Phase 8
+receipt is not current under the present uniqueness policy. App 162 validation
+is saved-record exact readback. Current-policy native reconstruction and
+uninterrupted production Generate & Fit acceptance remain pending. No paid
+provider calls or production database writes are part of this correction.
 Locked sections and historical artifacts retain their existing protection.
 
 The normal fitting entry point resolves the selected generation and invokes the

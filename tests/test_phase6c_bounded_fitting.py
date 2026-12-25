@@ -83,6 +83,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         restoration_friendly: bool = False,
         adaptive_skills: dict | None = None,
         quality_resume_profile: dict | None = None,
+        quality_analysis: dict | None = None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -92,7 +93,6 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
             source = root / "source.docx"
             Document().save(source)
             candidate_counts: dict[str, int] = {}
-            candidate_bullets: dict[str, list[str]] = {}
             sequence = 0
 
             def fake_generate(**kwargs):
@@ -111,16 +111,6 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 output = root / f"candidate_{sequence}.docx"
                 output.write_bytes(b"docx")
                 candidate_counts[output.stem] = count
-                candidate_bullets[output.stem] = [
-                    bullet
-                    for project in (
-                        (kwargs.get("tailored_projects") or {}).get(
-                            "recommended_projects", []
-                        )
-                        or []
-                    )
-                    for bullet in project.get("draft_bullets", []) or []
-                ]
                 return output
 
             def fake_convert(paths, *, deadline=None):
@@ -141,11 +131,6 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 if (
                     restoration_friendly
                     and count == fit_threshold + 1
-                    and any(
-                        "Project 1 truthful lower-priority evidence bullet"
-                        in bullet
-                        for bullet in candidate_bullets[Path(pdf_path).stem]
-                    )
                 ):
                     return 1
                 if count <= fit_threshold:
@@ -211,6 +196,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                         page_density_mode=page_density_mode,
                         lock_projects=lock_projects,
                         quality_resume_profile=quality_resume_profile,
+                        quality_analysis=quality_analysis,
                         generation_id="bounded-test",
                     )
                 else:
@@ -227,6 +213,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                             page_density_mode=page_density_mode,
                             lock_projects=lock_projects,
                             quality_resume_profile=quality_resume_profile,
+                            quality_analysis=quality_analysis,
                             generation_id="bounded-test",
                         )
 
@@ -441,11 +428,13 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         )
 
         self.assertTrue(result["fit_one_page"])
-        self.assertGreaterEqual(result["restored_change_count"], 1)
         self.assertLessEqual(
             result["restoration_candidates_rendered"],
             8,
         )
+        # Quality-ranked coarse alternatives may already use the space that
+        # this fixture previously exposed only to the restoration pass.
+        self.assertLessEqual(result["restoration_batch_count"], 2)
 
     def test_render_budget_exhaustion_fails_closed(self) -> None:
         result, _ = self._run_fit(render_budget=1)
@@ -454,6 +443,31 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(result["fit_status"], "search_exhausted")
         self.assertTrue(result["render_budget_exhausted"])
         self.assertEqual(result["page_count"], 3)
+
+    def test_real_fit_path_renders_bounded_quality_branches_with_frozen_context(self) -> None:
+        analysis = {
+            "canonical_requirements": [
+                {
+                    "requirement_id": "req_testing",
+                    "text": "Build and maintain regression testing and CI systems",
+                    "importance": "core",
+                    "score_eligible": True,
+                }
+            ]
+        }
+        result, _ = self._run_fit(
+            projects=_projects(bullet_counts=(8, 2)),
+            fit_threshold=4,
+            quality_analysis=analysis,
+        )
+        self.assertTrue(result["fit_one_page"])
+        attempt_types = [row.get("attempt_type") for row in result["attempts"]]
+        self.assertIn("coarse_quality_branch", attempt_types)
+        self.assertLessEqual(result["candidate_states_rendered"], FIT_RENDER_BUDGET)
+        tournament = result["b254e_r3d_reduction_tournament"]
+        self.assertEqual(tournament["context_status"], "authoritative")
+        self.assertGreater(tournament["feasible_one_page_count"], 0)
+        self.assertGreater(tournament["quality_assessment_cache_hits"], 0)
 
     def test_unavailable_page_count_fails_closed(self) -> None:
         with TemporaryDirectory() as temporary:
