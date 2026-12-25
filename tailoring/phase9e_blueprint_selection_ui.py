@@ -1152,8 +1152,7 @@ def render_phase9e_blueprint_selection(
     current = generation_context.get("decision")
     # B2.15c: an explicit historical actual-document recheck is distinct from
     # currentness of the source decision. Never unlock generation/approval here.
-    if (generation_context.get("status") == "stale" and isinstance(current, dict)
-            and phase9f_d_execution_state(current) is not None):
+    if generation_context.get("status") == "stale" and isinstance(current, dict):
         from tailoring.phase9f_policy_transition_v312b215c import render_transition_preview
         render_transition_preview(st, application_id=application_id, decision=current)
         with st.expander("Historical bound decision"):

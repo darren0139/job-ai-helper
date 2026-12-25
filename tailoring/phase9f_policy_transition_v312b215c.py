@@ -13,7 +13,10 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
-from tailoring.phase9f_scoring_policy_registry_v312b2190 import policy_path, changes_jd_scope, B215, B229A1, LEGACY
+from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
+    policy_path, changes_jd_scope, changes_jd_extraction_scope,
+    B215, B229A1, LEGACY,
+)
 
 VERSION = 'v312b215c-historical-phase8-preview-v1'
 CURRENT_SCORER = 'stable-evidence-v1.16-phase6d20-v312b215-jd-eligibility-v312a17-fullstack-single-row'
@@ -95,8 +98,8 @@ def _p3c2a_surviving_requirement_matches(previous, current, path):
 def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str) -> dict:
     """Authenticate the exact JD and the registered route between scoring policies."""
     stable = (decision.get('effective_starting_comparison') or decision.get('comparison') or {}).get('stable_analysis_snapshot') or {}
-    path = policy_path(stable.get('scoring_version'), active_scorer)
-    _require(path is not None, 'The scoring policy transition is not registered.')
+    old_scorer = stable.get('scoring_version')
+    path = policy_path(old_scorer, active_scorer)
     _require(decision.get('scope_activation_status') == 'active' and decision.get('current_scope_status') == 'stale', 'An active historical binding is required.')
     historical = decision.get('current_jd_snapshot') or {}
     stored = (decision.get('semantic_identity') or {}).get('current_jd') or {}
@@ -110,17 +113,39 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
         _require(historical.get(key) == stored.get(key), 'Historical JD scope is not bound: '+key)
     old = _canonical_rows(historical)
     new = _canonical_rows(current_jd)
-    scope_changed = changes_jd_scope(path)
+    from analysis_stability.jd_section_inference import JD_STRUCTURE_INFERENCE_VERSION
+    historical_extraction_version = stable.get("jd_structure_inference_version")
+    current_extraction_version = current_jd.get(
+        "jd_structure_inference_version", JD_STRUCTURE_INFERENCE_VERSION,
+    )
+    extraction_scope_changed = changes_jd_extraction_scope(
+        historical_extraction_version, current_extraction_version,
+    )
+    _require(
+        path is not None or (extraction_scope_changed and old_scorer == active_scorer),
+        'The scoring or JD extraction transition is not registered.',
+    )
+    scope_changed = changes_jd_scope(path) or extraction_scope_changed
     prior_ids = set(new)
     if scope_changed:
-        from analysis_stability.stable_evidence_scoring import canonicalise_requirements, pre_b229_jd_scope
+        from analysis_stability.stable_evidence_scoring import canonicalise_requirements
         from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
 
-        with pre_b229_jd_scope():
-            previous = canonicalise_requirements(historical['jd_profile'], raw)['requirements']
+        if extraction_scope_changed:
+            # The frozen scoring snapshot independently records the historical
+            # canonical rows. pre_b229_jd_scope() controls eligibility behavior
+            # and is not a v1.0.3 section-inference implementation.
+            previous = stable.get('canonical_requirements') or []
+        else:
+            from analysis_stability.stable_evidence_scoring import pre_b229_jd_scope
+            with pre_b229_jd_scope():
+                previous = canonicalise_requirements(historical['jd_profile'], raw)['requirements']
         fresh = canonicalise_requirements(current_jd['jd_profile'], raw)['requirements']
+        previous = list(previous)
         prior_ids = {row['requirement_id'] for row in previous}
-        if stable.get('scoring_version') in LEGACY:
+        if extraction_scope_changed:
+            _require(prior_ids == set(old), 'The frozen historical canonical scope does not reproduce.')
+        elif stable.get('scoring_version') in LEGACY:
             _require(prior_ids <= set(old), 'The pre-transition eligibility scope added requirements.')
         else:
             _require(prior_ids == set(old), 'The prior JD parser did not reproduce the frozen scope.')
@@ -155,7 +180,11 @@ def classify_transition(*, decision: dict, current_jd: dict, active_scorer: str)
             'removed_requirements': [{'requirement_id': rid, 'text': old[rid].get('text'), 'importance': old[rid].get('importance')} for rid in sorted(set(old)-set(new))],
             'surviving_requirement_ids': sorted(new), 'historical_requirement_ids': sorted(old),
             **({'pre_b229_requirement_ids': sorted(prior_ids), 'added_requirement_ids': sorted(set(new) - set(old))}
-               if scope_changed else {})}
+               if scope_changed else {}),
+            **({'jd_extraction_transition': {
+                'from': historical_extraction_version,
+                'to': current_extraction_version,
+            }} if extraction_scope_changed else {})}
 
 
 def authenticate_execution(execution: dict, scope: dict) -> None:
@@ -208,7 +237,10 @@ def build_preview(*, transition: dict, baseline_report: dict, generation: dict, 
         previous = prior.get(key) or {}
         prior_version = previous.get('scoring_version')
         scoring_policy_path = policy_path(transition['old_scorer'], transition['new_scorer']) or ()
-        allowed_ids = transition['historical_requirement_ids'] if prior_version in LEGACY else transition['surviving_requirement_ids']
+        if transition.get('jd_extraction_transition') and prior_version == transition['old_scorer']:
+            allowed_ids = transition['historical_requirement_ids']
+        else:
+            allowed_ids = transition['historical_requirement_ids'] if prior_version in LEGACY else transition['surviving_requirement_ids']
         if transition.get('pre_b229_requirement_ids') and prior_version in scoring_policy_path and B229A1 in scoring_policy_path:
             if scoring_policy_path.index(prior_version) < scoring_policy_path.index(B229A1) and prior_version not in LEGACY:
                 allowed_ids = transition['pre_b229_requirement_ids']

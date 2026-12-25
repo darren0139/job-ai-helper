@@ -279,6 +279,54 @@ missing, so paired historical DOCX/PDF verification is unavailable. The App
 production Generate & Fit browser acceptance. No provider call or production
 database write occurred.
 
+## B2.29e stale Reuse Unchanged recovery caller correction
+
+The existing `render_transition_preview()` already exposes guarded same-Base
+reconfirmation for an active stale Phase 9E decision when the exact linked JD
+text is unchanged. It does not require a fitted generation or current Phase 8
+receipt; saved-document recheck is a separate optional path. The backend
+`reconfirm_existing_tailoring_base()` preserves the selected immutable source,
+requires explicit confirmation, and retains historical drafts and receipts.
+
+The UI caller in `render_phase9e_blueprint_selection()` had an additional
+eligibility condition: it called the preview only when
+`phase9f_d_execution_state(current)` was non-null. A stale Reuse Unchanged
+decision with changed canonical scope and unchanged raw JD can lack an active
+Phase 9F-D execution state, so this caller returned to the generic blocked
+view without rendering the existing recovery action. This was UI routing, not
+a failure of the B2.29e backend or a Phase 8 receipt requirement.
+
+The caller now routes any active stale decision to the existing preview. The
+preview retains its own version, active-scope, stale-scope, and exact-JD
+checks. `tests.test_b229e_same_base_reconfirmation.StaleReuseUnchangedCallerTests.test_stale_reuse_unchanged_without_execution_reaches_guarded_recovery`
+reproduces the missing execution-state case at the actual caller, proves the
+old predicate would suppress the preview, and verifies the corrected caller
+reaches it while generation remains blocked. Existing B2.29e tests verify
+explicit confirmation, recovery without a fitted generation, preservation of
+historical fit state, and rejection of changed-JD or unconfirmed attempts.
+
+Focused validation passed seven tests across that caller regression,
+same-Base recovery, changed-JD safeguards, and stale workflow guidance. The
+test uses disposable application fixtures; no production DB or browser
+campaign was used. Earlier route guidance tests only inspected next-action
+copy, and backend reconfirmation tests called the manager directly, so neither
+exercised this extra UI caller gate.
+
+The second recovery defect was in transition classification. Its only
+registered JD-scope migration was the B2.29e `B229A0 → B229A1` scoring-policy
+edge. B2.54f changed JD extraction identity from
+`jd-structure-inference-v1.0.3` to `jd-structure-inference-v1.0.4`; the
+historical/current scorer path did not cross that older edge, so the classifier
+treated the 10-to-32 canonical scope change as scoring-only and required
+identical scope. The registry now carries this exact extraction identity edge
+separately from scoring-only edges. The classifier enables canonical-scope
+reproduction only for the registered extraction pair, while continuing to
+require identical scope for other scoring-only transitions. Exact raw JD,
+linked JD identity, historical parser reproduction, current scope fingerprint,
+and explicit reconfirmation remain required. Focused classifier tests cover
+the registered migration, unsupported extraction pair, unchanged scoring-only
+scope, and changed raw JD.
+
 The normal fitting entry point resolves the selected generation and invokes the
 shared Phase 8 lifecycle. Receipt reuse requires current application, generation,
 snapshot, scoring policy and document identity. A verification failure preserves
@@ -550,3 +598,94 @@ Both `ubuntu-latest` (`4,761` tests, `1111.989s`, `skipped=5`) and `windows-late
 | `tests.test_document_grounded_analysis.FinalDocumentTests.test_fitted_approval_requires_current_uniqueness_for_same_bytes_and_legacy_profile` | Test overwrote `path` with `[second, BULLET]` (2 bullets) and `[BULLET, BULLET]` while `tailored_projects_used` still held 1 bullet; `audit_fit()` now propagates `expected_projects` and correctly returned `incomplete_project_readback`. | Updated `state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"]` to match each written DOCX (keeping `audit_fit` fail-closed). | Passed in `.validation-work/b254-rc2-targeted.log` |
 | `tests.test_full_pool_guard_b231a1.FullPoolOptimizedPolicyTests.test_screens_dynamic_pools_and_deduplicates_only_equivalent_skill_names` (`count=71,131,256,500,641`) | Filtered `line["category"] in {"Tools", "Cloud & DevOps"}` instead of `"Tools & Platforms"`. | Updated category filter to `== "Tools & Platforms"`. | Passed in `.validation-work/b254-rc2-targeted.log` |
 | `tests.test_phase9f_tailoring_execution_streamlit.Phase9FTailoringExecutionStreamlitTests.test_fresh_full_uses_normal_generations_without_session_wide_settings_lock` | Mock `_fit_writer` wrote a stub DOCX with no `PROJECTS` section while claiming 1 fitted project/bullet; `audit_fit()` returned `incomplete_project_readback`, tripping Phase 8 `review_required` and `receipt_policy_is_current() == False`. | Updated mock `_fit_writer` in `tests/phase9f_tailoring_execution_streamlit_harness.py` to render the `PROJECTS` section and `draft_bullets` plus `SKILLS` matching `kwargs["tailored_projects"]`. | Passed in `.validation-work/b254-rc2-targeted.log` |
+
+## B2 actual App 163 same-Base recovery checkpoint
+
+Using a SQLite backup copy of `.validation-work/manual-admin/data/applications.db` at `.validation-work/manual-admin-b2-disposable/data/applications.db`, I exercised the real `render_phase9e_blueprint_selection()` caller, `render_transition_preview()`, registered transition classifier, and `reconfirm_existing_tailoring_base()` backend via Streamlit AppTest. The original manual-admin DB was not changed.
+
+Persisted App 163 entered stale with exact JD SHA-256 `fe532f698824aaa6f1da6d25a3adde26d5a93a7d6fcd5557c11c61cc5e1a391a`, historical scope count 10/fingerprint `88265bd205e313f05740f316cea193d21fce6862de7c50de3d5c03cdfba1aee8`, scorer ending `experience-and-test-witness-v1`, and extraction `jd-structure-inference-v1.0.3`. Its selected Base is master version `23737b22b5965943aec70968dafd530b` v6, source fingerprint `23737b22b5965943aec70968dafd530b0bd0df8ca2975cb0d2b86abb8b57cfaf`, DOCX SHA-256 `c213594678f8df44fe12a8a9939995f4bb49cd3f2cf0b9bcc5b645391e150c27`; confirmation intensity was Full. The current authenticated parser produced 32 requirements, scope fingerprint `24f45fc53eb740bedc2b4dbc1a7901d45ec43f0f6a5aa00f7429253b4c3663e6`, extraction `jd-structure-inference-v1.0.4`, and deterministic recommendation `full_regeneration`.
+
+AppTest observed the recovery action; it was disabled until the acknowledgement checkbox was checked. After explicit confirmation, the backend authenticated and retained the same Base and Full intensity, persisted a new decision and confirmation revision, and prepared the current Phase 9F execution without generation or fitting. Reloading from the disposable DB returned `status=current`, `can_generate=True`, and `full_regeneration`. Existing counts of tailored versions (3) and Phase 8 receipts (2) were unchanged. Decision history changed from 1 to 2, confirmation revisions from 0 to 1; the original decision and confirmation remain in the database. No provider call or native render occurred.
+
+The test harness warning that LiteLLM could not access its remote price map was blocked network access; no provider endpoint was called. Current UI eligibility is verified through the real Phase 9E resolver, not by clicking generation or fitting actions.
+
+### B2.1 no-execution-row App 163 replay
+
+Created `.validation-work/manual-admin-b2-noexec/data/applications.db` by SQLite backup from the preserved manual-admin reference, then deleted only App 163's `phase9f_tailoring_executions` row in that disposable copy (1 row to 0; integrity check `ok`). The production caller, preview, classifier and reconfirmation backend were exercised with Streamlit AppTest. The recovery control appeared, remained disabled before acknowledgement, became enabled after acknowledgement, and succeeded. Reload resolved App 163 as `current` and `can_generate=True`. Neither generation nor fitting was clicked. This replay confirms same-Base recovery without a Phase 9F execution row, fitted output, or current Phase 8 receipt.
+
+### B2.1b actual production Streamlit control verification
+
+Reused the already recovered no-execution disposable database at `.validation-work/manual-admin-b2-noexec/data/applications.db`; this check did not recreate or alter the fixture. The reusable Playwright verifier `.validation-work/manual-admin-b2-noexec/verify_controls.py` launched the repository's actual `app.py` from that workspace on `127.0.0.1:8592`, opened application 163, and waited for the completed `Fitting and saved results` workflow render. It did not click either generation/fitting action. The app and browser used the disposable workspace; no production database was selected or written.
+
+Actual rendered assertions (5 passed, 0 failed):
+
+- App 163 was loaded and identified in the rendered application session.
+- `Generate Projects + Skills` was present and visible, but disabled. The actual rendered Phase 9F checkbox `I understand this starts paid Projects/Skills generation for the enabled sections.` was present and unchecked. This is the expected explicit paid-generation acknowledgement gate. It was deliberately left unchecked; no provider call was initiated. An operator who intends to generate must review and check that acknowledgement before the control becomes eligible.
+- `Generate and Fit Tailored Resume DOCX` was present, visible, and enabled. No click was made. The sidebar explicitly showed `Active score: No loaded working draft or current approved résumé.` The page also reports `Historical generation unavailable: Phase 9F normal execution generation binding is missing or duplicate`; this refers to the historical generation binding. The fitting handler's normal-generation path separately requires a completed normal generation (`Load a completed normal generation before running Build and Fit.`). Therefore, the enabled fitting control is not evidence that fitting can run immediately: the expected workflow prerequisite is to complete an explicitly acknowledged Projects + Skills generation first. This check did not invoke the handler or initiate any work.
+- No browser page errors occurred, and the verifier confirmed that no generation or fit action was clicked.
+
+Reproduction command from the repository root:
+
+```powershell
+.\.venv\Scripts\python.exe -B '.validation-work/manual-admin-b2-noexec/verify_controls.py'
+```
+
+The script saves machine-readable control states and assertions to `.validation-work/manual-admin-b2-noexec/controls-verification/result.json`, rendered page text to `page-text.txt`, a page screenshot to `app163-controls.png`, individual control screenshots to `generate-projects-skills.png` and `generate-fit.png`, the acknowledgement screenshot to `paid-generation-acknowledgement.png`, and Streamlit output to `streamlit.log`. The final run completed in 112.28 seconds with `PASS`, exit code 0, five assertions passed, zero failed, and zero browser page errors. Both target controls were visible, Projects + Skills was gated by the unchecked acknowledgement, Generate & Fit was enabled, and the action-click count remained zero. Screenshot evidence is private validation output and is not part of the repository diff.
+
+This verifies rendered control state and its visible prerequisites after reload. It does not establish an uninterrupted production generation or fit, does not verify the post-acknowledgement enabled state, and does not treat the old missing/duplicate generation binding as current output. No code change was needed for this B2.1b control check; the only gating found for the first control is the deliberate operator acknowledgement, while the next workflow prerequisite for fitting is a completed normal generation.
+
+### B2.1d-A historical lifecycle fixture construction investigation
+
+#### Identity construction and authentication path
+
+- `build_transient_exact_jd_snapshot()` in `tailoring/phase9f_jd_intake.py` validates exact raw JD text, computes `raw_jd_sha256`, source-version identity, canonical JD identity, and profile fingerprint. It calls the canonical scope builder and puts the same rows in both `canonical_requirements` and `canonicalisation.requirements`; the scope fingerprint is computed from compact canonical rows with the production `fingerprint_value()` helper.
+- The extraction identity is recorded in the stable scoring snapshot as `jd_structure_inference_version`. It is not part of the persisted JD library row's raw/profile identity. `get_exact_job_description_for_application()` rebuilds the current canonical scope from the linked raw text and profile, so the same source link can legitimately resolve to a new scope after a parser migration.
+- `validate_exact_jd_snapshot()` in `tailoring/phase9f_starting_source_ranking.py` rechecks raw hash, source-version identity, IDs, scope fingerprint, and semantic fingerprint. It separately recomputes the fingerprint from `canonicalisation.requirements`. This prevents a test from changing only the top-level rows/fingerprint while leaving the embedded canonicalization snapshot behind.
+- `rank_starting_resume_sources()` and `prepare_ranking_context()` authenticate the frozen JD scope and immutable source artifacts. The ranking result contains the ranking input fingerprint and selected candidate snapshot. `confirm_phase9f_application_session()` re-creates the authoritative source scope inside its write transaction, checks that its ranking input still matches, and authenticates the selected candidate against the authoritative Base.
+- For the synthetic Base, `insert_authoritative_pdf_base()` constructs a local one-page test artifact and commits it with production `commit_prepared_global_master_resume()`. Its immutable source identity includes the Base version and normalized source fingerprint; the artifact SHA and master snapshot are verified when ranking and confirming.
+- Confirmation preparation records the selected candidate and explicit intensity. `build_exact_phase9e_decision()` constructs the Phase 9E binding from the linked exact JD and confirmed source; the manager persists the decision and active scope pointer. The section lock scope is part of the decision. Confirmation/event persistence is separate from execution creation, so a confirmed historical application can have no Phase 9F execution row.
+
+#### Why the previous fixture attempt failed
+
+Two attempted paths exposed the boundary. First, patching canonicalization while using the normal saved-JD helper made `build_saved_exact_jd_snapshot()` reject the result because its reconstructed rows no longer agreed with the saved scope. Second, narrowing top-level `canonical_requirements` after the saved snapshot existed raised `Phase9FBRankingError: The exact JD canonicalisation snapshot does not match its frozen scope.` in `validate_exact_jd_snapshot()` at `tailoring/phase9f_starting_source_ranking.py:283`; the embedded `canonicalisation.requirements` still described the prior scope. Both checks are correct. The bounded proof succeeds by constructing the complete historical snapshot once with the production transient snapshot builder under the historical parser behavior, then leaving the raw/profile library record available for current-parser reload.
+
+#### Existing fixture and migration options
+
+1. **Construct the full fixture under a pinned historical policy — recommended.** The existing Phase 9F-E test support already builds and confirms a synthetic Base. For a deterministic synthetic JD whose v1.0.3/v1.0.4 difference is localized to responsibility-subheading inference, the test fixture can temporarily supply the v1.0.3 inference behavior and version while calling the production exact-JD constructor, source-ranking code, and confirmation manager. All canonical scope fingerprints and linked decision identities are then created together. The normal current JD getter can later rebuild the same raw text as v1.0.4.
+2. **Reuse a portable historical fixture — not currently available.** The `_snapshot()` fixtures in `tests/test_v312b215c_policy_transition.py` are classifier-only objects and do not carry authenticated ranking, Base, confirmation, or decision identities. The checked-in ranking pins cover ranking identities, not a persisted application lifecycle. `tests/b213_policy_support.py` preserves historical scoring-receipt policy semantics; it does not construct a v1.0.3 JD lifecycle.
+3. **Minimal synthetic fixture through authoritative APIs — demonstrated and recommended for the permanent helper.** Persist raw text/profile with the JD library manager, construct the complete historical exact snapshot with `build_transient_exact_jd_snapshot()` under the pinned parser behavior, pass that snapshot through the existing Phase 9F-E ranking and confirmation builders, and let the current getter reparse the persisted raw text after the historical policy context ends. This uses production constructors and validators instead of assembling fingerprints or editing decision rows. A small optional fixture input on `tests/phase9f_e_test_support.py` would make this repeatable without touching production code.
+4. **Sanitize the private App 163 replay — unnecessary and less suitable.** The replay proves the real application lifecycle but contains private résumé/application details. Sanitization would also require re-authenticating every source artifact, ranking, confirmation, and decision identity. A small purpose-built synthetic JD and Base are simpler and portable.
+
+#### Bounded disposable construction proof
+
+`.validation-work/b21d_historical_fixture_probe.py` used the existing temporary SQLite fixture and authoritative production JD, ranking, Base, and confirmation APIs. Its synthetic JD has a short `Develop Applications` label followed by two action-led responsibility rows, which v1.0.4 recognizes as a responsibility subheading. Under a test-only v1.0.3 behavior pin, the production constructor creates the complete historical exact snapshot; the raw JD remains unchanged when the current parser is restored.
+
+Probe result: **PASS**. Raw JD SHA-256 was `0e934144c44bc2785fec322c63fedb2f64961974acd3186e2fe6d28c6a8fe97b`; historical/current canonical counts were 4/3 with distinct production scope fingerprints. A real synthetic Base was selected and confirmed, the persisted decision had section scope, the stored JD hash matched the rebuilt current JD hash, and both generation and Phase 9F execution counts were zero. This establishes the fixture-construction route through the existing authentication boundaries; it does not execute the Streamlit recovery caller or reconfirmation backend.
+
+#### Remaining fixture details and test diff audit
+
+The minimum permanent fixture should keep the parser pin scoped to fixture creation only, use a synthetic JD/Base, assert that the history retains the v1.0.3 scope and confirmation, then clear the pin before resolving the persisted application under v1.0.4. It should verify the exact text hash, changed scope fingerprint, unchanged source/Base fingerprint, and zero execution rows before invoking any lifecycle UI. Do not use the registered extraction migration to waive any identity check.
+
+The current `git diff -- tests/test_b229e_same_base_reconfirmation.py` is **56 added lines** (plus two imports), not the 124-line failed integration attempt. Those lines are the existing `StaleReuseUnchangedCallerTests.test_stale_reuse_unchanged_without_execution_reaches_guarded_recovery` regression for the B2.29e caller-gate correction. The failed integrated test was removed; no lifecycle integration test remains in that diff. This caller test intentionally stubs the transition preview to prove production caller routing, and is not lifecycle authentication coverage.
+
+No lifecycle regression was attempted in this milestone. The earlier focused checkpoint remains: `.venv/Scripts/python.exe -B -m unittest tests.test_b229e_same_base_reconfirmation tests.test_v312b215c_policy_transition.PureTransitionTests` — **18 tests passed** in 20.516 seconds under Python 3.14 (repository support target: Python 3.13). The construction probe logged a blocked LiteLLM price-map fetch warning; it made no provider call. No production database was written, and no browser campaign, fitting/render, broad suite, commit, or push was run.
+
+### B2.1d-B permanent integrated lifecycle regression
+
+**Regression mapping:** `tests.test_b21d_integrated_lifecycle_regression.IntegratedHistoricalExtractionRecoveryTests.test_registered_extraction_recovery_through_phase9e_ui` now joins the two B2.29e recovery protections in one portable lifecycle test. It uses the real currentness resolver, real `render_phase9e_blueprint_selection()` caller and Streamlit AppTest controls, real `render_transition_preview()`, registered `classify_transition()`, `reconfirm_existing_tailoring_base()` backend, and fresh Phase 9E/Phase 9F reads. No tested routing, classifier, authentication, reconfirmation, or currentness function is mocked.
+
+**Fixture construction contract:** The test creates an isolated temporary SQLite application through `Phase9FTailoringExecutionTests` and existing Phase 9F-E support. It saves the exact synthetic JD text/profile through `jd_library_manager`, uses the production `build_transient_exact_jd_snapshot()` constructor and existing ranking/confirmation builders, and selects an authenticated synthetic global-blueprint Base. The historical text contains the `Develop Applications` heading and two responsibility rows, yielding four canonical rows under v1.0.3 and three under v1.0.4. The extraction-version and responsibility-subheading behavior pins are active only around `_session()` fixture construction; their patch context exits before any reload, resolver, UI, classifier, or recovery call. No canonical row, scope fingerprint, decision identity, or confirmation row is manually edited. The test asserts identical raw text/hash and JD identity, changed canonical fingerprint, historical Full confirmation, active stale binding, and zero Phase 9F execution rows and generations before recovery.
+
+Opening Phase 9E renders the real recovery preview with generation blocked. The registered extraction transition accepts the 4-to-3 scope change. The acknowledgement control is initially unchecked and the reconfirm action is disabled; after explicit acknowledgement the backend authenticates and preserves the same selected source fingerprint and Full intensity. Reloaded Phase 9E is current with `can_generate=True`, and Phase 9F execution preparation is present. The original decision and confirmation remain queryable. Generation, fitting, and Phase 8 verification are not started.
+
+**Independent defect sensitivity:** The caller fault simulation evaluates the former execution-state predicate against a no-state decision shape, which deterministically suppresses the recovery route; the integrated case independently confirms the real application has no execution row and the actual caller renders its recovery control. The classifier fault simulation suppresses recognition of the v1.0.3-to-v1.0.4 extraction transition while retaining the authenticated changed scope; classification fails closed with “The scoring or JD extraction transition is not registered.” This demonstrates that the scope migration registration is required for the combined recovery. Neither simulation modifies production source or weakens an assertion.
+
+**Focused validation:** Final combined command, using the repository virtual environment on Windows/Python 3.14:
+
+```powershell
+.venv/Scripts/python.exe -B -m unittest tests.test_b21d_integrated_lifecycle_regression tests.test_b229e_same_base_reconfirmation tests.test_v312b215c_policy_transition.PureTransitionTests
+```
+
+Result: **19 tests passed, 0 failures, 0 errors, 0 skips** in **27.900 seconds** (one integrated regression, six existing B2.29e same-Base reconfirmation tests, and twelve relevant policy transition classifier tests). No provider endpoint was called and no production database was written. The test uses a temporary synthetic Base/JD and controlled Streamlit AppTest; it does not claim native rendering or a production-browser campaign. The checked-in permanent regression is CI-portable and requires no private application fixture.
+
+**Checkpoint limitations:** The integrated lifecycle uses an authenticated synthetic historical fixture. A missing execution database row and missing embedded Phase 9F-D handoff state are distinct conditions; the separate `StaleReuseUnchangedCallerTests` regression protects the original missing-state routing defect. Production generation and fitting were not executed. Python 3.13 cross-platform CI remains to be confirmed. Fitting button and handler eligibility consistency remains a separate pending defect.

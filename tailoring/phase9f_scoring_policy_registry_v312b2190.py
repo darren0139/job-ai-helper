@@ -41,6 +41,16 @@ POLICY_ONLY_EDGES = frozenset({
 })
 JD_SCOPE_EDGES = frozenset({(B229A0, B229A1)})
 
+# B2.54f corrected JD section inference and can legitimately change canonical
+# requirement scope while the exact saved JD text remains unchanged. Keep this
+# migration separately registered from scoring-only edges so unrelated parser
+# changes cannot silently acquire scope-migration semantics.
+B254F_JD_STRUCTURE_PREVIOUS = "jd-structure-inference-v1.0.3"
+B254F_JD_STRUCTURE_CURRENT = "jd-structure-inference-v1.0.4"
+JD_EXTRACTION_SCOPE_EDGES = frozenset({
+    (B254F_JD_STRUCTURE_PREVIOUS, B254F_JD_STRUCTURE_CURRENT),
+})
+
 def policy_path(old, new):
     if not isinstance(old,str) or not isinstance(new,str) or old == new:
         return None
@@ -59,6 +69,10 @@ def policy_path(old, new):
 
 def changes_jd_scope(path):
     return bool(path and any(edge in JD_SCOPE_EDGES for edge in zip(path, path[1:])))
+
+
+def changes_jd_extraction_scope(previous_version, current_version):
+    return (previous_version, current_version) in JD_EXTRACTION_SCOPE_EDGES
 
 
 def needs_exact_recheck(decision, active):
