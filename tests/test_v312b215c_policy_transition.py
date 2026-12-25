@@ -167,23 +167,28 @@ class PureTransitionTests(unittest.TestCase):
         )
         from analysis_stability.stable_evidence_scoring import canonicalise_requirements
         from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
-        bundle = json.loads(Path('.private-replay/b254e/app163-ui-r1-review/app163-debug-bundle.json').read_text(encoding='utf-8'))
-        report = bundle['analysis_report']
-        raw = report['raw_jd_text']
-        rows = report['stable_analysis']['canonical_requirements']
-        current_rows = canonicalise_requirements(report['jd_profile'], raw)['requirements']
+        raw = 'Requirements\nBuild software\nAdditional information\nSynthetic organization values'
+        rows = [_row('historical-a', 'Build software'), _row('historical-b', 'Company values')]
+        current_rows = [_row('current-a', 'Build software')]
         old = _snapshot(rows, raw)
         new = _snapshot(current_rows, raw)
-        old['jd_profile'] = new['jd_profile'] = copy.deepcopy(report['jd_profile'])
+        old['jd_profile'] = new['jd_profile'] = {'company': 'Synthetic'}
         new['canonical_requirement_fingerprint'] = canonical_requirement_scope_fingerprint(current_rows)
         decision = _decision(old)
         decision['comparison']['stable_analysis_snapshot'].update(
             scoring_version=DEFAULT_NATIVE_SCORER,
             jd_structure_inference_version=B254F_JD_STRUCTURE_PREVIOUS,
         )
-        result = transition.classify_transition(
-            decision=decision, current_jd=new, active_scorer=DEFAULT_NATIVE_SCORER,
-        )
+        with patch('analysis_stability.stable_evidence_scoring.canonicalise_requirements',
+                   return_value={'requirements': current_rows}) as parser:
+            result = transition.classify_transition(
+                decision=decision, current_jd=new, active_scorer=DEFAULT_NATIVE_SCORER,
+            )
+        parser.assert_called_once()
+        self.assertEqual(old['raw_jd_sha256'], new['raw_jd_sha256'])
+        self.assertEqual(old['source_application_link'], new['source_application_link'])
+        self.assertEqual(result['previous_count'], 2)
+        self.assertEqual(result['current_count'], 1)
         self.assertEqual(result['old_scorer'], result['new_scorer'])
         self.assertEqual(result['jd_extraction_transition'], {
             'from': B254F_JD_STRUCTURE_PREVIOUS, 'to': B254F_JD_STRUCTURE_CURRENT,

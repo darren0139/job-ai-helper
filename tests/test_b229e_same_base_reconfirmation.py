@@ -82,6 +82,9 @@ class StaleReuseUnchangedCallerTests(TestCase):
             def caption(*args, **kwargs): pass
 
             @staticmethod
+            def warning(*args, **kwargs): pass
+
+            @staticmethod
             def expander(*args, **kwargs): return nullcontext()
 
         fake_st = FakeStreamlit()

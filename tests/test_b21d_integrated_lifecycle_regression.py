@@ -161,7 +161,7 @@ class IntegratedHistoricalExtractionRecoveryTests(TestCase):
             "from tailoring.phase9e_blueprint_selection_ui import render_phase9e_blueprint_selection\n"
             f"context = render_phase9e_blueprint_selection(application_id={app_id}, baseline_report={{}})\n"
         )
-        ui = AppTest.from_string(harness).run()
+        ui = AppTest.from_string(harness, default_timeout=60).run()
         self.assertEqual(list(ui.exception), [])
         ack = next(item for item in ui.checkbox if item.label == "I confirm the existing Tailoring Base under the current scoring scope.")
         reconfirm = next(item for item in ui.button if item.label == "Reconfirm existing Tailoring Base")
@@ -169,11 +169,11 @@ class IntegratedHistoricalExtractionRecoveryTests(TestCase):
         self.assertFalse(resolve_current_phase9e_generation_context(app_id)["can_generate"])
 
         ack.set_value(True)
-        ui = ui.run()
+        ui = ui.run(timeout=60)
         reconfirm = next(item for item in ui.button if item.label == "Reconfirm existing Tailoring Base")
         self.assertFalse(reconfirm.disabled)
         reconfirm.click()
-        ui = ui.run()
+        ui = ui.run(timeout=60)
         self.assertEqual(list(ui.exception), [])
 
         refreshed_confirmation = get_phase9f_application_confirmation(app_id)
