@@ -8,7 +8,7 @@
 | `B2.54f` (policy transition & explainability) | **Bounded component accepted** | `P3C2D4` (`+interpersonal-evidence-v2`) registered; historical `v1` receipts stay non-current; `jd-structure-inference-v1.0.4` & `AppTest` `JD_HASH` repaired; standalone populated/stale/unavailable Streamlit UI verified. |
 | `B2.54e-R1` (exact-document validation) | **Bounded component accepted** | Tabless bold project headings recognized; `incomplete_project_readback` fail-closed; `acceptance_eligible` requires `uniqueness.status == "checked"`; header tool dedupe & compound alias dedupe (`Git/GitHub` + `GitHub`) verified. |
 | `B2.54d-R1` (five standardized Skills categories) | **Bounded component accepted** | `resume-technology-display-v4-five-categories`, `phase6b1-skill-ranking-v6-five-categories`, ad-hoc `Languages & Frontend` merge removed. |
-| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (R3d bounded correction, focused tests passed)** | `_choose_layout_aware_reduction()` now integrates shared `B2.43` `audit()` / `regression()` across a bounded coarse branch set, exact boundary, and local candidates; source-template spacing and existing space reinvestment remain. App 163 campaign and App 162 saved-record evidence remain historical. See the R3d defect record below. |
+| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (R3d focused integration and bounded App 163 native replay passed)** | `_choose_layout_aware_reduction()` compares bounded coarse branches and exact-boundary alternatives through shared B2.43 assessments; App 163 current-policy native replay reached one page with exact readback. CI recheck and App 26 automatic Phase 8 browser acceptance are pending. See the R3d defect and CI stabilization records below. |
 | Integrated acceptance (`app.py` route, `b247a` benchmark, App 26) | **Pending** | Production `app.py` Generate & Fit route replay and current-policy App 26 native acceptance remain pending. The exact Keith reference DB and fitted DOCX were recovered; its paired historical PDF is missing and its saved Phase 8 receipt is not current. |
 
 ## Scope
@@ -31,7 +31,7 @@ pool is available. The exact restored document must pass the uniqueness audit.
 
 **Area:** Phase 6C one-page fitting; coarse and exact-boundary reduction search
 
-**State:** Corrected in the R3d review checkpoint; focused integration validation is in progress. Native current-policy acceptance remains pending.
+**State:** Corrected in the R3d review checkpoint; focused integration and bounded App 163 native replay passed. App 26 production UI acceptance is blocked at the saved Phase 9E/Phase 9F source-binding gate; the corrected CI run remains pending.
 
 ### Symptoms and affected applications
 
@@ -165,6 +165,119 @@ is saved-record exact readback. Current-policy native reconstruction and
 uninterrupted production Generate & Fit acceptance remain pending. No paid
 provider calls or production database writes are part of this correction.
 Locked sections and historical artifacts retain their existing protection.
+
+### Bounded native replay checkpoint
+
+The current-policy controlled native replay used the authenticated App 163
+selected Base DOCX (SHA-256
+`c213594678f8df44fe12a8a9939995f4bb49cd3f2cf0b9bcc5b645391e150c27`), the
+frozen JD, the existing source template/layout, and its 71-item authenticated
+eligible Skills pool. It began with five projects and 13 achievements; the
+initial native render was two pages. Coarse reduction, exact boundary, and
+local refinement rendered 14, 3, and 8 candidates respectively. The shared
+quality tournament assessed 23 candidates, found 21 feasible one-page states,
+and selected with authoritative context. The total render budget remained 96;
+22 render states were used, five layout cache hits were recorded, and the
+budget was not exhausted.
+
+The selected DOCX rendered to one page, read back exactly, and passed the
+complete uniqueness check (five projects, eleven achievements). The distinct
+Job AI Helper achievement documenting automated regression/audit tooling and
+GitHub Actions CI remained. The reduction removed a different comparison
+achievement and the one-page check rejected a 12-achievement restoration
+candidate. This is a bounded native reconstruction using recovered
+authenticated content, not uninterrupted production-browser acceptance.
+Detailed artifacts are in `.validation-work/r3d-native/app163-reduction/`.
+
+### Score compatibility finding for App 163
+
+The saved historical score of 34 (Required/Core 28, Evidence 87) and current
+score of 19 (Required/Core 13, Evidence 76) were recomputed against the same
+historical final DOCX and exact frozen JD. They use different policy contexts:
+the historical receipt has JD structure inference v1.0.3, ten eligible
+canonical requirements, and the prior interpersonal-evidence policy; current
+analysis has v1.0.4, 32 canonical rows (31 eligible after one future-training
+outcome is excluded), and interpersonal-evidence v2. The 0.9 Required/Core and
+0.1 Evidence score weights are unchanged. Current canonicalization and
+eligibility account for the larger denominator; interpersonal-evidence v2
+also changes one prior direct interpersonal match to transferable. These
+scores are not a same-policy before/after comparison and do not establish an
+R3d fitting regression. Historical receipts remain historical and are not
+silently upgraded.
+
+### App 26 PostgreSQL admission finding
+
+The recovered historical App 26 fitter invocation had `page_density_mode` set
+to `none`, Skills locked, and project locks enabled. In the fitting code,
+adaptive restoration and deferred-skill admission require the adaptive
+selection metadata, unlocked Skills, compaction permission, and a non-null
+density target. The saved caller snapshot included PostgreSQL in an
+authenticated deferred candidate pool but lacked current `adaptive_fit_selection`
+metadata; the historical density mode also disabled the restoration path. The
+historical invocation therefore did not render PostgreSQL as a restoration
+candidate. This is a confirmed explanation of that saved run, not evidence
+that current-policy restoration rejected PostgreSQL. The current-policy
+disposable UI replay is pending; no forced PostgreSQL selection is used.
+
+## CI stabilization record — frozen selected Base single-read contract
+
+**Related checkpoint:** B2.54e-R3d, discovery checkpoint `4886f11`.
+
+**Finding:** The R3d push CI failure in
+`tests.test_phase9f_frozen_source_smoke` was a stale test assertion, not a
+failure to authenticate or retain the selected Base DOCX. The test expected
+exactly one call to `parse.read_resume_docx`, but the production path used the
+same exact source DOCX twice: once while the normal fitting path built its
+frozen B2.43 quality context, and once while automatic Phase 8 independently
+prepared its frozen starting context. Both parsed files were 35,589 bytes and
+matched the authenticated selected Base SHA-256; both temporary directories
+were removed after verification. The quality-context parse was added in R3c
+(`4886f11`); the Phase 8 parse and the one-call test assertion predated it.
+
+**Correction:** The normal-fit call now carries its authenticated starting
+document report and source contract in memory to the automatic Phase 8 wrapper.
+Reuse requires the same raw JD and, when a selected-Base contract exists, the
+current contract version/mode, selected Base artifact SHA, document-analysis
+fingerprint, and resume-text SHA. Phase 8 still prepares and validates current
+execution state and persists its ordinary exact-document receipt. Incompatible
+context falls back to the existing parse/verification path. The handoff is
+removed before returning the public normal-fit result and is not persisted.
+This reuses the existing document analysis; it adds no parallel quality
+assessment or cache identity.
+
+The focused smoke test now checks the authenticated source bytes against the
+parsed temporary DOCX bytes and checks temporary cleanup. It therefore protects
+the evidence contract while permitting compatible in-memory reuse. The
+existing Phase 8 lifecycle tests continue to protect currentness, automatic
+invocation, recovery reporting, and receipt persistence.
+
+**Validation at this checkpoint:** the single frozen-source test passed; the
+focused integration command covering frozen source, automatic Phase 8, normal
+fitting, Streamlit fitting, fitting input snapshots, R3d quality reduction,
+and bounded fitting passed 93 tests. The CI run for the prior pushed commit
+failed one Windows and one Ubuntu assertion. The corrected commit's CI result
+is not yet known. This fix is a bounded analysis reuse correction; it does not
+change fitting scores or search policy.
+
+## Remaining R3d acceptance boundaries
+
+The recovered App 162 five-project/eleven-achievement saved payload remains
+covered by focused reconstruction tests, not a current-policy native replay.
+The App 26 Playwright attempt launched `app.py` against a separate writable
+copy of the Keith DB, confirmed the Keith profile and App #26, and loaded the
+saved report. The app displayed that the approved legacy résumé remained
+current, with no current active Tailoring Base binding, and instructed the
+operator to review scope changes and select **Reconfirm existing Tailoring
+Base** before fitting. The production Generate & Fit button was not rendered;
+the harness did not call it and did not click any Phase 8 verification button.
+This is a genuine application-state gate, not a browser startup failure. The
+minimum next action is an operator review and confirmation of the existing
+Tailoring Base in the disposable Keith environment, after which the bounded
+browser acceptance can be retried. The recovered historical PDF remains
+missing, so paired historical DOCX/PDF verification is unavailable. The App
+163 replay above is a bounded native reconstruction, not an uninterrupted
+production Generate & Fit browser acceptance. No provider call or production
+database write occurred.
 
 The normal fitting entry point resolves the selected generation and invokes the
 shared Phase 8 lifecycle. Receipt reuse requires current application, generation,

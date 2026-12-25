@@ -4370,6 +4370,7 @@ def _run_phase9f_normal_fit(
         quality_resume_profile = None
         quality_analysis = None
         frozen_quality_report = None
+        frozen_quality_contract = None
         if not target_settings.get("jd_rephrase_preview"):
             frozen_quality_report = _prepare_frozen_phase8_context(execution)[
                 "baseline_report"
@@ -4381,7 +4382,7 @@ def _run_phase9f_normal_fit(
                     build_frozen_selected_base_document_report,
                 )
 
-                frozen_quality_report, _ = build_frozen_selected_base_document_report(
+                frozen_quality_report, frozen_quality_contract = build_frozen_selected_base_document_report(
                     baseline_report=frozen_quality_report,
                     jd_text=str(frozen_quality_report.get("raw_jd_text") or ""),
                     source_artifact=artifact,
@@ -5122,6 +5123,9 @@ def _run_phase9f_normal_fit(
                 "cache_status": "compatible_verified_draft_retained",
                 "new_draft_generation_id": saved["generation_id"],
                 "attempted_fit_result": deepcopy(fit_result),
+                "_phase8_starting_context": _phase8_starting_context(
+                    frozen_quality_report, frozen_quality_contract,
+                ),
             }
     return {
         "execution": execution,
@@ -5129,6 +5133,25 @@ def _run_phase9f_normal_fit(
         "fit_result": fit_result,
         "attempted_fit_result": fit_result,
         "cache_status": "normal_fit_completed",
+        "_phase8_starting_context": _phase8_starting_context(
+            frozen_quality_report, frozen_quality_contract,
+        ),
+    }
+
+
+def _phase8_starting_context(baseline_report, source_contract):
+    """Carry the already authenticated starting analysis to automatic Phase 8.
+
+    This context stays in memory between the normal fit and its Phase 8 wrapper;
+    it is not added to persisted generation or receipt state.
+    """
+    if not isinstance(baseline_report, dict):
+        return None
+    if not (baseline_report.get("meta") or {}).get("document_analysis"):
+        return None
+    return {
+        "baseline_report": deepcopy(baseline_report),
+        "source_contract": deepcopy(source_contract),
     }
 
 
@@ -5160,6 +5183,10 @@ def run_phase9f_normal_fit(
         cancel_requested=cancel_requested,
         bypass_evidence_cache=bypass_evidence_cache,
     )
+    starting_document_context = (
+        result.pop("_phase8_starting_context", None)
+        if isinstance(result, dict) else None
+    )
     generation = result.get("generation") if isinstance(result, dict) else None
     fit = (generation or {}).get("fit_result") if isinstance(generation, dict) else None
     if not isinstance(generation, dict) or not isinstance(fit, dict) or fit.get("fit_one_page") is not True:
@@ -5171,6 +5198,7 @@ def run_phase9f_normal_fit(
             application_id=int(application_id),
             generation_id=selected_id,
             actor_label=actor_label,
+            starting_document_context=starting_document_context,
         )
         verification = phase8.get("verification") or {}
         if phase8.get("cache_status") == "phase8_retry_required":
@@ -6087,6 +6115,7 @@ def run_or_reuse_phase9f_normal_generation_phase8(
     application_id: int,
     generation_id: str,
     actor_label: str = "Local user",
+    starting_document_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run Phase 8 on the exact fitted normal generation before approval."""
     execution = get_phase9f_tailoring_execution(int(application_id))
@@ -6130,6 +6159,41 @@ def run_or_reuse_phase9f_normal_generation_phase8(
         prepared = _prepare_frozen_phase8_context(execution)
         source_contract = selected_source = None
         baseline_for_verification = prepared["baseline_report"]
+        candidate_context = starting_document_context if isinstance(starting_document_context, dict) else {}
+        candidate_baseline = candidate_context.get("baseline_report")
+        candidate_contract = candidate_context.get("source_contract")
+        candidate_analysis = (
+            (candidate_baseline.get("meta") or {}).get("document_analysis")
+            if isinstance(candidate_baseline, dict) else None
+        )
+        prepared_jd = str(baseline_for_verification.get("raw_jd_text") or "")
+        if (
+            isinstance(candidate_baseline, dict)
+            and isinstance(candidate_analysis, dict)
+            and prepared_jd
+            and str(candidate_baseline.get("raw_jd_text") or "") == prepared_jd
+        ):
+            context_is_compatible = candidate_contract is None
+            if isinstance(candidate_contract, dict):
+                frozen_identity = execution.get("source_artifact") or {}
+                context_is_compatible = (
+                    candidate_contract.get("version") == "phase9f-v364-selected-base-source-docx-v1"
+                    and candidate_contract.get("mode") == "selected_base_docx_only"
+                    and candidate_contract.get("selected_base_docx_sha256") == frozen_identity.get("sha256")
+                    and candidate_contract.get("selected_base_document_analysis_fingerprint")
+                    == candidate_analysis.get("fingerprint")
+                    and candidate_contract.get("selected_base_resume_text_sha256")
+                    == candidate_analysis.get("resume_text_sha256")
+                )
+            if context_is_compatible:
+                baseline_for_verification = deepcopy(candidate_baseline)
+                source_contract = deepcopy(candidate_contract)
+                if source_contract is not None:
+                    selected_source = _resolve_prepared_source_artifact(
+                        decision=prepared["decision"],
+                        confirmation=prepared["confirmation"],
+                        expected_identity=execution.get("source_artifact") or {},
+                    )
     if not receipt_is_current and not (baseline_for_verification.get('meta') or {}).get('document_analysis'):
         # Handoff sessions have an immutable selected-source DOCX, but no
         # independently uploaded Initial DOCX. Never turn that missing Initial
