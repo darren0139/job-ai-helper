@@ -45,7 +45,7 @@ class UnifiedTests(unittest.TestCase):
         self.assertFalse(redundant_skill("Lua",project([LEAD]),SCOPE,{**row,"b243_jd_relevance":2}))
         self.assertTrue(redundant_skill("Lua",project([LEAD]),SCOPE,{**row,"b243_jd_relevance":0}))
         self.assertGreater(initial_skill_order({"skill":"React","b243_jd_relevance":7}),initial_skill_order(row))
-        self.assertLess(quality(project([LEAD]),skills(["Python"]),SCOPE),quality(project([LEAD]),skills(["Python","Lua","ImGui"]),SCOPE))
+        self.assertEqual(quality(project([LEAD]),skills(["Python"]),SCOPE),quality(project([LEAD]),skills(["Python","Lua","ImGui"]),SCOPE))
     def test_general_project_representative(self):
         title="Inventory Tracking Portal"
         core="Built an inventory tracking portal for managing stock and item requests."

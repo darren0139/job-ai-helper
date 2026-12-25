@@ -5,14 +5,17 @@ from tailoring.stable_tailoring_ranking import (
 from tailoring.technology_database_evidence_v312b219b import DB
 from taxonomy_discovery.technology_registry import get_default_registry, normalise
 
-VERSION = "resume-technology-display-v5-compact-programming"
+VERSION = "resume-technology-display-v6-four-primary-optional-technical"
 DISPLAY_CATEGORIES = (
     "Programming",
     "Frameworks & Libraries",
     "Databases & Data",
     "Tools & Platforms",
+)
+OPTIONAL_DISPLAY_CATEGORIES = (
     "Technical Skills",
 )
+ALL_DISPLAY_CATEGORIES = (*DISPLAY_CATEGORIES, *OPTIONAL_DISPLAY_CATEGORIES)
 _LEGACY_CATEGORY_MAP = {
     "programming": "Programming",
     "programming languages": "Programming",
@@ -168,12 +171,13 @@ def _compound_parts(label: str) -> list[str]:
     return [part.strip() for part in label.split("/") if part.strip()]
 
 
-def skill_lines(lines):
+def skill_lines(lines, *, authenticated_tool_keys=None):
     entries = _registry_entries()
+    authenticated_tool_keys = authenticated_tool_keys or set()
     groups = [(str(row.get("category") or "").strip(),
                [str(item).strip() for item in row.get("items") or [] if str(item).strip()])
               for row in lines if isinstance(row, dict)]
-    categories = {category: [] for category in DISPLAY_CATEGORIES}
+    categories = {category: [] for category in ALL_DISPLAY_CATEGORIES}
     identities = {_identity(item, entries) for _, items in groups for item in items}
     has_kubernetes = _identity("Kubernetes", entries) in identities
     selected = set()
@@ -197,15 +201,34 @@ def skill_lines(lines):
                 compound_selected.add(_identity(part, entries))
             category = intrinsic_category(label, entries=entries)
             if category is None:
-                category = _LEGACY_CATEGORY_MAP.get(original_category.strip().casefold(), "Technical Skills")
+                legacy = _LEGACY_CATEGORY_MAP.get(original_category.strip().casefold(), "Technical Skills")
+                # An unclassified label must not be promoted into Tools &
+                # Platforms by a legacy category label. Keep it under the
+                # optional technical category until its technology identity
+                # is authenticated by the display registry.
+                category = ("Tools & Platforms" if key in authenticated_tool_keys else "Technical Skills") \
+                    if legacy == "Tools & Platforms" else legacy
             categories[category].append(_display_label(label))
-    return [{"category": category, "items": categories[category]} for category in DISPLAY_CATEGORIES if categories[category]]
+    return [{"category": category, "items": categories[category]} for category in ALL_DISPLAY_CATEGORIES if categories[category]]
 
 
 def skills_payload(payload):
     if not payload or "skill_lines" not in payload:
         return payload
-    return {**payload, "skill_lines": skill_lines(payload["skill_lines"])}
+    authenticated_tools = set()
+    for row in payload.get("deterministic_skill_ranking", []) or []:
+        if not isinstance(row, dict):
+            continue
+        sources = {str(value).casefold() for value in row.get("skill_sources", []) or []}
+        provenance = row.get("source_provenance") or []
+        if any(source.endswith(".tool") or source == "resume.tools" for source in sources) or any(
+            isinstance(item, dict) and str(item.get("source_field") or "").casefold() == "tools"
+            for item in provenance
+        ):
+            authenticated_tools.add(_identity(str(row.get("skill") or ""), _registry_entries()))
+    return {**payload, "skill_lines": skill_lines(
+        payload["skill_lines"], authenticated_tool_keys=authenticated_tools
+    )}
 
 
 def audit_docx_display(path, fit, *, expected_sha256):
@@ -350,9 +373,9 @@ def audit_docx_display(path, fit, *, expected_sha256):
             "alias_representative": fallback_alias, "decision": reason,
             "saved_reason": row.get("reason"),
         })
-    expected_order = [cat for cat in DISPLAY_CATEGORIES if cat in rendered_categories]
+    expected_order = [cat for cat in ALL_DISPLAY_CATEGORIES if cat in rendered_categories]
     category_order_valid = (
-        all(cat in DISPLAY_CATEGORIES for cat in rendered_categories)
+        all(cat in ALL_DISPLAY_CATEGORIES for cat in rendered_categories)
         and rendered_categories == expected_order
     )
     return {"version": VERSION, "document_sha256": expected_sha256,

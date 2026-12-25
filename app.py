@@ -10306,15 +10306,15 @@ elif page == "Profile & Evidence":
         )
 
         skills_text = st.text_input(
-            "Supported skills, comma-separated",
+            "Supported capabilities, comma-separated",
             placeholder="Example: Python, Streamlit, RAG, prompt engineering",
-            help="Capabilities and skills you can support with this evidence. They can inform the Skills section.",
+            help="Supported capabilities map this evidence to internal taxonomy and JD scoring. They do not automatically appear in résumé Skills.",
         )
 
         tools_text = st.text_input(
-            "Tools/technologies, comma-separated",
+            "Tools / technologies used, comma-separated",
             placeholder="Example: OpenAI API, SQLite, ChromaDB",
-            help="Technologies you used. The optional header field selects the names displayed in the project header.",
+            help="Record concrete technologies used in this evidence. Authenticated technologies can be considered for résumé Skills; the optional header field controls project-header display.",
         )
 
         impact = st.text_area(
@@ -10661,17 +10661,17 @@ elif page == "Profile & Evidence":
                             )
 
                         edited_skills = st.text_input(
-                            "Supported skills, comma-separated",
+                            "Supported capabilities, comma-separated",
                             value=", ".join(item.get("skills", [])),
                             key=f"edit_skills_{item['id']}",
-                            help="Capabilities and skills supported by this evidence, including skills useful in the Skills section.",
+                            help="Supported capabilities map this evidence to internal taxonomy and JD scoring. They do not automatically appear in résumé Skills.",
                         )
 
                         edited_tools = st.text_input(
-                            "Tools/technologies, comma-separated",
+                            "Tools / technologies used, comma-separated",
                             value=", ".join(item.get("tools", [])),
                             key=f"edit_tools_{item['id']}",
-                            help="Technologies you used. The header field controls the compact project display.",
+                            help="Record concrete technologies used in this evidence. Authenticated technologies can be considered for résumé Skills; the header field controls project display.",
                         )
 
                         edited_impact = st.text_area(

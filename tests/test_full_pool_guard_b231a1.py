@@ -104,7 +104,7 @@ class FullPoolOptimizedPolicyTests(unittest.TestCase):
                 names = labels + [f"Skill {i}" for i in range(count - len(labels))]
                 pool = [{"skill": label, "category": "Tools", "resume_support": True,
                          "selection_relevance_band": 2 if label in labels else 1,
-                         "evidence_strength": 5} for label in names]
+                         "evidence_strength": 5, "skill_sources": ["evidence_library.tool"]} for label in names]
                 skills = {"skill_lines": [{"category": "Tools", "items": list(labels[:-1])}],
                           "deterministic_skill_ranking": pool}
                 chosen = apply_adaptive_skill_selection(skills, mode="full_pool_optimized")

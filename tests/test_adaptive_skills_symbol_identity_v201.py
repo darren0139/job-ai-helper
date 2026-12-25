@@ -87,7 +87,10 @@ class AdaptiveSkillsSymbolIdentityV201Tests(unittest.TestCase):
     def test_manual_unknown_skill_still_rejected(self):
         with self.assertRaisesRegex(ValueError, "not in the saved supported pool"):
             apply_adaptive_skill_selection(_skills(), mode="manual", selected_keys=["cuda"])
-        self.assertEqual(apply_adaptive_skill_selection(_skills(), mode="legacy"), _skills())
+        legacy = apply_adaptive_skill_selection(_skills(), mode="legacy")
+        self.assertEqual(legacy["skill_lines"], _skills()["skill_lines"])
+        self.assertEqual(legacy["deterministic_skill_ranking"], _skills()["deterministic_skill_ranking"])
+        self.assertEqual(legacy["visible_skill_admission_policy_version"], "technology-first-visible-skills-v1")
 
     def test_realistic_72_candidate_pool(self):
         saved = _skills()

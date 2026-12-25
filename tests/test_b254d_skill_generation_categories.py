@@ -160,16 +160,26 @@ class SkillGenerationCategoryTests(unittest.TestCase):
         )
         self.assertEqual(skills_payload(result), result)
 
+        generic_tools = skills_payload({"skill_lines": [
+            {"category": "Tools", "items": ["audio systems"]},
+        ]})
+        self.assertEqual(generic_tools["skill_lines"], [
+            {"category": "Technical Skills", "items": ["audio systems"]},
+        ])
+
         labels = [item for line in result["skill_lines"] for item in line["items"]]
         self.assertEqual(len(labels), len(set(labels)))
         self.assertTrue({"C", "C++", "C#", "GitHub", "GitHub Actions"}.issubset(labels))
 
-    def test_five_category_taxonomy_examples_omits_empty_and_flags_unknown(self) -> None:
+    def test_four_primary_categories_optional_technical_and_display_readback(self) -> None:
         from hashlib import sha256
         from pathlib import Path
         from tempfile import TemporaryDirectory
         from docx import Document
-        from tailoring.technology_display import DISPLAY_CATEGORIES, audit_docx_display, intrinsic_category
+        from tailoring.technology_display import (
+            ALL_DISPLAY_CATEGORIES, DISPLAY_CATEGORIES, OPTIONAL_DISPLAY_CATEGORIES,
+            audit_docx_display, intrinsic_category,
+        )
 
         self.assertEqual(
             DISPLAY_CATEGORIES,
@@ -178,9 +188,10 @@ class SkillGenerationCategoryTests(unittest.TestCase):
                 "Frameworks & Libraries",
                 "Databases & Data",
                 "Tools & Platforms",
-                "Technical Skills",
             ),
         )
+        self.assertEqual(OPTIONAL_DISPLAY_CATEGORIES, ("Technical Skills",))
+        self.assertEqual(ALL_DISPLAY_CATEGORIES[-1], "Technical Skills")
         self.assertEqual(intrinsic_category("Python unittest"), "Frameworks & Libraries")
         self.assertEqual(intrinsic_category("Android Studio"), "Tools & Platforms")
         self.assertEqual(intrinsic_category("Jetpack Compose"), "Frameworks & Libraries")
@@ -203,13 +214,14 @@ class SkillGenerationCategoryTests(unittest.TestCase):
         }
         normalized = skills_payload(payload)
         self.assertEqual(skills_payload(normalized), normalized)
+        self.assertNotIn("Technical Skills", [row["category"] for row in normalized["skill_lines"]])
         self.assertEqual(
             [row["category"] for row in normalized["skill_lines"]],
             ["Programming", "Frameworks & Libraries", "Databases & Data", "Tools & Platforms"],
         )
 
         with TemporaryDirectory() as directory:
-            path = Path(directory) / "five_cat.docx"
+            path = Path(directory) / "optional_technical.docx"
             doc = Document()
             doc.add_paragraph("SKILLS")
             for row in normalized["skill_lines"]:

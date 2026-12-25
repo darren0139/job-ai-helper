@@ -13,7 +13,8 @@ def fixture(n=131, matched=2, project=5):
     rows = [{"skill": f"Tool {i}", "skill_key": f"tool{i}", "category": "Tools",
              "required_match": i < matched, "preferred_match": False,
              "selected_project_support": n-project <= i,
-             "resume_support": True, "deterministic_priority_score": n-i}
+             "resume_support": True, "deterministic_priority_score": n-i,
+             "skill_sources": ["evidence_library.tool"]}
             for i in range(n)]
     return {"deterministic_skill_ranking": rows,
             "skill_lines": [{"category": "Tools", "items": [r["skill"] for r in rows[:20]]}],
@@ -76,7 +77,11 @@ class AdaptiveRetentionTests(unittest.TestCase):
         source = fixture()
         before = deepcopy(source)
         legacy = select(source, mode="legacy")
-        self.assertEqual(legacy, skills_payload(source))
+        normalized = skills_payload(source)
+        self.assertEqual(legacy["skill_lines"], normalized["skill_lines"])
+        self.assertEqual(legacy["deterministic_skill_ranking"], normalized["deterministic_skill_ranking"])
+        self.assertEqual(legacy["skill_priorities"], normalized["skill_priorities"])
+        self.assertIn("visible_skill_admission_receipt", legacy)
         self.assertEqual(source, before)
         self.assertEqual(legacy["deterministic_skill_ranking"], before["deterministic_skill_ranking"])
         self.assertEqual(legacy["skill_priorities"], before["skill_priorities"])

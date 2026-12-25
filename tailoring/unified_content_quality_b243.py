@@ -2,7 +2,7 @@
 from collections import Counter
 from functools import lru_cache
 import re
-VERSION="b2431-marginal-utility-refinement-v3-b254e-whole-resume-contribution"
+VERSION="b2431-marginal-utility-refinement-v4-no-raw-skill-count-credit"
 ACTION=re.compile(r"^(?:Built|Developed|Created|Implemented|Designed|Engineered|Co-developed|Integrated|Configured|Deployed)\b",re.I)
 NEG=re.compile(r"\b(?:not|never|without|planned|would|will|third.party|tutorial)\b",re.I)
 GENERIC=set("project application app system individual team development software game using with the and for a an in of to based".split())
@@ -35,6 +35,45 @@ def real_skill_match(row):
     return bool(row.get("selection_requirement_associations") or row.get("matched_requirement_ids")
                 or row.get("requirement_match_details") or row.get("required_match")
                 or row.get("preferred_match") or raw>0)
+
+def _unique_visible_skill_coverage(visible, ranked, analysis):
+    """Count distinct JD requirements covered, never declarations per item."""
+    from tailoring.technology_display import display_key
+    covered = set()
+    for term in visible.values():
+        row = ranked.get(display_key(term)) or {}
+        details = row.get("requirement_match_details") or []
+        ids = {
+            str(detail.get("requirement_id")) for detail in details
+            if isinstance(detail, dict)
+            and str(detail.get("match_label") or "").casefold() in {"direct", "transferable"}
+            and detail.get("requirement_id")
+        }
+        ids.update(str(value) for value in row.get("matched_requirement_ids", []) or [] if value)
+        ids.update(
+            str(item.get("requirement_id")) for item in row.get("selection_requirement_associations", []) or []
+            if isinstance(item, dict) and item.get("requirement_id")
+            and item.get("classification") not in {"unrelated_supported_skill", "selected_project_supporting_skill"}
+        )
+        if ids:
+            covered.update(ids)
+            continue
+        if not (requested(term, analysis) or real_skill_match(row)):
+            continue
+        for index, requirement in enumerate(analysis.get("canonical_requirements", []) or []):
+            if not isinstance(requirement, dict):
+                continue
+            text = key(requirement.get("text") or requirement.get("atomic_focus"))
+            skill = key(term)
+            evidence_hit = any(
+                isinstance(item, dict) and item.get("section") == "skills" and key(item.get("text")) == skill
+                for item in requirement.get("evidence", []) or []
+            )
+            if (skill and re.search(r"(?<![a-z0-9+#])" + re.escape(skill) + r"(?![a-z0-9+#])", text)) or evidence_hit:
+                if any(requirement.get(flag) is False for flag in ("score_eligible", "evidence_eligible", "tailoring_eligible")):
+                    continue
+                covered.add(str(requirement.get("requirement_id") or requirement.get("id") or f"requirement-{index}"))
+    return len(covered)
 
 def header_keys(projects):
     return {key(t) for p in projects.get("recommended_projects",[]) for t in (p.get("resume_header_tools") or p.get("header_tools") or []) if isinstance(t,str)}
@@ -168,7 +207,7 @@ def audit(projects,skills,analysis,*,resume_profile=None):
 
     ranked={display_key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
     visible={key(t):t for g in skills.get("skill_lines",[]) for t in g.get("items",[]) if isinstance(t,str)}
-    good=sum(requested(t,analysis) or real_skill_match(ranked.get(display_key(t),{})) for t in visible.values())
+    good=_unique_visible_skill_coverage(visible, ranked, analysis)
     redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t))))
     capability_overlap=[]
     for term in visible.values():
@@ -176,17 +215,22 @@ def audit(projects,skills,analysis,*,resume_profile=None):
             ranked.get(display_key(term)),resume_profile=resume_profile)
         if finding: capability_overlap.append(finding)
     # Native match and marginal activity protection remain independent gates.
-    # Repeated technologies are diagnostic only; supported breadth is positive.
+    # Distinct requirement coverage is positive; repeated declarations are diagnostic only.
     # Native evidence and the marginal tradeoff gate govern any skill loss.
     contribution = project_contribution(projects, skills, resume_profile=resume_profile)
-    # The first nine positions are the established content checks. The final
+    # The first nine positions are the established content checks. Position 5
+    # remains as a compatibility slot but is constant: raw item count is a
+    # diagnostic, never a quality reward. The final
     # positions compare each project's distinct contribution, gradual recency,
     # and authenticated technical depth relative to the rest of the résumé.
-    vector=(rep,-leads,-overlap,-docker,good,len(visible),-duplicates,-len(capability_overlap),-group_summaries,
+    vector=(rep,-leads,-overlap,-docker,good,0,-duplicates,-len(capability_overlap),-group_summaries,
             contribution["marginal_activity_facets"],contribution["recency_preference"],
             contribution["technical_depth"])
     return {"version":VERSION,"quality":vector,"issues":issues,"redundant_header_skills":redundant, "low_relevance_header_skills":redundant,
             "generic_capability_overlap":capability_overlap,
+            "visible_skill_count":len(visible),
+            "visible_category_count":len([row for row in skills.get("skill_lines",[]) or []
+                                           if isinstance(row,dict) and row.get("items")]),
             "group_covered_summary_count":group_summaries,
             "project_contribution":contribution,
             "header_overlap_is_diagnostic_only":True,"native_score_claim":False}

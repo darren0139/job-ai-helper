@@ -12,7 +12,8 @@ def _fixture():
         ranked.append({"skill":f"Skill {i:02}","skill_key":f"skill{i:02}","category":"Tools",
             "deterministic_priority_score":100-i,"required_match":i<3,
             "preferred_match":3<=i<6,"selected_project_support":i<8,
-            "resume_support":True,"evidence_titles":["Verified project"]})
+            "resume_support":True,"evidence_titles":["Verified project"],
+            "skill_sources":["evidence_library.tool"]})
     return {"skill_lines":[{"category":"Tools","items":[r["skill"] for r in ranked[:20]]}],
         "skill_priorities":deepcopy(ranked[:20]),"deterministic_skill_ranking":deepcopy(ranked)}
 
@@ -42,7 +43,8 @@ class AdaptiveSkillsV2Tests(unittest.TestCase):
     def test_legacy_preserves_canonical_selection_and_fails_without_rank(self):
         saved={"skill_lines":[{"category":"Programming","items":["Python"]}]}
         result=apply_adaptive_skill_selection(saved,mode="legacy")
-        self.assertEqual(result,saved)
+        self.assertEqual(result["skill_lines"],saved["skill_lines"])
+        self.assertEqual(result["visible_skill_admission_policy_version"],"technology-first-visible-skills-v1")
         self.assertIsNot(result,saved)
         with self.assertRaises(ValueError):apply_adaptive_skill_selection(saved,mode="balanced")
     def test_invalid_controls_rejected(self):

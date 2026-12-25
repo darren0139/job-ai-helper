@@ -9,7 +9,9 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
         labels = ["PostgreSQL", "Python", "TypeScript", "GitHub Actions", "Automated Testing", "Blender", "data"]
         saved = {"deterministic_skill_ranking": [
             {"skill": label, "category": "Tools", "jd_relevance": 1, "evidence_strength": 2,
-             "deterministic_priority_score": 24}
+             "deterministic_priority_score": 24,
+             "skill_sources": ["evidence_library.tool"] if label in {"PostgreSQL", "Python", "TypeScript", "GitHub Actions"}
+             else ["evidence_library.skill"]}
             for label in labels
         ], "evidence_supported_additions": ["Kubernetes"]}
         stable = {"canonical_requirements": [
@@ -64,7 +66,8 @@ class SkillSelectionRelevanceTests(unittest.TestCase):
         labels = ["Python", "C", "C++", "C#", "F#", *[f"Tool {index:03}" for index in range(126)]]
         saved = {"deterministic_skill_ranking": [
             {"skill": label, "category": "Programming" if index < 5 else "Tools",
-             "evidence_strength": 3, "jd_relevance": 2, "deterministic_priority_score": 42}
+             "evidence_strength": 3, "jd_relevance": 2, "deterministic_priority_score": 42,
+             "skill_sources": ["resume.languages"] if index < 5 else ["evidence_library.tool"]}
             for index, label in enumerate(labels)
         ]}
         stable = {"canonical_requirements": [

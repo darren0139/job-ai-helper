@@ -11,7 +11,7 @@ class UtilityTests(unittest.TestCase):
             decision=skill_tradeoff(before,after,SCOPE,before_pt=4.53,after_pt=4.53)
             self.assertFalse(decision["allowed"])
             self.assertEqual(decision["reason"],"no_meaningful_skill_tradeoff")
-            self.assertGreater(quality(project([LEAD]),before,SCOPE),quality(project([LEAD]),after,SCOPE))
+            self.assertEqual(quality(project([LEAD]),before,SCOPE),quality(project([LEAD]),after,SCOPE))
     def test_missing_or_small_geometry_is_not_recovery(self):
         for before,after in ((None,None),(4.53,5.5),(4.53,13.9),(float("nan"),20)):
             self.assertFalse(skill_tradeoff(skills(["Python","Lua"]),skills(["Python"]),SCOPE,before_pt=before,after_pt=after)["allowed"])

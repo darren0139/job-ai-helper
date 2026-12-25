@@ -51,9 +51,9 @@ from tailoring.phase6d_ranking_adapter import (
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
 PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v7-compact-programming"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v8-technology-first-visible-admission"
 QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
-QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v3"
+QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v4-technology-first-visible-admission"
 _HARD_LANES = frozenset({"core", "deal_breaker", "required"})
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
@@ -2709,6 +2709,7 @@ def _collect_supported_skill_candidates(
                 "skill": display,
                 "skill_key": key,
                 "sources": set(),
+                "source_provenance": [],
                 "category_hints": [],
                 "selected_project_support": False,
                 "selected_project_support_methods": set(),
@@ -2718,6 +2719,14 @@ def _collect_supported_skill_candidates(
             },
         )
         row["sources"].add(source)
+        provenance = {
+            "source": source,
+            "evidence_id": "",
+            "evidence_title": "",
+            "source_field": source.rsplit(".", 1)[-1],
+        }
+        if provenance not in row["source_provenance"]:
+            row["source_provenance"].append(provenance)
 
         # Equivalent skill identities may come from both the frozen resume
         # snapshot and the current Evidence Library. Keep one deterministic
@@ -2766,6 +2775,13 @@ def _collect_supported_skill_candidates(
             key = _normalise_skill_key(value)
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
+            if key in candidates:
+                candidates[key]["source_provenance"].append({
+                    "source": "evidence_library",
+                    "source_field": "skills",
+                    "evidence_id": item.get("id") or item.get("evidence_id") or "",
+                    "evidence_title": title,
+                })
 
         for value in item.get("tools", []) or []:
             add(
@@ -2778,6 +2794,13 @@ def _collect_supported_skill_candidates(
             key = _normalise_skill_key(value)
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
+            if key in candidates:
+                candidates[key]["source_provenance"].append({
+                    "source": "evidence_library",
+                    "source_field": "tools",
+                    "evidence_id": item.get("id") or item.get("evidence_id") or "",
+                    "evidence_title": title,
+                })
 
         for field in ("skills", "tools"):
             for value in item.get(field) or []:
@@ -3135,6 +3158,7 @@ def build_deterministic_skills_result(
                 "evidence_titles": sorted(candidate["evidence_titles"]),
                 "supporting_project_evidence": candidate["supporting_project_evidence"],
                 "skill_sources": sorted(candidate["sources"]),
+                "source_provenance": candidate["source_provenance"],
                 "deterministic_priority_score": priority_score,
                 "reason": _skill_ranking_explanation(
                     skill=candidate["skill"],
@@ -3159,14 +3183,31 @@ def build_deterministic_skills_result(
         reverse=True,
     )
 
+    from tailoring.technology_first_skill_admission import (
+        VERSION as visible_admission_version,
+        assess_visible_skill_admission,
+    )
+    for row in rows:
+        admission = assess_visible_skill_admission(
+            row,
+            stable_analysis=stable_analysis,
+            candidate_rows=rows,
+        )
+        row["visible_skill_admission"] = admission
+        row["initial_selection_state"] = (
+            "eligible_for_initial_selection" if admission["eligible"] else "internal_only"
+        )
+        row["actual_rendered_inclusion"] = "pending_exact_document_readback"
+
+    visible_rows = [row for row in rows if row["visible_skill_admission"]["eligible"]]
     primary_rows = [
         row
-        for row in rows
+        for row in visible_rows
         if row["selected_project_support"]
         or row["required_match"]
         or row["preferred_match"]
     ]
-    secondary_rows = [row for row in rows if row not in primary_rows]
+    secondary_rows = [row for row in visible_rows if row not in primary_rows]
     from tailoring.unified_content_quality_b243 import initial_skill_order, policy_active
     ordered = primary_rows + secondary_rows
     if policy_active(stable_analysis):
@@ -3201,6 +3242,15 @@ def build_deterministic_skills_result(
     result["skill_priorities"] = selected_rows
     result["deterministic_skill_ranking"] = rows
     result["skill_ranking_version"] = skill_version
+    result["visible_skill_admission_policy_version"] = visible_admission_version
+    result["visible_skill_admission_receipt"] = {
+        "policy_version": visible_admission_version,
+        "eligible_skill_keys": [row["skill_key"] for row in visible_rows],
+        "initially_selected_skill_keys": [row["skill_key"] for row in selected_rows],
+        "deferred_eligible_skill_keys": [row["skill_key"] for row in visible_rows if row not in selected_rows],
+        "internal_only_skill_keys": [row["skill_key"] for row in rows if not row["visible_skill_admission"]["eligible"]],
+        "actual_rendered_inclusion": "pending_exact_document_readback",
+    }
     result["skill_selection_owner"] = "python_canonical_supported_evidence_pool"
     result["project_identity_version"] = PROJECT_IDENTITY_VERSION
     result["selected_project_identity_debug"] = (

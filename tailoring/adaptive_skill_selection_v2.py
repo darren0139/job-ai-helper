@@ -13,8 +13,8 @@ from tailoring.skill_project_support import reconcile_skill_project_support
 from tailoring.skill_selection_relevance import recognize_skill_relevance
 from tailoring.full_pool_guard_b231a1 import seed_supported_rows
 
-POLICY_VERSION = "adaptive-skill-fit-selection-v2.3-full-pool"
-RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v1"
+POLICY_VERSION = "adaptive-skill-fit-selection-v2.4-technology-first"
+RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v2-technology-first"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual", "full_pool_optimized")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
 MAX_PRESERVE_SUPPORTED = 256  # legacy compatibility constant; Preserve no longer caps the pool
@@ -167,12 +167,45 @@ def apply_adaptive_skill_selection(
     if not skills:
         return deepcopy(skills)
     if mode == "legacy":
-        # Legacy mode preserves the saved selection, but still applies the
-        # shared technology identity/category display policy used by newer
-        # fitting modes. No evidence or selection is added here.
+        # Legacy mode keeps its selected subset subject to shared visible
+        # admission. It does not add candidates or alter ranking.
+        from tailoring.technology_first_skill_admission import assess_visible_skill_admission
         from tailoring.technology_display import skills_payload
-
-        return skills_payload(deepcopy(skills))
+        out = skills_payload(deepcopy(skills))
+        ranking = [row for row in out.get("deterministic_skill_ranking", []) if isinstance(row, dict)]
+        known = {_key(row.get("skill_key") or row.get("skill")) for row in ranking}
+        ranking.extend(
+            {"skill": item, "category": line.get("category", ""),
+             "skill_sources": ["authenticated_saved_resume"], "authenticated_source": True}
+            for line in out.get("skill_lines", []) or [] if isinstance(line, dict)
+            for item in line.get("items", []) or [] if _key(item) not in known
+        )
+        evaluation_rows = [
+            row if (row.get("skill_sources") or row.get("source_provenance")) else {
+                **row, "skill_sources": ["authenticated_saved_ranking"], "authenticated_source": True
+            } for row in ranking
+        ]
+        outcomes = {
+            _key(row.get("skill_key") or row.get("skill")): assess_visible_skill_admission(
+                row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows
+            ) for row in evaluation_rows
+        }
+        allowed = {key for key, receipt in outcomes.items() if receipt["eligible"]}
+        out["skill_lines"] = [
+            {**line, "items": [item for item in line.get("items", []) or [] if _key(item) in allowed]}
+            for line in out.get("skill_lines", []) or [] if isinstance(line, dict)
+            if any(_key(item) in allowed for item in line.get("items", []) or [])
+        ]
+        out["visible_skill_admission_policy_version"] = "technology-first-visible-skills-v1"
+        out["visible_skill_admission_receipt"] = {
+            "policy_version": "technology-first-visible-skills-v1",
+            "eligible_skill_keys": sorted(allowed),
+            "initially_selected_skill_keys": sorted(allowed),
+            "deferred_eligible_skill_keys": [],
+            "internal_only_skill_keys": sorted(set(outcomes) - allowed),
+            "actual_rendered_inclusion": "pending_exact_document_readback",
+        }
+        return skills_payload(out)
     frozen_ranking = skills.get("adaptive_fit_original_skill_ranking", skills.get("deterministic_skill_ranking"))
     source = {**skills, "deterministic_skill_ranking": frozen_ranking}
     full_pool = mode == "full_pool_optimized"
@@ -186,8 +219,46 @@ def apply_adaptive_skill_selection(
         ranked = reconcile_skill_project_support(source, fit_projects)
     if stable_analysis and stable_analysis.get("canonical_requirements"):
         ranked = recognize_skill_relevance(ranked, stable_analysis)
+    from tailoring.technology_first_skill_admission import (
+        VERSION as visible_admission_version,
+        assess_visible_skill_admission,
+    )
+    # Saved deterministic ranking rows are authenticated source records even
+    # when an older cache predates explicit per-field provenance. Keep the
+    # persisted ranking itself unchanged and supply provenance to the policy.
+    evaluation_rows = [
+        row if (row.get("skill_sources") or row.get("source_provenance")) else {
+            **row, "skill_sources": ["authenticated_saved_ranking"], "authenticated_source": True
+        } for row in ranked
+    ]
+    admission_by_key = {}
+    for row in evaluation_rows:
+        candidate_key = _key(row.get("skill_key") or row.get("skill"))
+        admission_by_key[candidate_key] = assess_visible_skill_admission(
+            row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows
+        )
+    eligible_ranked = [row for row in ranked if admission_by_key[
+        _key(row.get("skill_key") or row.get("skill"))
+    ]["eligible"]]
+    if mode == "manual":
+        selected_key_set = {_key(key) for key in keys}
+        eligible_ranked = [
+            {**row, "visible_skill_admission": (
+                admission_by_key[_key(row.get("skill_key") or row.get("skill"))]
+                if admission_by_key[_key(row.get("skill_key") or row.get("skill"))]["eligible"]
+                else {**admission_by_key[_key(row.get("skill_key") or row.get("skill"))],
+                      "eligible": True, "reason": "explicit_manual_user_selection"}
+            )}
+            for row in ranked if _key(row.get("skill_key") or row.get("skill")) in selected_key_set
+        ]
+    else:
+        eligible_ranked = [
+            {**row, "visible_skill_admission": admission_by_key[
+                _key(row.get("skill_key") or row.get("skill"))
+            ]} for row in eligible_ranked
+        ]
     adaptive = full_pool or (mode != "manual" and any(row.get("skill_relevance_policy_version") for row in ranked))
-    eligible = _selected_rows(ranked, mode, keys, adaptive=adaptive)
+    eligible = _selected_rows(eligible_ranked, mode, keys, adaptive=adaptive)
     ranked_count = len(ranked)
     exclusions = []
     if full_pool:
@@ -200,29 +271,31 @@ def apply_adaptive_skill_selection(
             else:
                 unique[identity] = row
         eligible = list(unique.values())
-        ranked = eligible
     chosen = eligible
     if adaptive and mode in {"preserve_supported", "full_pool_optimized"} and allow_skills_compaction:
         chosen = seed_supported_rows(eligible, skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
-    if not chosen:
+    if not chosen and mode == "manual":
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)
     out["adaptive_fit_original_skill_ranking"] = deepcopy(frozen_ranking)
     if adaptive and mode in {"preserve_supported", "full_pool_optimized"} and allow_skills_compaction:
         out["adaptive_fit_full_pool_seed_lines"] = deepcopy(skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
-    out["deterministic_skill_ranking"] = ranked
+    out["deterministic_skill_ranking"] = deepcopy(ranked)
     selected_keys_set = {_key(r.get("skill_key") or r["skill"]) for r in chosen}
-    from tailoring.technology_display import DISPLAY_CATEGORIES, skills_payload
+    from tailoring.technology_display import ALL_DISPLAY_CATEGORIES, skills_payload
 
     by_category: dict[str, list[str]] = defaultdict(list)
     for row in chosen:
         by_category[str(row["category"])].append(str(row["skill"]))
-    category_order = dict.fromkeys([*DISPLAY_CATEGORIES, *sorted(by_category)])
+    category_order = dict.fromkeys([*ALL_DISPLAY_CATEGORIES, *sorted(by_category)])
     out["skill_lines"] = [
         {"category": category, "items": by_category[category]}
         for category in category_order if by_category.get(category)
     ]
-    out["skill_priorities"] = deepcopy(chosen)
+    out["skill_priorities"] = [
+        {key: value for key, value in row.items() if key != "visible_skill_admission"}
+        for row in chosen
+    ]
     out["adaptive_fit_selection"] = {
         "policy_version": POLICY_VERSION,
         "mode": mode,
@@ -237,6 +310,31 @@ def apply_adaptive_skill_selection(
         ],
         "source": "saved_deterministic_skill_ranking",
         "scorer_modified": False,
+        "visible_skill_admission_policy_version": visible_admission_version,
+        "deferred_admission_skill_keys": [
+            _key(row.get("skill_key") or row.get("skill")) for row in eligible_ranked
+            if _key(row.get("skill_key") or row.get("skill")) not in selected_keys_set
+        ],
+        "internal_only_skill_keys": [
+            _key(row.get("skill_key") or row.get("skill")) for row in ranked
+            if not admission_by_key[_key(row.get("skill_key") or row.get("skill"))]["eligible"]
+            and not (mode == "manual" and _key(row.get("skill_key") or row.get("skill")) in selected_keys_set)
+        ],
+        "actual_rendered_inclusion": "pending_exact_document_readback",
+        "candidate_outcomes": [
+            {"skill_key": _key(row.get("skill_key") or row.get("skill")),
+             "eligible": (admission_by_key[_key(row.get("skill_key") or row.get("skill"))]["eligible"]
+                         or (mode == "manual" and _key(row.get("skill_key") or row.get("skill")) in selected_keys_set)),
+             "reason": ("explicit_manual_user_selection"
+                        if mode == "manual" and _key(row.get("skill_key") or row.get("skill")) in selected_keys_set
+                        else admission_by_key[_key(row.get("skill_key") or row.get("skill"))]["reason"]),
+             "selection_state": (
+                 "initially_selected" if _key(row.get("skill_key") or row.get("skill")) in selected_keys_set
+                 else "deferred_admission" if admission_by_key[_key(row.get("skill_key") or row.get("skill"))]["eligible"]
+                 else "internal_only"
+             )}
+            for row in ranked
+        ],
     }
     if adaptive:
         receipt = out["adaptive_fit_selection"]

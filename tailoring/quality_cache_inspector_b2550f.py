@@ -26,6 +26,7 @@ def generation_policy_identity() -> dict[str, str]:
     )
     from tailoring.same_work_admission_b249a import VERSION as achievement_admission
     from tailoring.technology_display import VERSION as technology_display
+    from tailoring.technology_first_skill_admission import VERSION as visible_skill_admission
 
     return {
         "project_ranking": PROJECT_RANKING_VERSION,
@@ -37,6 +38,7 @@ def generation_policy_identity() -> dict[str, str]:
         "low_confidence_selection": LOW_CONFIDENCE_SELECTION_VERSION,
         "project_identity": PROJECT_IDENTITY_VERSION,
         "technology_display": technology_display,
+        "visible_skill_admission": visible_skill_admission,
         "achievement_admission": achievement_admission,
     }
 
@@ -64,6 +66,7 @@ def fit_policy_identity() -> dict[str, str]:
     from tailoring.unified_content_quality_b243 import VERSION as content_quality
     from tailoring.optimizer_search_checkpoint import VERSION as search_checkpoint
     from tailoring.technology_display import VERSION as technology_display
+    from tailoring.technology_first_skill_admission import VERSION as visible_skill_admission
 
     return {
         "achievement_relationships": achievement_relationships,
@@ -71,6 +74,7 @@ def fit_policy_identity() -> dict[str, str]:
         "final_uniqueness": final_uniqueness,
         "lead_intro": lead_intro,
         "technology_display": technology_display,
+        "visible_skill_admission": visible_skill_admission,
         "adaptive_skill_restoration": adaptive_restoration,
         "adaptive_project_selection": adaptive_project_selection,
         "portfolio_quality_selection": portfolio_quality_selection,

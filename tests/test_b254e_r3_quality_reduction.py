@@ -11,7 +11,7 @@ from unittest.mock import patch
 from resume_builder.docx_projects_skills_replacer import _choose_layout_aware_reduction
 from resume_builder.skills_section_compactor import compact_skills_one_step
 from tailoring.final_uniqueness_b249d import audit_bytes
-from tailoring.technology_display import DISPLAY_CATEGORIES, skills_payload
+from tailoring.technology_display import ALL_DISPLAY_CATEGORIES, skills_payload
 from tailoring.unified_content_quality_b243 import audit as b243_audit
 
 
@@ -108,7 +108,7 @@ class QualityAwareReductionTests(unittest.TestCase):
         norm_skills = skills_payload(fit["tailored_skills_used"])
         self.assertEqual(skills_payload(norm_skills), norm_skills)
         cats = [r["category"] for r in norm_skills["skill_lines"]]
-        self.assertEqual(cats, [c for c in DISPLAY_CATEGORIES if c in cats])
+        self.assertEqual(cats, [c for c in ALL_DISPLAY_CATEGORIES if c in cats])
         audit = audit_bytes(docx.read_bytes(), expected_projects=projects)
         self.assertEqual(audit["status"], "checked")
         self.assertEqual((audit["project_count"], audit["bullet_count"]), (5, 11))
