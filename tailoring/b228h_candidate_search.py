@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v18-b2432-conceptual-overlap+b239b2-group-summary+b247b2b1+b248+b249c+b250ef-v2+b250ef1+b250ef2+b254e-space-reinvestment"
+VERSION = "b228h-complete-pool-search-v19-b254d-r1"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -50,12 +50,6 @@ def _skill_variant(skills, item=None, removed=None, compact=False):
         else:
             line["items"].append(item["text"])
     lines = [line for line in lines if line["items"]]
-    if compact:
-        names = {row["category"]: i for i, row in enumerate(lines)}
-        if {"Programming", "Web & App"} <= names.keys() and "Languages & Frontend" not in names:
-            a, b = names["Programming"], names["Web & App"]
-            lines[a] = {"category": "Languages & Frontend", "items": [*lines[a]["items"], *lines[b]["items"]]}
-            del lines[b]
     from tailoring.technology_display import skill_lines
 
     out["skill_lines"] = skill_lines(lines)

@@ -212,14 +212,12 @@ def apply_adaptive_skill_selection(
         out["adaptive_fit_full_pool_seed_lines"] = deepcopy(skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
     out["deterministic_skill_ranking"] = ranked
     selected_keys_set = {_key(r.get("skill_key") or r["skill"]) for r in chosen}
-    original_categories = [
-        str(x.get("category")) for x in out.get("skill_lines", [])
-        if isinstance(x, dict) and x.get("category")
-    ]
+    from tailoring.technology_display import DISPLAY_CATEGORIES, skills_payload
+
     by_category: dict[str, list[str]] = defaultdict(list)
     for row in chosen:
         by_category[str(row["category"])].append(str(row["skill"]))
-    category_order = dict.fromkeys([*original_categories, *sorted(by_category)])
+    category_order = dict.fromkeys([*DISPLAY_CATEGORIES, *sorted(by_category)])
     out["skill_lines"] = [
         {"category": category, "items": by_category[category]}
         for category in category_order if by_category.get(category)

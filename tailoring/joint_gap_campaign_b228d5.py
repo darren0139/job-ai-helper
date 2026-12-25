@@ -10,7 +10,7 @@ from time import perf_counter
 
 from tailoring.fit_execution_control import FitExecutionControl, FitInterrupted
 
-VERSION = 'b228d5-native-gap-layout-campaign-v1.4-b254e-content-quality'
+VERSION = 'b228d5-native-gap-layout-campaign-v1.5-b254d-r1'
 INITIAL_REQUESTS = 9
 MAX_REQUESTS = 15
 SPACE_REINVEST_THRESHOLD_PT = 27.0
@@ -174,15 +174,8 @@ def propose(source, fit, requirements, settings, *, extended=False):
             if second:
                 p=changed(i,t,second)
                 if p:alternate.append(candidate('exchange_gap_bullet_alternate_donor',p=p,bullet_removed=second[3],donor_project=_id(rows[second[2]]),bullet_added=t,bullet_project=_id(rows[i]),gap_hits=hits))
-    # Layout candidates retain all skill text and ordering within each category.
+    # Layout candidates preserve the standardized five-category taxonomy (no ad-hoc category merging).
     layout=[]; original_lines=skills.get('skill_lines') or []
-    if not locked_skills and settings.get('allow_skills_compaction') and original_lines:
-        names={r['category']:i for i,r in enumerate(original_lines)}
-        if 'Programming' in names and 'Web & App' in names and 'Languages & Frontend' not in names:
-            a,b=names['Programming'],names['Web & App']; merged=deepcopy(skills)
-            items=[*original_lines[a]['items'],*original_lines[b]['items']]
-            merged['skill_lines']=[({'category':'Languages & Frontend','items':items} if i==a else deepcopy(r)) for i,r in enumerate(original_lines) if i!=b]
-            if len({_key(x) for x in items})==len(items): layout.append(candidate('consolidate_skill_categories',s=merged))
     if not locked_projects and settings.get('project_header_layout')=='auto' and header=='stacked':
         layout.append(candidate('compact_project_headers',h='inline'))
     ranking={_key(r.get('skill')):r for r in skills.get('deterministic_skill_ranking') or [] if r.get('skill')}

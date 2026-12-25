@@ -20,8 +20,10 @@ class JointCampaign(unittest.TestCase):
         self.assertTrue(any('tests' in x.get('bullet_added','') for x in p));self.assertTrue(any('builds' in x.get('bullet_added','') for x in p));self.assertTrue(d['retrieval_is_not_native_credit'])
         self.assertNotIn('label',_gap_hits('Created automated tests.',{},r)[0])
     def test_layout_keeps_exact_skills_and_combined_candidates(self):
-        s,f,r,c=fixture(); p,d=propose(s,f,r,c); x=next(x for x in p if x['strategy']=='consolidate_skill_categories')
-        self.assertEqual(sorted(y for _,i in _skill_lines(x['skills']) for y in i),sorted(y for _,i in _skill_lines(f['tailored_skills_used']) for y in i));self.assertTrue(any(x['strategy']=='joint_layout_and_gap_bullet' for x in p));self.assertTrue(any(x['header_layout']=='inline' for x in p))
+        s,f,r,c=fixture(); p,d=propose(s,f,r,c)
+        self.assertFalse(any(x['strategy']=='consolidate_skill_categories' for x in p))
+        self.assertFalse(any('Languages & Frontend' in str(x.get('skills',{})) for x in p))
+        self.assertTrue(any(x['strategy']=='joint_layout_and_gap_bullet' for x in p));self.assertTrue(any(x['header_layout']=='inline' for x in p))
     def test_no_mutation_and_source_only(self):
         s,f,r,c=fixture();old=deepcopy((s,f,r,c));p,_=propose(s,f,r,c);self.assertEqual((s,f,r,c),old)
         for x in p:

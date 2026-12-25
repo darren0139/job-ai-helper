@@ -1224,6 +1224,13 @@ def classify_jd_statement_semantics(
             "eligibility_rule": "role_context_working_environment",
         }
 
+    programme_training_pattern = re.compile(
+        r"^(?:through|as\s+part\s+of|under|via)\s+[^.!?]{0,120}?"
+        r"\b(?:you|the\s+candidate)\s+(?:will|['’]ll)\s+"
+        r"(?:get|gain|have|receive)\s+access\s+to\b[^.!?]{0,220}?"
+        r"\b(?:training|learning|coaching|development\s+framework)\b",
+        re.IGNORECASE,
+    )
     training_patterns = (
         re.compile(
             r"^(?:at\s+the\s+same\s+time[, ]+)?"
@@ -1242,19 +1249,22 @@ def classify_jd_statement_semantics(
             r"(?:the\s+)?opportunity\s+to\s+(?:learn|gain\s+exposure)\b",
             re.IGNORECASE,
         ),
-        re.compile(
-            r"^(?:through|as\s+part\s+of|under|via)\s+[^.!?]{0,120}?"
-            r"\b(?:you|the\s+candidate)\s+(?:will|['’]ll)\s+"
-            r"(?:get|gain|have|receive)\s+access\s+to\b[^.!?]{0,220}?"
-            r"\b(?:training|learning|coaching|development\s+framework)\b",
-            re.IGNORECASE,
-        ),
+        programme_training_pattern,
     )
-    training_surfaces = [surface]
-    if source_context:
-        training_surfaces.extend(_split_requirement_sentences(str(source_context)))
-    if any(pattern.match(candidate.strip()) for candidate in training_surfaces
-           for pattern in training_patterns):
+    context_matches_programme_training = bool(
+        source_context
+        and any(
+            programme_training_pattern.match(candidate.strip())
+            for candidate in _split_requirement_sentences(str(source_context))
+        )
+    )
+    if (
+        any(pattern.match(surface) for pattern in training_patterns)
+        or (
+            context_matches_programme_training
+            and re.match(r"^(?:get|gain|have|receive)\s+access\s+to\b", surface, re.IGNORECASE)
+        )
+    ):
         return {
             **metadata,
             "semantic_type": "training_outcome",

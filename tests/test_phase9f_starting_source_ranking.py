@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from tests.b213_policy_support import (
-    EXPECTED_SCORING_VERSION, DEFAULT_NATIVE_SCORER, P3C2D2, P3C2_CONTEXT_STACK, B229C, ACTIVE_B219B, ACTIVE_B222D1, ACTIVE_B219C, ROLLBACK_B219A,
+    EXPECTED_SCORING_VERSION, DEFAULT_NATIVE_SCORER, P3C2D4, P3C2D3, P3C2D2, P3C2_CONTEXT_STACK, B229C, ACTIVE_B219B, ACTIVE_B222D1, ACTIVE_B219C, ROLLBACK_B219A,
 )
 
 import copy
@@ -90,7 +90,28 @@ _HISTORICAL_RANKING_PIN = {'fixture_version': 'phase9f-b-ranking-identity-pinned
  'comparison_result_fingerprints': ['2440ebf57a7243a7c1691d9a6fc62f04c3c01b3b36ab7df6935b53b5df6aa415',
                                     '0b73c180da1d7a67476056636cdb7aeb19000e9511772fc1aa9fb915936240b6']}
 _CURRENT_RANKING_PINS = {
-    DEFAULT_NATIVE_SCORER: {'ranking_input_fingerprint': '827b05c8fb8b0e6c63aafd9c2492e09bdef032f6ce2284946d43e3171f386d5a',
+    P3C2D4: {'ranking_input_fingerprint': '691b1cbb8be1118488885d2328557b58e9def5caacd1bc57ddb0e84a278c0c7d',
+     'ranking_fingerprint': '390c74276f09c3ec17568760df750c00748018ba5f1382ea2020a19a5e08db47',
+     'winner': '263501d6d8549610501db8de7eecc0d815aa24388966dfe8ef91075c53de6555',
+     'candidate_order': ['263501d6d8549610501db8de7eecc0d815aa24388966dfe8ef91075c53de6555',
+                         '37ac1958a4ebe8265cd4557f4c1e84425cedc1ff341e828d01ead65c190d0c25'],
+     'candidate_metrics': [{'normalized_source_fingerprint': '263501d6d8549610501db8de7eecc0d815aa24388966dfe8ef91075c53de6555',
+                            'deterministic_alignment_score': 93,
+                            'required_core_coverage_score': 92,
+                            'preferred_coverage_score': 100,
+                            'evidence_strength_score': 94,
+                            'important_gap_count': 0,
+                            'deal_breaker_gap_count': 0},
+                           {'normalized_source_fingerprint': '37ac1958a4ebe8265cd4557f4c1e84425cedc1ff341e828d01ead65c190d0c25',
+                            'deterministic_alignment_score': 0,
+                            'required_core_coverage_score': 0,
+                            'preferred_coverage_score': 0,
+                            'evidence_strength_score': 0,
+                            'important_gap_count': 6,
+                            'deal_breaker_gap_count': 0}],
+     'comparison_result_fingerprints': ['2440ebf57a7243a7c1691d9a6fc62f04c3c01b3b36ab7df6935b53b5df6aa415',
+                                        '0b73c180da1d7a67476056636cdb7aeb19000e9511772fc1aa9fb915936240b6']},
+    P3C2D3: {'ranking_input_fingerprint': '827b05c8fb8b0e6c63aafd9c2492e09bdef032f6ce2284946d43e3171f386d5a',
      'ranking_fingerprint': '70eda30da7e9acb41d4e301d0c6ae86266fd63b30242c97ba39f56e3054f2b99',
      'winner': '4c3587f0cbdb43118ed35b8e31377e1fb9a56edd9bedf7f6a6fd2da9b0abb33e',
      'candidate_order': ['4c3587f0cbdb43118ed35b8e31377e1fb9a56edd9bedf7f6a6fd2da9b0abb33e',

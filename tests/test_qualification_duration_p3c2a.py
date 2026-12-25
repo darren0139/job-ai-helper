@@ -99,9 +99,10 @@ class QualificationDurationTests(unittest.TestCase):
         self.assertEqual(run(D,p)[0]["match_label"],"transferable")
     def test_native_scorer_hook(self):
         from analysis_stability.stable_evidence_scoring import build_stable_analysis, classify_credential_requirement
-        from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, P3C2A, B229D, P3C2D2, P3C2D3, policy_path
-        self.assertEqual(DEFAULT_NATIVE_SCORER, P3C2D3)
-        self.assertEqual(policy_path(P3C2D2, DEFAULT_NATIVE_SCORER), (P3C2D2, P3C2D3))
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER, P3C2A, B229D, P3C2D2, P3C2D3, P3C2D4, policy_path
+        self.assertEqual(DEFAULT_NATIVE_SCORER, P3C2D4)
+        self.assertEqual(policy_path(P3C2D2, DEFAULT_NATIVE_SCORER), (P3C2D2, P3C2D3, P3C2D4))
+        self.assertEqual(policy_path(P3C2D3, DEFAULT_NATIVE_SCORER), (P3C2D3, P3C2D4))
         self.assertEqual(policy_path(B229D,P3C2A),(B229D,P3C2A))
         self.assertEqual(classify_credential_requirement(Q),"explicit_education")
         p={"education":[{"degree":"Bachelor of Science in Computer Science","graduation_date":"Jan 2026"}],

@@ -513,15 +513,14 @@ class TechnologyDisplayTests(unittest.TestCase):
         self.assertEqual(skills_payload(result), result)
         groups = {row["category"]: set(row["items"]) for row in result["skill_lines"]}
         self.assertEqual(groups["Programming"], {"C#", "C", "C++", "Python", "Java"})
-        self.assertEqual(groups["Backend & Database"], {"PostgreSQL", "SQLite", "Supabase", "Spring Boot", "SQL"})
-        self.assertEqual(groups["Game & Engine"], {"Unity Engine", "FMOD"})
-        self.assertEqual(groups["Cloud & DevOps"], {"GitHub Actions", "CI/CD", "K8s", "Docker", "AWS"})
-        self.assertEqual(groups["Tools"], {"GitHub"})
-        self.assertEqual(groups["Web & App"], {"Full-stack development"})
+        self.assertEqual(groups["Frameworks & Libraries"], {"Unity Engine", "FMOD", "Spring Boot"})
+        self.assertEqual(groups["Databases & Data"], {"PostgreSQL", "SQLite", "Supabase", "SQL"})
+        self.assertEqual(groups["Tools & Platforms"], {"GitHub Actions", "CI/CD", "K8s", "Docker", "AWS", "GitHub"})
+        self.assertEqual(groups["Technical Skills"], {"Full-stack development"})
         self.assertNotIn("DevOps & Tools", groups)
-        self.assertNotEqual(
-            next(row["items"] for row in result["skill_lines"] if row["category"] == "Tools"),
-            next(row["items"] for row in result["skill_lines"] if row["category"] == "Cloud & DevOps"),
+        self.assertEqual(
+            [row["category"] for row in result["skill_lines"]],
+            ["Programming", "Frameworks & Libraries", "Databases & Data", "Tools & Platforms", "Technical Skills"],
         )
         flattened = [item for row in result["skill_lines"] for item in row["items"]]
         self.assertEqual(len(flattened), len(set(flattened)))

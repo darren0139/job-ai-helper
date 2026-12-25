@@ -3553,13 +3553,20 @@ def _change_identity(change: dict[str, Any]) -> str:
 
 def _choose_layout_aware_reduction(
     candidates: list[dict[str, Any]],
+    *,
+    baseline_quality: tuple[int, ...] | None = None,
+    analysis: dict[str, Any] | None = None,
+    resume_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    Choose a rendered reduction while protecting requirement evidence.
+    Choose a rendered reduction while protecting requirement evidence and
+    whole-résumé B2.43 content quality.
 
     Phase 6C first limits consideration to candidates with the lowest
-    protection tier that produce a measurable layout improvement. It then uses
-    the existing one-page/efficiency comparison inside that safer tier.
+    protection tier that produce a measurable layout improvement. Within that
+    safer tier, candidates that avoid a B2.43 whole-résumé regression are
+    preferred over regressed ones, using the shared evaluator rather than a
+    separate scoring system.
     """
     if not candidates:
         raise ValueError("No rendered fitting candidates were supplied.")
@@ -3584,9 +3591,42 @@ def _choose_layout_aware_reduction(
         if protection_tier(candidate) == safest_tier
     ]
 
+    b243_cache: dict[int, tuple[int, tuple[int, ...]]] = {}
+    if baseline_quality is not None:
+        from tailoring.unified_content_quality_b243 import (
+            audit as b243_audit,
+            regression as b243_regression,
+        )
+
+        for candidate in pool:
+            if isinstance(candidate.get("b243_quality"), tuple):
+                cand_q = candidate["b243_quality"]
+            elif isinstance(candidate.get("projects"), dict) and (
+                isinstance(candidate.get("skills"), dict) or candidate.get("skills") is None
+            ):
+                cand_q = b243_audit(
+                    candidate["projects"],
+                    candidate.get("skills") or {},
+                    analysis or {},
+                    resume_profile=resume_profile,
+                )["quality"]
+            else:
+                continue
+            # 0 = evaluated non-regressing, 1 = unevaluated, 2 = evaluated regressing
+            eval_rank = 2 if b243_regression(baseline_quality, cand_q) else 0
+            # Prioritize marginal project facets [9], technical depth [11], and
+            # authenticated recency [10] ahead of raw visible Skills count [5].
+            q_rank = (
+                -(cand_q[9] if len(cand_q) > 9 else 0),
+                -(cand_q[11] if len(cand_q) > 11 else 0),
+                -(cand_q[10] if len(cand_q) > 10 else 0),
+                tuple(-x for x in cand_q),
+            )
+            b243_cache[id(candidate)] = (eval_rank, q_rank)
+
     def key(
         candidate: dict[str, Any],
-    ) -> tuple[float, float, int, int]:
+    ) -> tuple[float, int, tuple[Any, ...], float, int, int]:
         reaches_one_page = bool(candidate.get("reaches_one_page"))
         space_saved = float(
             candidate.get("space_saved_ratio", 0.0) or 0.0
@@ -3600,10 +3640,15 @@ def _choose_layout_aware_reduction(
             0,
             int(change.get("evidence_priority", 0) or 0),
         )
+        # Missing quality evaluation is neutral (1), never equal to evaluated
+        # non-regressing (0).
+        eval_rank, q_rank = b243_cache.get(id(candidate), (1, ()))
 
         if reaches_one_page:
             return (
                 0.0,
+                eval_rank,
+                q_rank,
                 quality_loss,
                 -evidence_priority,
                 candidate_order,
@@ -3612,6 +3657,8 @@ def _choose_layout_aware_reduction(
         if space_saved >= _LAYOUT_EFFECT_THRESHOLD:
             return (
                 1.0,
+                eval_rank,
+                q_rank,
                 quality_loss / space_saved,
                 -evidence_priority,
                 candidate_order,
@@ -3619,6 +3666,8 @@ def _choose_layout_aware_reduction(
 
         return (
             2.0,
+            eval_rank,
+            q_rank,
             quality_loss,
             -evidence_priority,
             candidate_order,
@@ -5086,8 +5135,26 @@ def generate_tailored_resume_copy_fit_one_page(
                                 }
                             )
 
+                        from tailoring.unified_content_quality_b243 import (
+                            audit as _b243_local_audit,
+                        )
+
+                        _local_baseline_q = (
+                            _b243_local_audit(
+                                working_projects or {},
+                                working_skills or {},
+                                {},
+                                resume_profile=quality_resume_profile,
+                            )["quality"]
+                            if local_results
+                            else None
+                        )
                         selected = (
-                            _choose_layout_aware_reduction(local_results)
+                            _choose_layout_aware_reduction(
+                                local_results,
+                                baseline_quality=_local_baseline_q,
+                                resume_profile=quality_resume_profile,
+                            )
                             if local_results
                             else None
                         )

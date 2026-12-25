@@ -59,8 +59,8 @@ class SkillGenerationCategoryTests(unittest.TestCase):
         self.assertNotIn("Unsupported Database", ranking)
 
         lines = {row["category"]: set(row["items"]) for row in result["skill_lines"]}
-        self.assertEqual(lines["Backend & Database"], {"PostgreSQL"})
-        self.assertEqual(lines["Cloud & DevOps"], {"Docker"})
+        self.assertEqual(lines["Databases & Data"], {"PostgreSQL"})
+        self.assertEqual(lines["Tools & Platforms"], {"Docker"})
 
     def test_generation_output_reuses_existing_alias_normalizer(self) -> None:
         result = build_deterministic_skills_result(
@@ -122,8 +122,8 @@ class SkillGenerationCategoryTests(unittest.TestCase):
 
         groups = {row["category"]: row["items"] for row in result["skill_lines"]}
         self.assertEqual(groups["Programming"], ["C#"])
-        self.assertEqual(groups["Backend & Database"], ["SQL"])
-        self.assertEqual(groups["Cloud & DevOps"], ["Kubernetes", "Docker"])
+        self.assertEqual(groups["Databases & Data"], ["SQL"])
+        self.assertEqual(groups["Tools & Platforms"], ["Kubernetes", "Docker"])
         self.assertEqual(source, original)
         self.assertEqual(result["deterministic_skill_ranking"], source["deterministic_skill_ranking"])
 
@@ -147,18 +147,87 @@ class SkillGenerationCategoryTests(unittest.TestCase):
         groups = {row["category"]: row["items"] for row in result["skill_lines"]}
 
         self.assertEqual(groups["Programming"], ["C", "C++", "C#"])
-        self.assertEqual(groups["Tools"], ["GitHub"])
-        self.assertEqual(groups["Cloud & DevOps"], [
-            "AWS", "Docker", "K8s", "Cloud Computing", "GitHub Actions", "CI/CD",
+        self.assertEqual(groups["Tools & Platforms"], [
+            "AWS", "Docker", "K8s", "Cloud Computing", "GitHub", "GitHub Actions", "CI/CD",
             "GHCR", "Grafana", "Prometheus",
         ])
-        self.assertEqual(groups["Backend & Database"], ["SQL", "JWT authentication"])
+        self.assertEqual(groups["Databases & Data"], ["SQL"])
+        self.assertEqual(groups["Technical Skills"], ["JWT authentication"])
         self.assertNotIn("DevOps & Tools", groups)
+        self.assertEqual(
+            list(groups.keys()),
+            ["Programming", "Databases & Data", "Tools & Platforms", "Technical Skills"],
+        )
         self.assertEqual(skills_payload(result), result)
 
         labels = [item for line in result["skill_lines"] for item in line["items"]]
         self.assertEqual(len(labels), len(set(labels)))
         self.assertTrue({"C", "C++", "C#", "GitHub", "GitHub Actions"}.issubset(labels))
+
+    def test_five_category_taxonomy_examples_omits_empty_and_flags_unknown(self) -> None:
+        from hashlib import sha256
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from docx import Document
+        from tailoring.technology_display import DISPLAY_CATEGORIES, audit_docx_display, intrinsic_category
+
+        self.assertEqual(
+            DISPLAY_CATEGORIES,
+            (
+                "Programming",
+                "Frameworks & Libraries",
+                "Databases & Data",
+                "Tools & Platforms",
+                "Technical Skills",
+            ),
+        )
+        self.assertEqual(intrinsic_category("Python unittest"), "Frameworks & Libraries")
+        self.assertEqual(intrinsic_category("Android Studio"), "Tools & Platforms")
+        self.assertEqual(intrinsic_category("Jetpack Compose"), "Frameworks & Libraries")
+        self.assertEqual(intrinsic_category("Spring Boot"), "Frameworks & Libraries")
+        self.assertEqual(intrinsic_category("Unity"), "Frameworks & Libraries")
+        self.assertEqual(intrinsic_category("FMOD"), "Frameworks & Libraries")
+        self.assertEqual(intrinsic_category("PostgREST"), "Databases & Data")
+        self.assertEqual(intrinsic_category("RAG"), "Databases & Data")
+        self.assertEqual(intrinsic_category("SQL Server"), "Databases & Data")
+        self.assertIsNone(intrinsic_category("Unknown Proprietary Tool"))
+
+        payload = {
+            "skill_lines": [
+                {"category": "Tools", "items": ["Android Studio", "Git/GitHub", "GitHub", "GitHub Actions", "CI/CD"]},
+                {"category": "Backend & Database", "items": ["PostgreSQL", "SQL", "SQL Server", "PostgREST", "RAG"]},
+                {"category": "Web & App", "items": ["Jetpack Compose", "Spring Boot", "Python unittest"]},
+                {"category": "Game & Engine", "items": ["Unity", "FMOD"]},
+                {"category": "Programming", "items": ["Python"]},
+            ]
+        }
+        normalized = skills_payload(payload)
+        self.assertEqual(skills_payload(normalized), normalized)
+        self.assertEqual(
+            [row["category"] for row in normalized["skill_lines"]],
+            ["Programming", "Frameworks & Libraries", "Databases & Data", "Tools & Platforms"],
+        )
+
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "five_cat.docx"
+            doc = Document()
+            doc.add_paragraph("SKILLS")
+            for row in normalized["skill_lines"]:
+                doc.add_paragraph(f"{row['category']}: {', '.join(row['items'])}")
+            doc.add_paragraph("Technical Skills: Unknown Proprietary Tool")
+            doc.save(path)
+            digest = sha256(path.read_bytes()).hexdigest()
+            audit = audit_docx_display(
+                path,
+                {"tailored_projects_used": {}, "tailored_skills_used": normalized},
+                expected_sha256=digest,
+            )
+        self.assertTrue(audit["category_order_valid"])
+        self.assertEqual(audit["duplicates"], [])
+        self.assertEqual(
+            audit["unclassified_skills"],
+            [{"skill": "Unknown Proprietary Tool", "category": "Technical Skills"}],
+        )
 
 
 if __name__ == "__main__":

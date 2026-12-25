@@ -282,7 +282,9 @@ def project_contribution(projects, skills=None, *, resume_profile=None):
                            for text in (values if isinstance(values, list) else str(values).split(","))
                            if isinstance(text, str))
     skill_facets = set().union(*(claim_facets(text) for text in skill_items)) if skill_items else set()
-    baseline_facets = experience_facets | skill_facets
+    # Declared Skills do not replace demonstrated project achievements; only
+    # demonstrated Experience facets establish the pre-project baseline.
+    baseline_facets = experience_facets
 
     rows = [row for row in (projects or {}).get("recommended_projects", []) if isinstance(row, dict)]
     pool = (projects or {}).get("adaptive_fit_original_projects") or rows

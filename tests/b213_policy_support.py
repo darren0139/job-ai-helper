@@ -19,7 +19,7 @@ ACTIVE_B219A = ACTIVE + "-v312b219a-software-testing-v1"
 ACTIVE_B219B = ACTIVE_B219A + "-v312b219b-technology-database-v1"
 from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
     B219C as ACTIVE_B219C, B222D1 as ACTIVE_B222D1, B229A0, B229C,
-    DEFAULT_NATIVE_SCORER, ROLLBACK_SCORER, P3C2_CONTEXT_STACK, P3C2D1, P3C2D2, P3C2D3,
+    DEFAULT_NATIVE_SCORER, ROLLBACK_SCORER, P3C2_CONTEXT_STACK, P3C2D1, P3C2D2, P3C2D3, P3C2D4,
 )
 
 HISTORICAL_FIXTURE_HOST_POLICIES = frozenset((
@@ -30,6 +30,7 @@ HISTORICAL_FIXTURE_HOST_POLICIES = frozenset((
 EXPECTED_SCORING_VERSION = DEFAULT_NATIVE_SCORER if os.environ.get(POLICY_ENV, TOKEN).strip() == TOKEN else ROLLBACK_SCORER
 EXPECTED_JD_INPUT_FINGERPRINT = {
     # Exact P3c.2 context-stack fixture identity, replayed with unchanged semantics.
+    P3C2D4: 'cdcc7ee4cf1bbdbcb2b5dff64b7e7777ca85f5bf0845a2775b1043cf8d758b73',
     P3C2D3: '27751487bcdfcf70232232ecf89db4e24f1d4c8292fe147feadb37de6d662729',
     P3C2D2: '49040881a5d3ebb5427678ea7f35ff1567856a1af73fd5f601d41f4aa235a3b7',
     P3C2D1: '4dc1ebc68a8d4bdfcec52cc9bbb322f6bb3720bd4e866bd7bc12ddd739668186',
@@ -53,10 +54,16 @@ def historical_receipt_policy(bundle):
     scope for newly scored analyses or real application operations.
     """
     from job_discovery import matching
+    from analysis_stability import stable_evidence_scoring
     from tailoring import job_match_ab_analysis, initial_analysis_explainer
     jobs = bundle["snapshot"]["audit"]["corpus"]["jobs"]
     if not jobs or any(j["baseline_stable_analysis"]["scoring_version"] != LEGACY for j in jobs):
         raise AssertionError("Historical fixture must retain the exact V1.16 legacy policy")
+    historical_structure_versions = {
+        j["baseline_stable_analysis"].get("jd_structure_inference_version")
+        for j in jobs
+        if j["baseline_stable_analysis"].get("jd_structure_inference_version")
+    }
     original = matching.current_match_versions
     actual = original()["scoring_version"]
     if actual not in HISTORICAL_FIXTURE_HOST_POLICIES:
@@ -71,6 +78,12 @@ def historical_receipt_policy(bundle):
     with ExitStack() as stack:
         for module in (matching, job_match_ab_analysis, initial_analysis_explainer):
             stack.enter_context(patch.object(module, "current_match_versions", fixture_versions))
+        if len(historical_structure_versions) == 1:
+            stack.enter_context(patch.object(
+                stable_evidence_scoring,
+                "JD_STRUCTURE_INFERENCE_VERSION",
+                next(iter(historical_structure_versions)),
+            ))
         yield
 
 

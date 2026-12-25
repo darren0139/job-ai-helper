@@ -36,20 +36,22 @@ class ResumeQualityInspectorTests(unittest.TestCase):
             doc.save(path)
             digest = sha256(path.read_bytes()).hexdigest()
             fit = {"docx_path":str(path), "docx_sha256":digest, "fit_one_page":True,
-                   "page_count":1, "tailored_projects_used":{"recommended_projects":[
-                       {"title":"Recent", "draft_bullets":["Built a document analysis assistant with Python."]}]},
-                   "candidate_project_ranking":[{
-                       "title":"Recent", "ranking_version":PROJECT_RANKING_VERSION,
-                       "requirement_matches":[{
-                           "requirement_id":"core", "requirement_text":"Build a project",
-                           "importance":"core", "match_label":"direct", "group_weight_fraction":1.0,
-                           "coverage_points":36.0, "evidence_ids":["ev-core"],
-                           "evidence_snippets":["Built a document analysis assistant with Python."],
-                           "source":"python_b229_single_project_witness",
-                           "mapping_similarity":1.0,
-                           "evidence_mapping_version":EVIDENCE_MAPPING_VERSION,
+                   "page_count":1, "tailored_projects_used":{
+                       "recommended_projects":[
+                           {"title":"Recent", "draft_bullets":["Built a document analysis assistant with Python."]}],
+                       "candidate_project_ranking":[{
+                           "title":"Recent", "ranking_version":PROJECT_RANKING_VERSION,
+                           "requirement_matches":[{
+                               "requirement_id":"core", "requirement_text":"Build a project",
+                               "importance":"core", "match_label":"direct", "group_weight_fraction":1.0,
+                               "coverage_points":36.0, "evidence_ids":["ev-core"],
+                               "evidence_snippets":["Built a document analysis assistant with Python."],
+                               "source":"python_b229_single_project_witness",
+                               "mapping_similarity":1.0,
+                               "evidence_mapping_version":EVIDENCE_MAPPING_VERSION,
+                           }],
                        }],
-                   }],
+                   },
                    "tailored_skills_used":{"skill_lines":[{"category":"Programming","items":["Python"]}]},
                    "layout_geometry":{"status":"measured", "pages":[{
                        "usable_width_pt":500, "vertical_text_extent_pt":600,
@@ -121,6 +123,70 @@ class ResumeQualityInspectorTests(unittest.TestCase):
             result = inspect_final_resume(fit)
         self.assertEqual(result["safeguards"]["confirmed_duplicate_count"], 1)
         self.assertFalse(result["acceptance_eligible"])
+
+    def test_tabless_bold_project_headings_and_incomplete_readback_fail_closed(self):
+        from io import BytesIO
+        from tailoring.final_uniqueness_b249d import audit_bytes
+
+        doc = Document()
+        p_sec = doc.add_paragraph()
+        p_sec.add_run("PROJECTS").bold = True
+        p_proj = doc.add_paragraph()
+        p_proj.add_run("Job AI Helper — AI-Powered Resume Tailoring System").bold = True
+        doc.add_paragraph("Python, Streamlit | Team of 2")
+        doc.add_paragraph("• Built an AI-assisted Streamlit platform for resume analysis.")
+        p_arb = doc.add_paragraph()
+        p_arb.add_run("Arbitrary bold note without bullets").bold = True
+        p_skills = doc.add_paragraph()
+        p_skills.add_run("SKILLS").bold = True
+        buf = BytesIO()
+        doc.save(buf)
+        data = buf.getvalue()
+
+        # Arbitrary bold note after a bullet sets incomplete=True -> fails closed
+        bad_audit = audit_bytes(data)
+        self.assertEqual(bad_audit["status"], "unsupported_layout_or_no_projects")
+
+        # Clean tabless bold heading with context + bullet is recognized
+        doc2 = Document()
+        doc2.add_paragraph().add_run("PROJECTS").bold = True
+        doc2.add_paragraph().add_run("Job AI Helper — AI-Powered Resume Tailoring System").bold = True
+        doc2.add_paragraph("Python, Streamlit | Team of 2")
+        doc2.add_paragraph("• Built an AI-assisted Streamlit platform for resume analysis.")
+        doc2.add_paragraph().add_run("SKILLS").bold = True
+        buf2 = BytesIO()
+        doc2.save(buf2)
+        clean_bytes = buf2.getvalue()
+
+        ok_audit = audit_bytes(clean_bytes, expected_projects=[
+            {"title": "Job AI Helper", "draft_bullets": ["Built an AI-assisted Streamlit platform for resume analysis."]}
+        ])
+        self.assertEqual(ok_audit["status"], "checked")
+        self.assertEqual(ok_audit["project_count"], 1)
+        self.assertEqual(ok_audit["bullet_count"], 1)
+
+        mismatch = audit_bytes(clean_bytes, expected_projects=[
+            {"title": "Job AI Helper", "draft_bullets": ["a", "b"]}
+        ])
+        self.assertEqual(mismatch["status"], "incomplete_project_readback")
+        self.assertTrue(mismatch.get("readback_mismatch"))
+
+        # Unsupported layout cannot produce acceptance_eligible=True even with confirmed=[]
+        with TemporaryDirectory() as directory:
+            u_path = Path(directory) / "unsupported.docx"
+            u_doc = Document()
+            u_doc.add_paragraph("No projects section")
+            u_doc.save(u_path)
+            u_digest = sha256(u_path.read_bytes()).hexdigest()
+            insp = inspect_final_resume({
+                "docx_path": str(u_path), "docx_sha256": u_digest,
+                "fit_one_page": True, "page_count": 1,
+                "tailored_projects_used": {"recommended_projects": []},
+                "tailored_skills_used": {"skill_lines": []},
+            })
+        self.assertEqual(insp["uniqueness"]["status"], "unsupported_layout_or_no_projects")
+        self.assertEqual(insp["safeguards"]["confirmed_duplicate_count"], 0)
+        self.assertFalse(insp["acceptance_eligible"])
 
 
 if __name__ == "__main__":

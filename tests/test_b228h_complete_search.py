@@ -119,11 +119,11 @@ class CompletePoolTests(unittest.TestCase):
 
     def test_final_density_uses_authenticated_inline_skills_and_distinct_achievements(self):
         skills = self.fit["tailored_skills_used"]
-        skills["skill_lines"].append({"category": "Backend & Database", "items": ["SQLite"]})
+        skills["skill_lines"].append({"category": "Databases & Data", "items": ["SQLite"]})
         profile = self.pool["base_profile"]
         profile["skills"]["Tools"].extend(["PostgreSQL", "Inkscape"])
         self.fit["layout_geometry"] = {"pages": [{
-            "skill_categories": {"Backend & Database": {"line_count": 1, "last_line": {
+            "skill_categories": {"Databases & Data": {"line_count": 1, "last_line": {
                 "width_pt": 100, "characters": 20, "right_slack_pt": 300}}},
         }]}
         options = {**self.settings, "adaptive_skills_mode": "full_pool_optimized",

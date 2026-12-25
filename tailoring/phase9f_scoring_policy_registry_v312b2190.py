@@ -30,11 +30,13 @@ P3C2D = P3C2_CONTEXT_STACK + "+p3c2d-v1"
 P3C2D1 = P3C2_CONTEXT_STACK + "+p3c2d-v1.1"
 P3C2D2 = P3C2D1 + "+language-implementation-witness-v1"
 P3C2D3 = P3C2D2 + "+experience-and-test-witness-v1"
-DEFAULT_NATIVE_SCORER = P3C2D3
+P3C2D4 = P3C2D3 + "+interpersonal-evidence-v2"
+DEFAULT_NATIVE_SCORER = P3C2D4
 ROLLBACK_SCORER = 'stable-evidence-v1.16-phase6d20-v312b219a-software-testing-v1'
 POLICY_ONLY_EDGES = frozenset({
     (B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0),
     (P3C2_CONTEXT_STACK, P3C2D), (P3C2D, P3C2D1), (P3C2D1, P3C2D2), (P3C2D2, P3C2D3),
+    (P3C2D3, P3C2D4),
     (B229A1, B229B), (B229B, B229C), (B229C, B229D), (B229D, P3C2A), (P3C2A, P3C2_CONTEXT_STACK),
 })
 JD_SCOPE_EDGES = frozenset({(B229A0, B229A1)})

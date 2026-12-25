@@ -54,7 +54,9 @@ class PerJDTaxonomyTests(unittest.TestCase):
             rows.append(r)
         stable['canonical_requirements']=rows
         # These rows are explicitly synthetic live-analysis fixtures, not saved receipts.
+        from analysis_stability.stable_evidence_scoring import JD_STRUCTURE_INFERENCE_VERSION
         stable['scoring_version']=EXPECTED_SCORING_VERSION
+        stable['jd_structure_inference_version']=JD_STRUCTURE_INFERENCE_VERSION
         raw='\n'.join(r['text'] for r in rows)
         stable['jd_fingerprint']=current_ab_identity(raw)['jd_fingerprint']
         stable['canonical_requirement_fingerprint']=canonical_requirement_scope_fingerprint(rows)

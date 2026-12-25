@@ -5,12 +5,63 @@ from tailoring.stable_tailoring_ranking import (
 from tailoring.technology_database_evidence_v312b219b import DB
 from taxonomy_discovery.technology_registry import get_default_registry, normalise
 
-VERSION = "resume-technology-display-v3"
-CLOUD_DEVOPS_CATEGORY = "Cloud & DevOps"
+VERSION = "resume-technology-display-v5-compact-programming"
+DISPLAY_CATEGORIES = (
+    "Programming",
+    "Frameworks & Libraries",
+    "Databases & Data",
+    "Tools & Platforms",
+    "Technical Skills",
+)
+_LEGACY_CATEGORY_MAP = {
+    "programming": "Programming",
+    "programming languages": "Programming",
+    "web & app": "Frameworks & Libraries",
+    "web & backend": "Frameworks & Libraries",
+    "frameworks & libraries": "Frameworks & Libraries",
+    "game & engine": "Frameworks & Libraries",
+    "ai & data": "Databases & Data",
+    "backend & database": "Databases & Data",
+    "databases & data": "Databases & Data",
+    "cloud & devops": "Tools & Platforms",
+    "devops & tools": "Tools & Platforms",
+    "tools": "Tools & Platforms",
+    "tools & platforms": "Tools & Platforms",
+    "technical skills": "Technical Skills",
+}
 _CLOUD_PLATFORM_IDS = frozenset({
     "amazon.web.services",
     "microsoft.azure",
     "google.cloud.platform",
+})
+_FRAMEWORK_LIBRARY_KEYS = frozenset({
+    "react", "angular", "vue", "vue js", "svelte", "node js", "nodejs", "dotnet", ".net",
+    "fastapi", "spring boot", "jetpack compose", "streamlit", "coil", "openai api",
+    "litellm", "pypdf", "python docx", "python-docx", "nvidia cudf", "unity", "unity engine",
+    "fmod", "imgui", "imnodes", "python unittest", "unittest",
+})
+_DATABASE_DATA_KEYS = frozenset({
+    "sql", "sql server", "microsoft sql server", "postgresql", "postgres", "sqlite",
+    "supabase", "postgrest", "mongodb", "elasticsearch", "chromadb", "rag",
+    "retrieval augmented generation", "prompt engineering", "row level security",
+    "apache kafka", "kafka", "apache pulsar", "pulsar", "rabbitmq", "ibm mq",
+    "nats", "mqtt",
+})
+_TOOL_PLATFORM_KEYS = frozenset({
+    "git", "github", "git github", "git/github", "github actions", "ci cd", "ci/cd",
+    "continuous integration", "continuous delivery", "docker", "docker compose",
+    "kubernetes", "k8s", "kubernetes deployment", "podman", "aws", "amazon web services",
+    "amazon s3", "microsoft azure", "google cloud platform", "cloud computing",
+    "android studio", "minio", "grafana", "prometheus", "opentelemetry", "ghcr",
+    "github container registry", "jenkins", "circleci", "gitlab ci cd", "trivy",
+    "keycloak", "custom game engine", "custom engine",
+})
+_TECHNICAL_SKILL_KEYS = frozenset({
+    "rest apis", "rest api", "restful apis", "microservices", "jwt authentication",
+    "json web token authentication", "game engine development", "gameplay scripting",
+    "player progression", "mobile app development", "ui implementation",
+    "full stack development", "frontend development", "object oriented programming", "system design",
+    "software testing", "automated testing", "unit testing",
 })
 
 
@@ -63,31 +114,34 @@ def intrinsic_category(label, *, entries=None):
         if row.get("status") == "approved"
         and row.get("relationship_type") == "maps_to_capability"
     }
-    if entry.get("technology_id") in _CLOUD_PLATFORM_IDS or key == "cloud computing":
-        return CLOUD_DEVOPS_CATEGORY
-    # Keep capability-mapped delivery, infrastructure and observability
-    # technologies together without adding narrow, space-consuming headers.
-    if capabilities & {
-        "devops.ci_cd", "devops.observability", "devops.containerisation",
-        "devops.kubernetes", "devops.infrastructure_as_code",
-    }:
-        return CLOUD_DEVOPS_CATEGORY
-    if key in _BACKEND_HINTS or key in DB or key in {"row level security", "spring boot"}:
-        return "Backend & Database"
+    if key in _DATABASE_DATA_KEYS or key in DB or entry.get("entry_kind") == "database":
+        return "Databases & Data"
     if key in _PROGRAMMING_LANGUAGE_KEYS or entry.get("entry_kind") == "language":
         return "Programming"
-    if key in _GAME_ENGINE_HINTS:
-        return "Game & Engine"
-    if key in {"github actions", "ci cd", "continuous integration", "continuous delivery", "ghcr",
-               "github container registry"}:
-        return CLOUD_DEVOPS_CATEGORY
-    if key in {"jwt authentication", "json web token authentication"}:
-        return "Backend & Database"
-    if key == "kubernetes deployment" or any(
+    if key in _FRAMEWORK_LIBRARY_KEYS or entry.get("entry_kind") in {"framework", "library"}:
+        return "Frameworks & Libraries"
+    if (
+        entry.get("technology_id") in _CLOUD_PLATFORM_IDS
+        or key in _TOOL_PLATFORM_KEYS
+        or (capabilities & {
+            "devops.ci_cd", "devops.observability", "devops.containerisation",
+            "devops.kubernetes", "devops.infrastructure_as_code",
+        })
+        or any(
             row.get("status") == "approved" and row.get("capability_id") in {
                 "devops.containerisation", "devops.kubernetes",
-            } for row in entry.get("capability_relationships", [])):
-        return CLOUD_DEVOPS_CATEGORY
+            } for row in entry.get("capability_relationships", [])
+        )
+    ):
+        return "Tools & Platforms"
+    if key in _TECHNICAL_SKILL_KEYS or entry.get("entry_kind") == "concept":
+        return "Technical Skills"
+    if key in _BACKEND_HINTS:
+        return "Databases & Data"
+    if key in _GAME_ENGINE_HINTS:
+        return "Frameworks & Libraries" if any(t in key for t in ("unity", "unreal", "fmod")) else "Technical Skills"
+    if entry.get("entry_kind") in {"tool", "platform", "product"}:
+        return "Tools & Platforms"
     return None
 
 
@@ -108,28 +162,44 @@ def header_technologies(labels, *, canonical_tools=()):
     return list(represented.values())
 
 
+def _compound_parts(label: str) -> list[str]:
+    if "/" not in label or display_key(label) == "ci cd":
+        return []
+    return [part.strip() for part in label.split("/") if part.strip()]
+
+
 def skill_lines(lines):
     entries = _registry_entries()
     groups = [(str(row.get("category") or "").strip(),
                [str(item).strip() for item in row.get("items") or [] if str(item).strip()])
               for row in lines if isinstance(row, dict)]
-    categories = {category: [] for category, _ in groups}
+    categories = {category: [] for category in DISPLAY_CATEGORIES}
     identities = {_identity(item, entries) for _, items in groups for item in items}
     has_kubernetes = _identity("Kubernetes", entries) in identities
     selected = set()
+    compound_selected = set()
     for original_category, items in groups:
         for label in items:
             key = _identity(label, entries)
-            if key in selected or (has_kubernetes and display_key(label) == "kubernetes deployment"):
+            if key in selected or key in compound_selected or (has_kubernetes and display_key(label) == "kubernetes deployment"):
                 continue
+            parts = _compound_parts(label)
+            if parts:
+                remaining_parts = [part for part in parts if _identity(part, entries) not in selected]
+                if not remaining_parts:
+                    continue
+                if len(remaining_parts) < len(parts):
+                    label = "/".join(remaining_parts)
+                    key = _identity(label, entries)
+                    parts = _compound_parts(label)
             selected.add(key)
-            category = intrinsic_category(label, entries=entries) or original_category
-            if category.strip().casefold() == "devops & tools":
-                category = CLOUD_DEVOPS_CATEGORY
-            if original_category == "Languages & Frontend" and category == "Programming":
-                category = original_category
-            categories.setdefault(category, []).append(_display_label(label))
-    return [{"category": category, "items": items} for category, items in categories.items() if items]
+            for part in parts:
+                compound_selected.add(_identity(part, entries))
+            category = intrinsic_category(label, entries=entries)
+            if category is None:
+                category = _LEGACY_CATEGORY_MAP.get(original_category.strip().casefold(), "Technical Skills")
+            categories[category].append(_display_label(label))
+    return [{"category": category, "items": categories[category]} for category in DISPLAY_CATEGORIES if categories[category]]
 
 
 def skills_payload(payload):
@@ -151,7 +221,9 @@ def audit_docx_display(path, fit, *, expected_sha256):
     planned = (fit.get("tailored_skills_used") or {}).get("skill_lines", [])
     expected_skills = {_identity(label, entries) for row in planned for label in row.get("items", [])}
     seen = set()
-    duplicates, categories, unexpected, rendered = [], [], [], []
+    compound_seen: dict[str, str] = {}
+    duplicates, categories, unexpected, rendered, unclassified = [], [], [], [], []
+    rendered_categories = []
     in_skills = False
     data = Path(path).read_bytes()
     if sha256(data).hexdigest() != expected_sha256:
@@ -188,15 +260,23 @@ def audit_docx_display(path, fit, *, expected_sha256):
         category, separator, items = text.partition(":")
         if not separator:
             continue
+        category = category.strip()
+        if category not in rendered_categories:
+            rendered_categories.append(category)
         for label in [part.strip() for part in items.split(",") if part.strip()]:
             identity = _identity(label, entries)
-            if identity in seen:
+            parts = _compound_parts(label)
+            part_ids = [_identity(part, entries) for part in parts]
+            if identity in seen or identity in compound_seen or any(pid in seen for pid in part_ids):
                 duplicates.append(label)
             seen.add(identity)
+            for pid in part_ids:
+                compound_seen.setdefault(pid, label)
             rendered.append({"skill": label, "identity": identity, "category": category})
             intrinsic = intrinsic_category(label, entries=entries)
-            if intrinsic and category != intrinsic and not (
-                    category == "Languages & Frontend" and intrinsic == "Programming"):
+            if intrinsic is None:
+                unclassified.append({"skill": label, "category": category})
+            elif category != intrinsic:
                 categories.append({"skill": label, "category": category, "suggested": intrinsic})
             if planned and identity not in expected_skills:
                 unexpected.append(label)
@@ -270,8 +350,16 @@ def audit_docx_display(path, fit, *, expected_sha256):
             "alias_representative": fallback_alias, "decision": reason,
             "saved_reason": row.get("reason"),
         })
+    expected_order = [cat for cat in DISPLAY_CATEGORIES if cat in rendered_categories]
+    category_order_valid = (
+        all(cat in DISPLAY_CATEGORIES for cat in rendered_categories)
+        and rendered_categories == expected_order
+    )
     return {"version": VERSION, "document_sha256": expected_sha256,
             "duplicates": duplicates, "category_observations": categories,
+            "unclassified_skills": unclassified,
+            "rendered_categories": rendered_categories,
+            "category_order_valid": category_order_valid,
             "skills_outside_selected_payload": unexpected,
             "selected_skills_missing_from_document": sorted(expected_skills - seen),
             "rendered_skills": rendered, "skill_selection_outcomes": outcomes,

@@ -20,17 +20,16 @@ _TASK_VERB_RE = re.compile(
     r"^(?:you\s+will\s+)?"
     r"(?:collaborat\w*|perform\w*|analy[sz]e\w*|troubleshoot\w*|generate\w*|contribut\w*|"
     r"keep\w*|design\w*|build\w*|maintain\w*|implement\w*|test\w*|develop\w*|create\w*|support\w*|"
-    r"manage\w*|lead\w*|write\w*|review\w*|deploy\w*|monitor\w*|coordinate\w*|investigate\w*|"
-    r"deliver\w*|own\w*|partner\w*|drive\w*|ensure\w*|participate\w*|prepare\w*|document\w*|"
+    r"manage\w*|lead(?:ing|s)?|write\w*|review\w*|deploy\w*|monitor\w*|coordinate\w*|investigate\w*|"
+    r"deliver\w*|own\w*|partner(?:ed|ing)?|drive\w*|ensure\w*|participate\w*|prepare\w*|document\w*|"
     r"integrate\w*|configure\w*|operate\w*|research\w*|evaluate\w*|improve\w*|identify\w*|"
-    r"use\w*|apply\w*|collect\w*|propose\w*|solve\w*|clarify\w*|translate\w*|suggest\w*)\b",
+    r"use\w*|apply(?!\s+now\b)|collect\w*|propose\w*|solve\w*|clarify\w*|translate\w*|suggest\w*)\b",
     re.IGNORECASE,
 )
 
 _QUALIFICATION_RE = re.compile(
     r"\b(?:experience|knowledge|familiar(?:ity|\s+with)?|proficien(?:cy|t)|"
     r"ability|skills?|degree|diploma|bachelor|master(?:'s)?|"
-    r"graduat(?:e|ing|es|ed)?|"
     r"candidate(?:s)?\s+with|team\s+player|attention\s+to\s+detail|"
     r"problem[- ]solving|critical\s+thinking|analytical|"
     r"comfortable\s+(?:using|with)|required|preferred|advantage|"

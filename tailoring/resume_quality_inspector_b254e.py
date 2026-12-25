@@ -257,6 +257,7 @@ def inspect_final_resume(fit: dict[str, Any], *, verification=None, generation=N
     }
     result["acceptance_eligible"] = bool(
         one_page and identity_matches and readback is not None and exact_content is not None and duplicate_count == 0
+        and (uniqueness or {}).get("status") == "checked"
         and content_safe and result["phase8_current"]
     )
     result["status"] = "mechanisms_verified" if result["acceptance_eligible"] else "blocked"

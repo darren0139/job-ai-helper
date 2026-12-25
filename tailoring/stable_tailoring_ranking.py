@@ -51,7 +51,7 @@ from tailoring.phase6d_ranking_adapter import (
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
 PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v5"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v7-compact-programming"
 QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
 QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v3"
 _HARD_LANES = frozenset({"core", "deal_breaker", "required"})
@@ -213,12 +213,11 @@ _SOFT_SKILL_LINE_TERMS = {
 }
 
 _CATEGORY_ORDER = {
-    "game & engine": 0,
-    "programming": 1,
-    "ai & data": 2,
-    "backend & database": 3,
-    "web & app": 4,
-    "tools": 5,
+    "programming": 0,
+    "frameworks & libraries": 1,
+    "databases & data": 2,
+    "tools & platforms": 3,
+    "technical skills": 4,
 }
 
 _PROGRAMMING_LANGUAGE_KEYS = {
@@ -2810,24 +2809,24 @@ def _skill_category(skill: str, hints: list[str]) -> str:
         return intrinsic
 
     if key in _GAME_ENGINE_HINTS or any(term in key for term in ("game ", "gameplay", "unity", "unreal", "fmod")):
-        return "Game & Engine"
+        return "Frameworks & Libraries" if any(term in key for term in ("unity", "unreal", "fmod")) else "Technical Skills"
     if key in _AI_DATA_HINTS or any(term in key for term in ("machine learning", "rag", "llm", "data ", "openai")):
-        return "AI & Data"
+        return "Frameworks & Libraries" if "openai" in key else "Databases & Data"
     if key in _BACKEND_HINTS or any(term in key for term in ("database", "backend", "postgres", "supabase", "security", "api")):
-        return "Backend & Database"
+        return "Databases & Data" if any(term in key for term in ("database", "postgres", "supabase", "sql")) else "Technical Skills"
     if key in _WEB_APP_HINTS or any(term in key for term in ("android", "frontend", "react", "web ", "mobile")):
-        return "Web & App"
+        return "Frameworks & Libraries" if any(term in key for term in ("react", "jetpack", "streamlit", "angular", "vue")) else "Technical Skills"
     if key in _PROGRAMMING_LANGUAGE_KEYS or "language" in hint_text or "languages" in hint_text:
         return "Programming"
     if key in _TOOL_HINTS or "tool" in hint_text or "tools" in hint_text:
-        return "Tools"
+        return "Tools & Platforms"
     if "framework" in hint_text:
-        return "Web & App"
-    if "platform" in hint_text and any(term in key for term in ("unity", "unreal")):
-        return "Game & Engine"
+        return "Frameworks & Libraries"
+    if "platform" in hint_text:
+        return "Tools & Platforms"
     if "concept" in hint_text:
-        return "Backend & Database" if any(term in key for term in ("api", "cloud", "database")) else "Tools"
-    return "Tools"
+        return "Technical Skills"
+    return "Technical Skills"
 
 
 def _frozen_baseline_skill_match(skill_key: str, requirement: dict[str, Any]) -> str:

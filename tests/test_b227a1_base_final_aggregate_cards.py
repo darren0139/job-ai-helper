@@ -86,7 +86,7 @@ def streamlit_harness():
     from tailoring.phase9f_base_final_aggregate_ui import render_comparison
     from tailoring.phase9f_current_score_v312b216c import METRICS
     from analysis_stability.stable_evidence_scoring import SCORING_VERSION
-    from tests.test_b227a1_base_final_aggregate_cards import comparison
+    from tests.test_b227a1_base_final_aggregate_cards import comparison, JD_HASH
 
     scope = st.selectbox('Generation to replay', ['App 23 first', 'App 23 next', 'App 158 first'])
     shown = st.checkbox('Open evidence', value=True)
