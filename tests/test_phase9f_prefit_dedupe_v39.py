@@ -82,11 +82,17 @@ class PrefitDedupeTests(unittest.TestCase):
             doc.add_paragraph(SLIDER_BULLETS[0], style='List Bullet')
             doc.save(path)
             self.assertEqual(verify_saved_fit_removals(fit, repo_root=root, application_id=1)['status'], 'verified')
+            historical_fit = deepcopy(fit)
+            historical_fit['v39_auto_dedupe']['version'] = (
+                'phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v7'
+            )
+            self.assertEqual(verify_saved_fit_removals(historical_fit, repo_root=root, application_id=1)['status'], 'verified')
             doc.add_paragraph(SLIDER_BULLETS[1], style='List Bullet')
             doc.save(path)
             audit = verify_saved_fit_removals(fit, repo_root=root, application_id=1)
             self.assertEqual(audit['status'], 'partial')
             self.assertEqual(audit['remaining_achievements'][0]['wordings'], SLIDER_BULLETS)
+            self.assertEqual(verify_saved_fit_removals(historical_fit, repo_root=root, application_id=1)['status'], 'partial')
 
     def test_shared_ci_does_not_remove_distinct_contributions(self):
         raw = {'recommended_projects': [project('Order Catalog', [CI_LIB, CI_BASE, COVER],

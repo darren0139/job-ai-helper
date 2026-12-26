@@ -88,7 +88,7 @@ def write_doc(path, bullets):
 
 
 class RecognitionTests(unittest.TestCase):
-    def test_v6_receipt_is_not_current_under_v7(self):
+    def test_historical_uniqueness_receipts_are_not_current(self):
         from hashlib import sha256
         from unittest.mock import patch
         from tailoring.final_uniqueness_b249d import VERSION, receipt_policy_is_current
@@ -97,10 +97,16 @@ class RecognitionTests(unittest.TestCase):
         digest = sha256(content).hexdigest()
         state = {"fit_result": {"docx_path": "synthetic.docx"}}
         receipt = {"document_analysis": {"final_document_sha256": digest},
-                   "b249d_uniqueness": {"version": VERSION.replace("relationships-v7", "relationships-v6"),
-                                       "status": "checked", "document_sha256": digest}}
+                   "b249d_uniqueness": {"version": VERSION, "status": "checked", "document_sha256": digest}}
         with patch("pathlib.Path.read_bytes", return_value=content):
-            self.assertFalse(receipt_policy_is_current(receipt, state))
+            for historical_version in (
+                "project-document-uniqueness-v5-tabless-headings+project-achievement-relationships-v6",
+                "project-document-uniqueness-v5-tabless-headings+project-achievement-relationships-v7",
+            ):
+                with self.subTest(version=historical_version):
+                    self.assertNotEqual(historical_version, VERSION, "Fixture must represent a stale version")
+                    receipt["b249d_uniqueness"]["version"] = historical_version
+                    self.assertFalse(receipt_policy_is_current(receipt, state))
             receipt["b249d_uniqueness"]["version"] = VERSION
             self.assertTrue(receipt_policy_is_current(receipt, state))
 
@@ -351,11 +357,13 @@ class PipelineTests(unittest.TestCase):
         with patch("tailoring.final_uniqueness_b249d.VERSION", "superseded-policy"):
             old = build_phase9f_normal_fit_input_fingerprint(**inputs)
         self.assertNotEqual(current, old, "Older uniqueness policy reused the normal fit identity")
-        self.assertIn(
-            "phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-v5",
-            SUPPORTED_RECEIPT_VERSIONS,
-            "Historical V3.9 receipts remain inspectable after policy-version bump",
-        )
+        for historical_relationship in ("v5", "v6", "v7"):
+            with self.subTest(version=historical_relationship):
+                self.assertIn(
+                    f"phase9f-v39-pre-fit-dedupe-v4+project-achievement-relationships-{historical_relationship}",
+                    SUPPORTED_RECEIPT_VERSIONS,
+                    "Historical V3.9 receipts remain inspectable after policy-version bump",
+                )
 
     def test_actual_docx_and_cache_validate_current_bytes(self):
         with TemporaryDirectory() as raw:

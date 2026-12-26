@@ -66,12 +66,16 @@
       "description": "Exact final document uniqueness verification and readback fail closed when readback is incomplete or unauthenticated.",
       "source_paths": [
         "tailoring/final_uniqueness_b249d.py",
+        "tailoring/phase9f_prefit_dedupe_v39.py",
         "tailoring/phase9f_v364_document_reverify.py",
         "database/phase9f_tailoring_execution_manager.py"
       ],
       "test_paths": [
         "tests/test_resume_quality_inspector_b254e.py",
         "tests/test_b250c6_achievement_regressions.py",
+        "tests/test_phase9f_prefit_dedupe_v39.py",
+        "tests/test_document_grounded_analysis.py",
+        "tests/test_evidence_relationships_b252c2.py",
         "tests/test_phase9f_tailoring_execution.py"
       ],
       "depends_on": [
@@ -198,7 +202,10 @@
         "tests/test_b228h_complete_search.py",
         "tests/test_space_aware_marginal_b239g1.py"
       ],
-      "depends_on": [],
+      "depends_on": [
+        "REG-UNIQUENESS-003",
+        "REG-BASE-PHASE8-002"
+      ],
       "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
