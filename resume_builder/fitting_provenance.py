@@ -11,7 +11,7 @@ from typing import Any
 # intentionally separate from both the evidence-reduction contract and the
 # render-state fingerprint: identical layout states remain render-cacheable.
 PHASE6C_SEARCH_ALGORITHM_VERSION = (
-    "phase6c-bounded-coarse-exact-fitting-v1"
+    "phase6c-bounded-coarse-exact-fitting-v1+canonical-skill-priorities-v2+single-line-skill-retention-v1+b243-quality-reduction-v1+authoritative-quality-context-v2+r3d-bounded-quality-branch-search-v1+r3e-restoration-v2"
 )
 
 # Historical Phase 6C.1 results used an exhaustive lowest-tier tournament and
@@ -28,7 +28,7 @@ UNKNOWN_LEGACY_FITTING_SEARCH_ALGORITHM_VERSION = "unknown_legacy"
 # deterministic invocation.  This is deliberately separate from a render
 # state fingerprint: changing the search procedure must not invalidate a
 # cache entry for an otherwise identical layout state.
-FITTING_INPUT_SNAPSHOT_VERSION = "phase6c-fitting-input-snapshot-v2"
+FITTING_INPUT_SNAPSHOT_VERSION = "phase6c-fitting-input-snapshot-v3"
 FITTING_INPUT_FINGERPRINT_VERSION = "phase6c-fitting-input-fingerprint-v1"
 
 
@@ -44,6 +44,25 @@ def _canonical_value(value: Any) -> Any:
     if value is None or isinstance(value, (bool, int, float, str)):
         return deepcopy(value)
     return str(value)
+
+
+def quality_context_fingerprint(
+    analysis: dict[str, Any] | None,
+    resume_profile: dict[str, Any] | None = None,
+) -> str | None:
+    """Identify the frozen quality context used by a fitting decision."""
+    if not isinstance(analysis, dict):
+        return None
+    payload = json.dumps(
+        {
+            "analysis": _canonical_value(analysis),
+            "resume_profile": _canonical_value(resume_profile),
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
 _PROJECT_RENDER_FIELDS = (
@@ -267,6 +286,7 @@ def build_fitting_input_snapshot(
     prepared_skills: dict[str, Any] | None,
     fitter_invocation: dict[str, Any],
     fitting_policy_version: str,
+    quality_context_fingerprint: str | None = None,
 ) -> dict[str, Any]:
     """Capture the canonical, replayable input to the deterministic fitter.
 
@@ -288,6 +308,11 @@ def build_fitting_input_snapshot(
         "fitting_policy_version": str(fitting_policy_version or "").strip(),
         "fitting_search_algorithm_version": (
             PHASE6C_SEARCH_ALGORITHM_VERSION
+        ),
+        "quality_context_fingerprint": (
+            str(quality_context_fingerprint)
+            if quality_context_fingerprint
+            else None
         ),
         "source_artifact": _canonical_source_artifact_identity(
             source_docx_sha256=source_docx_sha256,

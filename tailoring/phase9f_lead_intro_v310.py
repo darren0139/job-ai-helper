@@ -15,7 +15,7 @@ import re
 import unicodedata
 from typing import Any
 
-VERSION = "phase9f-v310-lead-first-intro-dedupe-v1"
+VERSION = "phase9f-v310-lead-first-intro-dedupe-v2"
 _ACTION = {"built", "developed", "created", "designed", "engineered"}
 _PRODUCT = re.compile(r"\b(?:platform|application|app|assistant|system|website|dashboard|game|chatbot|service)\b", re.I)
 _STOP = {
@@ -43,7 +43,11 @@ def _lead_role(text: str, project: str) -> str | None:
     Read only the grammatical object before the first for/that/including/etc.
     E.g. 'Built a C++ asset manager for a game engine' is NOT a game lead.
     """
+    from tailoring.project_narrative_b236 import is_android_project_lead
+
     cleaned = " ".join(str(text or "").split())
+    if is_android_project_lead(cleaned):
+        return "owned_product_implementation"
     if not cleaned or cleaned.split()[0].casefold() not in _ACTION:
         return None
     head = re.split(r"\b(?:for|that|which|including|enabling|to|with)\b|[,;:]", cleaned, maxsplit=1, flags=re.I)[0]

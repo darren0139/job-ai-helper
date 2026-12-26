@@ -54,7 +54,9 @@ class PerJDTaxonomyTests(unittest.TestCase):
             rows.append(r)
         stable['canonical_requirements']=rows
         # These rows are explicitly synthetic live-analysis fixtures, not saved receipts.
+        from analysis_stability.stable_evidence_scoring import JD_STRUCTURE_INFERENCE_VERSION
         stable['scoring_version']=EXPECTED_SCORING_VERSION
+        stable['jd_structure_inference_version']=JD_STRUCTURE_INFERENCE_VERSION
         raw='\n'.join(r['text'] for r in rows)
         stable['jd_fingerprint']=current_ab_identity(raw)['jd_fingerprint']
         stable['canonical_requirement_fingerprint']=canonical_requirement_scope_fingerprint(rows)
@@ -310,7 +312,19 @@ class ScoringEligibilityAuditTests(unittest.TestCase):
         row={"requirement_id":"support","text":"working with teams","importance":"supporting","match_label":"direct","match_value":1,"evidence_strength":5,"score_eligible":True}
         stable={"canonical_requirements":[row],**audit.compute_deterministic_alignment([row])}
         receipt=audit._receipt(stable)
-        self.assertEqual(receipt["requirements"],[])
+        # B2.32a publishes Supporting rows for evidence-strength reconciliation.
+        self.assertTrue(receipt["score_parity"])
+        self.assertEqual(len(receipt["requirements"]),1)
+        point = receipt["requirements"][0]
+        self.assertEqual(point["requirement_id"], "support")
+        self.assertEqual(point["importance"], "supporting")
+        self.assertEqual(point["component"], "evidence_strength")
+        for key in ("effective_weight", "importance_weight", "group_weight_fraction",
+                    "coverage_numerator_contribution", "component_coverage_points", "overall_coverage_points"):
+            self.assertEqual(point[key], 0)
+        self.assertEqual(point["evidence_strength"], 5)
+        self.assertEqual(point["overall_evidence_points"], 10)
+        self.assertEqual(point["overall_point_contribution"], 10)
         self.assertEqual(audit.counterfactual(stable,receipt,set()),10)
         self.assertEqual(audit.counterfactual(stable,receipt,{"support"}),0)
 

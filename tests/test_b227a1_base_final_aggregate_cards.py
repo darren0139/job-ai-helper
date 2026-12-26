@@ -10,7 +10,7 @@ from docx import Document
 from streamlit.testing.v1 import AppTest
 
 from analysis_stability.stable_evidence_scoring import SCORING_VERSION
-from tailoring.phase9f_base_final_aggregate import build_comparison, coverage_summary
+from tailoring.phase9f_base_final_aggregate import build_comparison, coverage_summary, saved_rank_calculations
 from tailoring.phase9f_base_final_aggregate_ui import read_fitted_projects
 from tailoring.stable_tailoring_ranking import (
     EVIDENCE_MAPPING_VERSION, PROJECT_RANKING_VERSION,
@@ -85,12 +85,17 @@ def streamlit_harness():
 
     from tailoring.phase9f_base_final_aggregate_ui import render_comparison
     from tailoring.phase9f_current_score_v312b216c import METRICS
-    from tests.test_b227a1_base_final_aggregate_cards import comparison
+    from analysis_stability.stable_evidence_scoring import SCORING_VERSION
+    from tests.test_b227a1_base_final_aggregate_cards import comparison, JD_HASH
 
     scope = st.selectbox('Generation to replay', ['App 23 first', 'App 23 next', 'App 158 first'])
     shown = st.checkbox('Open evidence', value=True)
     if shown:
-        current = {'base': {METRICS[0]: 51}, 'final': {METRICS[0]: 51}, 'delta': 0}
+        current = {'application_id': 23, 'generation_id': 'saved-generation',
+                   'verification_id': 'saved-receipt', 'scoring_version': SCORING_VERSION,
+                   'final_docx_sha256': '0' * 64,
+                   'jd_sha256': JD_HASH,
+                   'base': {METRICS[0]: 51}, 'final': {METRICS[0]: 51}, 'delta': 0}
         render_comparison(st, comparison(), current, key=scope)
 
 
@@ -105,11 +110,41 @@ def saved_panel_harness():
 
 
 class AggregateTests(TestCase):
-    def test_saved_panel_opens_on_first_render(self):
+    def test_primary_saved_panel_opens_with_unavailable_feedback(self):
         at = AppTest.from_function(saved_panel_harness).run()
         self.assertFalse(at.exception)
-        self.assertTrue(at.expander[0].proto.expanded)
+        panel = at.expander[0]
+        self.assertTrue(panel.proto.expanded)
         self.assertEqual(at.info[0].value, 'The selected application has no matching saved fitting generation.')
+
+    def test_saved_requirement_calculation_reconciles_and_identifies_overlapping_evidence(self):
+        rank = {
+            'ranking_version': PROJECT_RANKING_VERSION,
+            'qualification_first': True,
+            'requirement_matches': [
+                {'requirement_id': 'team', 'requirement_text': 'Team delivery', 'importance': 'core',
+                 'match_label': 'direct', 'group_weight_fraction': 1.0, 'coverage_points': 36.0,
+                 'evidence_ids': ['ev-shared'], 'evidence_snippets': ['Collaborated with the team.'],
+                 'source': 'python_b229_single_project_witness', 'mapping_similarity': 1.0,
+                 'evidence_mapping_version': EVIDENCE_MAPPING_VERSION},
+                {'requirement_id': 'team_player', 'requirement_text': 'Team player', 'importance': 'core',
+                 'match_label': 'transferable', 'group_weight_fraction': 1.0, 'coverage_points': 19.8,
+                 'evidence_ids': ['ev-shared'], 'evidence_snippets': ['Collaborated with the team.'],
+                 'source': 'python_b229_single_project_witness', 'mapping_similarity': 1.0,
+                 'evidence_mapping_version': EVIDENCE_MAPPING_VERSION},
+            ],
+        }
+        rows = saved_rank_calculations(
+            {'The Great Migration': (rank, {'team': 36.0, 'team_player': 19.8})},
+            policy_status='validated_current',
+        )
+        first = rows['The Great Migration']['team']
+        second = rows['The Great Migration']['team_player']
+        self.assertEqual(first['policy_replay_points'], 36.0)
+        self.assertTrue(first['policy_replay_reconciles_saved'])
+        self.assertEqual(second['policy_match_multiplier'], 0.55)
+        self.assertEqual(second['saved_coverage_points'], 19.8)
+        self.assertEqual(first['overlapping_requirement_ids_on_same_evidence'], ['team_player'])
 
     def test_historical_panel_reuses_only_the_saved_fit_for_the_same_decision(self):
         from tailoring.phase9f_base_final_aggregate_ui import render_historical_comparison
@@ -129,8 +164,10 @@ class AggregateTests(TestCase):
               patch('tailoring.phase9f_base_final_aggregate_ui.render_saved_comparison') as render):
             st = Mock()
             render_historical_comparison(st, **args)
-            owner.assert_called_once_with(158, generation_id=GID)
+            owner.assert_not_called()
             self.assertIs(render.call_args.kwargs['generation'], valid)
+            self.assertEqual(render.call_args.kwargs['generation_id'], GID)
+            self.assertTrue(render.call_args.kwargs['load_execution'])
             self.assertIsNone(render.call_args.kwargs['native_score'])
             render.reset_mock()
             render_historical_comparison(st, **{**args, 'decision': {'decision_fingerprint': 'other'}})
@@ -280,7 +317,7 @@ class AggregateTests(TestCase):
                 read_fitted_projects(fit, **scope)
 
     def test_checkbox_first_click_and_native_stability(self):
-        at = AppTest.from_function(streamlit_harness).run()
+        at = AppTest.from_function(streamlit_harness).run(timeout=10)
         self.assertFalse(at.exception)
 
         def metrics(label):
@@ -335,11 +372,12 @@ class AggregateTests(TestCase):
         self.assertIn('r2', [r['requirement_id'] for r in model['catalog'].values()])
         st = Mock()
         st.container.return_value = st.popover.return_value = nullcontext()
+        st.expander.return_value = nullcontext()
         st.columns.return_value = (nullcontext(), nullcontext())
         with patch(
                 'tailoring.phase9f_base_final_aggregate_ui.project_checkboxes',
                 return_value=['Tracker — Service Desk']):
             render_comparison(st, model, None, key='test')
         st.warning.assert_called_with('Required/Core evidence lost. Check the lost requirements even when the total is unchanged.')
-        st.caption.assert_any_call('Current native verification unavailable')
+        st.caption.assert_any_call('Current native verification unavailable.')
 

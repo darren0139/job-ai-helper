@@ -51,9 +51,9 @@ from tailoring.phase6d_ranking_adapter import (
 
 PROJECT_DEVELOPMENT_ENABLED = PROJECT_TECHNOLOGY_ENABLED
 PROJECT_RANKING_VERSION = "phase6b1-project-ranking-v6" if PROJECT_DEVELOPMENT_ENABLED else "phase6b1-project-ranking-v4"
-SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v4"
+SKILL_RANKING_VERSION = "phase6b1-skill-ranking-v8-technology-first-visible-admission"
 QUALIFICATION_PROJECT_RANKING_VERSION = "phase6b1-project-ranking-qualification-v2"
-QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v2"
+QUALIFICATION_SKILL_RANKING_VERSION = "phase6b1-skill-ranking-qualification-v4-technology-first-visible-admission"
 _HARD_LANES = frozenset({"core", "deal_breaker", "required"})
 EVIDENCE_MAPPING_VERSION = "phase6d-capability-taxonomy-evidence-mapping-v1"
 PROJECT_RELEVANCE_METADATA_VERSION = (
@@ -213,12 +213,11 @@ _SOFT_SKILL_LINE_TERMS = {
 }
 
 _CATEGORY_ORDER = {
-    "game & engine": 0,
-    "programming": 1,
-    "ai & data": 2,
-    "backend & database": 3,
-    "web & app": 4,
-    "tools": 5,
+    "programming": 0,
+    "frameworks & libraries": 1,
+    "databases & data": 2,
+    "tools & platforms": 3,
+    "technical skills": 4,
 }
 
 _PROGRAMMING_LANGUAGE_KEYS = {
@@ -789,6 +788,15 @@ def _deterministic_family_match(
     evidence does not support it, so any LLM proposal for the requirement must
     be discarded.
     """
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import project_witness
+        technical = project_witness(requirement, project_profile.get("evidence_records", []))
+        if technical is not None:
+            label, reason, record = technical
+            return label, [record["evidence_id"]] if record else [], [record["text"]] if record else [], {
+                "recognised": True, "family": None, "capability_id": None,
+                "rule": reason, "source": "python_p3c2c1_technical_witness",
+            }
     scoped = b229_recognition.evidence_requirement(requirement)
     if scoped:
         hits = []
@@ -1138,6 +1146,11 @@ def _bullet_supports_requirement_match(
     match: dict[str, Any],
 ) -> bool:
     """Return whether one bullet carries the matched requirement capability."""
+    if PROJECT_TECHNOLOGY_ENABLED:
+        from tailoring.technical_evidence_linking_p3c2c1 import link_value
+        value = link_value(match, bullet)
+        if value is not None:
+            return value > 0
     if match.get("b229_context"):
         spec = b229_recognition.evidence_requirement(match["b229_context"], include_unmarked_data=True)
         hit = b229_recognition.evaluate(spec, bullet)
@@ -1238,6 +1251,11 @@ def build_bullet_evidence_priorities(
             if requirement_id not in supported:
                 continue
             points = float(match.get("coverage_points", 0.0) or 0.0)
+            if PROJECT_TECHNOLOGY_ENABLED:
+                from tailoring.technical_evidence_linking_p3c2c1 import link_value
+                value = link_value(match, bullet)
+                if value is not None:
+                    points *= value
             evidence_value += points
             if (
                 requirement_id in protected_ids
@@ -2691,6 +2709,7 @@ def _collect_supported_skill_candidates(
                 "skill": display,
                 "skill_key": key,
                 "sources": set(),
+                "source_provenance": [],
                 "category_hints": [],
                 "selected_project_support": False,
                 "selected_project_support_methods": set(),
@@ -2700,6 +2719,14 @@ def _collect_supported_skill_candidates(
             },
         )
         row["sources"].add(source)
+        provenance = {
+            "source": source,
+            "evidence_id": "",
+            "evidence_title": "",
+            "source_field": source.rsplit(".", 1)[-1],
+        }
+        if provenance not in row["source_provenance"]:
+            row["source_provenance"].append(provenance)
 
         # Equivalent skill identities may come from both the frozen resume
         # snapshot and the current Evidence Library. Keep one deterministic
@@ -2748,6 +2775,13 @@ def _collect_supported_skill_candidates(
             key = _normalise_skill_key(value)
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
+            if key in candidates:
+                candidates[key]["source_provenance"].append({
+                    "source": "evidence_library",
+                    "source_field": "skills",
+                    "evidence_id": item.get("id") or item.get("evidence_id") or "",
+                    "evidence_title": title,
+                })
 
         for value in item.get("tools", []) or []:
             add(
@@ -2760,6 +2794,13 @@ def _collect_supported_skill_candidates(
             key = _normalise_skill_key(value)
             if key in candidates and title:
                 candidates[key]["evidence_titles"].add(title)
+            if key in candidates:
+                candidates[key]["source_provenance"].append({
+                    "source": "evidence_library",
+                    "source_field": "tools",
+                    "evidence_id": item.get("id") or item.get("evidence_id") or "",
+                    "evidence_title": title,
+                })
 
         for field in ("skills", "tools"):
             for value in item.get(field) or []:
@@ -2784,26 +2825,31 @@ def _collect_supported_skill_candidates(
 def _skill_category(skill: str, hints: list[str]) -> str:
     key = _normalise_skill_key(skill)
     hint_text = " ".join(_normalise_key(value) for value in hints)
+    from tailoring.technology_display import intrinsic_category
+
+    intrinsic = intrinsic_category(skill)
+    if intrinsic:
+        return intrinsic
 
     if key in _GAME_ENGINE_HINTS or any(term in key for term in ("game ", "gameplay", "unity", "unreal", "fmod")):
-        return "Game & Engine"
+        return "Frameworks & Libraries" if any(term in key for term in ("unity", "unreal", "fmod")) else "Technical Skills"
     if key in _AI_DATA_HINTS or any(term in key for term in ("machine learning", "rag", "llm", "data ", "openai")):
-        return "AI & Data"
+        return "Frameworks & Libraries" if "openai" in key else "Databases & Data"
     if key in _BACKEND_HINTS or any(term in key for term in ("database", "backend", "postgres", "supabase", "security", "api")):
-        return "Backend & Database"
+        return "Databases & Data" if any(term in key for term in ("database", "postgres", "supabase", "sql")) else "Technical Skills"
     if key in _WEB_APP_HINTS or any(term in key for term in ("android", "frontend", "react", "web ", "mobile")):
-        return "Web & App"
+        return "Frameworks & Libraries" if any(term in key for term in ("react", "jetpack", "streamlit", "angular", "vue")) else "Technical Skills"
     if key in _PROGRAMMING_LANGUAGE_KEYS or "language" in hint_text or "languages" in hint_text:
         return "Programming"
     if key in _TOOL_HINTS or "tool" in hint_text or "tools" in hint_text:
-        return "Tools"
+        return "Tools & Platforms"
     if "framework" in hint_text:
-        return "Web & App"
-    if "platform" in hint_text and any(term in key for term in ("unity", "unreal")):
-        return "Game & Engine"
+        return "Frameworks & Libraries"
+    if "platform" in hint_text:
+        return "Tools & Platforms"
     if "concept" in hint_text:
-        return "Backend & Database" if any(term in key for term in ("api", "cloud", "database")) else "Tools"
-    return "Tools"
+        return "Technical Skills"
+    return "Technical Skills"
 
 
 def _frozen_baseline_skill_match(skill_key: str, requirement: dict[str, Any]) -> str:
@@ -3074,6 +3120,7 @@ def build_deterministic_skills_result(
             + (1 if candidate["selected_project_support"] else 0),
         )
 
+        raw_jd_relevance = relevance
         if relevance == 0:
             relevance = 3 if candidate["selected_project_support"] else 2 if candidate["resume_support"] else 1
 
@@ -3090,6 +3137,7 @@ def build_deterministic_skills_result(
                 "skill_key": candidate["skill_key"],
                 "category": _skill_category(candidate["skill"], candidate["category_hints"]),
                 "jd_relevance": relevance,
+                "b243_jd_relevance": raw_jd_relevance,
                 "evidence_strength": evidence_strength,
                 "required_match": required_match,
                 "preferred_match": preferred_match,
@@ -3110,6 +3158,7 @@ def build_deterministic_skills_result(
                 "evidence_titles": sorted(candidate["evidence_titles"]),
                 "supporting_project_evidence": candidate["supporting_project_evidence"],
                 "skill_sources": sorted(candidate["sources"]),
+                "source_provenance": candidate["source_provenance"],
                 "deterministic_priority_score": priority_score,
                 "reason": _skill_ranking_explanation(
                     skill=candidate["skill"],
@@ -3134,15 +3183,37 @@ def build_deterministic_skills_result(
         reverse=True,
     )
 
+    from tailoring.technology_first_skill_admission import (
+        VERSION as visible_admission_version,
+        assess_visible_skill_admission,
+    )
+    for row in rows:
+        admission = assess_visible_skill_admission(
+            row,
+            stable_analysis=stable_analysis,
+            candidate_rows=rows,
+        )
+        row["visible_skill_admission"] = admission
+        row["initial_selection_state"] = (
+            "eligible_for_initial_selection" if admission["eligible"] else "internal_only"
+        )
+        row["actual_rendered_inclusion"] = "pending_exact_document_readback"
+
+    visible_rows = [row for row in rows if row["visible_skill_admission"]["eligible"]]
     primary_rows = [
         row
-        for row in rows
+        for row in visible_rows
         if row["selected_project_support"]
         or row["required_match"]
         or row["preferred_match"]
     ]
-    secondary_rows = [row for row in rows if row not in primary_rows]
-    selected_rows = (primary_rows + secondary_rows)[: max(1, max_items)]
+    secondary_rows = [row for row in visible_rows if row not in primary_rows]
+    from tailoring.unified_content_quality_b243 import initial_skill_order, policy_active
+    ordered = primary_rows + secondary_rows
+    if policy_active(stable_analysis):
+        # Stable sort, actual JD matches before project-supported fallback.
+        ordered.sort(key=initial_skill_order, reverse=True)
+    selected_rows = ordered[: max(1, max_items)]
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in selected_rows:
         grouped[row["category"]].append(row)
@@ -3171,6 +3242,15 @@ def build_deterministic_skills_result(
     result["skill_priorities"] = selected_rows
     result["deterministic_skill_ranking"] = rows
     result["skill_ranking_version"] = skill_version
+    result["visible_skill_admission_policy_version"] = visible_admission_version
+    result["visible_skill_admission_receipt"] = {
+        "policy_version": visible_admission_version,
+        "eligible_skill_keys": [row["skill_key"] for row in visible_rows],
+        "initially_selected_skill_keys": [row["skill_key"] for row in selected_rows],
+        "deferred_eligible_skill_keys": [row["skill_key"] for row in visible_rows if row not in selected_rows],
+        "internal_only_skill_keys": [row["skill_key"] for row in rows if not row["visible_skill_admission"]["eligible"]],
+        "actual_rendered_inclusion": "pending_exact_document_readback",
+    }
     result["skill_selection_owner"] = "python_canonical_supported_evidence_pool"
     result["project_identity_version"] = PROJECT_IDENTITY_VERSION
     result["selected_project_identity_debug"] = (
@@ -3185,4 +3265,10 @@ def build_deterministic_skills_result(
             "were not used."
         ),
     ]
-    return result
+    # Use the same technology identity and display normalizer used by fitting
+    # at the Generate Projects + Skills boundary. This keeps fresh drafts from
+    # inheriting duplicate aliases or category labels that fitting would later
+    # rewrite, while preserving the full deterministic candidate ranking.
+    from tailoring.technology_display import skills_payload
+
+    return skills_payload(result)

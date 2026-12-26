@@ -40,6 +40,7 @@ from tailoring.phase9f_master_resume import (
     build_prepared_master_resume_snapshot,
     inspect_master_resume_upload,
 )
+from tests.fitted_resume_test_support import write_fitted_fixture_docx
 from tests.phase9f_d_test_support import (
     build_scope,
     configure_database,
@@ -50,7 +51,6 @@ from tests.test_phase9f_starting_source_ranking import (
     make_exact_jd,
     resume_profile,
     resume_text,
-    write_resume_artifacts,
 )
 
 
@@ -153,7 +153,43 @@ def write_phase9f_document_verification_fit(
     """Use real fixture documents in place of the external layout engine."""
     projects = fit_inputs["tailored_projects"]
     document = Document(source_docx)
-    document.add_paragraph(projects["recommended_projects"][0]["draft_bullets"][-1])
+    # Source fixtures can be flat or already structured. Locate their exact
+    # project blocks and preserve any existing section boundaries.
+    rows = projects["recommended_projects"]
+    if not rows:
+        raise AssertionError("Expected synthetic projects")
+    paragraphs = document.paragraphs
+    spans = []
+    for row in rows:
+        title = row.get("title") or row.get("display_title")
+        original = list(row.get("bullets") or [])
+        expected = [title, *original]
+        matches = [
+            i for i in range(len(paragraphs) - len(expected) + 1)
+            if [p.text for p in paragraphs[i:i + len(expected)]] == expected
+        ]
+        if not title or not original or len(matches) != 1:
+            raise AssertionError("Cannot locate exact synthetic project block")
+        spans.append((matches[0], matches[0] + len(expected)))
+    start, end = spans[0][0], spans[-1][1]
+    if any(a[1] != b[0] for a, b in zip(spans, spans[1:])):
+        raise AssertionError("Synthetic project blocks are not contiguous")
+    has_projects_heading = start > 0 and paragraphs[start - 1].text == "Projects"
+    has_skills_heading = end < len(paragraphs) and paragraphs[end].text == "Skills"
+    if has_projects_heading != has_skills_heading:
+        raise AssertionError("Synthetic project section has incomplete boundaries")
+    anchor = paragraphs[start]
+    if not has_projects_heading:
+        anchor.insert_paragraph_before("Projects")
+    for row in rows:
+        anchor.insert_paragraph_before(row.get("display_title") or row["title"])
+        for bullet in row["draft_bullets"]:
+            anchor.insert_paragraph_before(bullet, style="List Bullet")
+    if not has_skills_heading:
+        anchor.insert_paragraph_before("Skills")
+    for paragraph in paragraphs[start:end]:
+        element = paragraph._element
+        element.getparent().remove(element)
     document.save(output_docx)
     output_pdf.write_bytes(one_page_pdf_bytes(
         "\n".join(paragraph.text for paragraph in document.paragraphs)
@@ -218,10 +254,10 @@ def make_executable_blueprint(
         connection.close()
 
     profile = report["resume_profile"]
-    docx_path, pdf_path = write_resume_artifacts(
-        artifact_root,
-        str(report["raw_resume_text"]),
-    )
+    docx_path = artifact_root / "approved.docx"
+    pdf_path = artifact_root / "approved.pdf"
+    write_fitted_fixture_docx(docx_path, profile)
+    pdf_path.write_bytes(one_page_pdf_bytes("\n".join(p.text for p in Document(docx_path).paragraphs)))
     generation_id = "phase9f-e-approved-source"
     projects, skills = _sections(profile)
     fit = {
@@ -229,6 +265,7 @@ def make_executable_blueprint(
         "fit_one_page": True,
         "page_count": 1,
         "docx_path": str(docx_path),
+        "docx_sha256": hashlib.sha256(docx_path.read_bytes()).hexdigest(),
         "pdf_path": str(pdf_path),
         "tailored_projects_used": copy.deepcopy(projects),
         "tailored_skills_used": copy.deepcopy(skills),

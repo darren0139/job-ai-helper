@@ -24,13 +24,32 @@ B229A1 = B229A0 + '-v312b229a1-jd-context-v1'
 B229B = B229A1 + '-v312b229b-linux-unix-v1'
 B229C = B229B + '-v312b229c-data-activity-v1'
 B229D = B229C + "-v312b229d-interpersonal-evidence-v1"
-DEFAULT_NATIVE_SCORER = B229D
+P3C2A = B229D + "-p3c2a-qualification-duration-v1"
+P3C2_CONTEXT_STACK = P3C2A + "-p3c2-context-stack-v1"
+P3C2D = P3C2_CONTEXT_STACK + "+p3c2d-v1"
+P3C2D1 = P3C2_CONTEXT_STACK + "+p3c2d-v1.1"
+P3C2D2 = P3C2D1 + "+language-implementation-witness-v1"
+P3C2D3 = P3C2D2 + "+experience-and-test-witness-v1"
+P3C2D4 = P3C2D3 + "+interpersonal-evidence-v2"
+DEFAULT_NATIVE_SCORER = P3C2D4
 ROLLBACK_SCORER = 'stable-evidence-v1.16-phase6d20-v312b219a-software-testing-v1'
 POLICY_ONLY_EDGES = frozenset({
     (B215, B219A), (B219A, B219B), (B219B, B222D1), (B222D1, B219C), (B219C, B229A0),
-    (B229A1, B229B), (B229B, B229C), (B229C, B229D),
+    (P3C2_CONTEXT_STACK, P3C2D), (P3C2D, P3C2D1), (P3C2D1, P3C2D2), (P3C2D2, P3C2D3),
+    (P3C2D3, P3C2D4),
+    (B229A1, B229B), (B229B, B229C), (B229C, B229D), (B229D, P3C2A), (P3C2A, P3C2_CONTEXT_STACK),
 })
 JD_SCOPE_EDGES = frozenset({(B229A0, B229A1)})
+
+# B2.54f corrected JD section inference and can legitimately change canonical
+# requirement scope while the exact saved JD text remains unchanged. Keep this
+# migration separately registered from scoring-only edges so unrelated parser
+# changes cannot silently acquire scope-migration semantics.
+B254F_JD_STRUCTURE_PREVIOUS = "jd-structure-inference-v1.0.3"
+B254F_JD_STRUCTURE_CURRENT = "jd-structure-inference-v1.0.4"
+JD_EXTRACTION_SCOPE_EDGES = frozenset({
+    (B254F_JD_STRUCTURE_PREVIOUS, B254F_JD_STRUCTURE_CURRENT),
+})
 
 def policy_path(old, new):
     if not isinstance(old,str) or not isinstance(new,str) or old == new:
@@ -50,6 +69,10 @@ def policy_path(old, new):
 
 def changes_jd_scope(path):
     return bool(path and any(edge in JD_SCOPE_EDGES for edge in zip(path, path[1:])))
+
+
+def changes_jd_extraction_scope(previous_version, current_version):
+    return (previous_version, current_version) in JD_EXTRACTION_SCOPE_EDGES
 
 
 def needs_exact_recheck(decision, active):

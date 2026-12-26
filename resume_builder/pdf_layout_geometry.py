@@ -1,12 +1,15 @@
 """Measurements of rendered résumé geometry. DOCX margins describe the usable box."""
 from __future__ import annotations
 
+from hashlib import sha256
+from pathlib import Path
 from statistics import mean, median
+from math import isfinite
 from zipfile import BadZipFile
 
 from docx.opc.exceptions import OpcError
 
-VERSION = "b228-native-layout-geometry-v1"
+VERSION = "b228-native-layout-geometry-v4-glyph-advances"
 _HEADINGS = {
     "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
     "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
@@ -28,10 +31,29 @@ def measure_resume_layout(pdf_path, docx_path, *, skill_categories=()):
         if any(value is None for value in margins):
             return {"version": VERSION, "status": "unresolved_docx_margins"}
         left, top, right, bottom = [value.pt for value in margins]
-        with pymupdf.open(str(pdf_path)) as doc:
-            flags = pymupdf.TEXTFLAGS_DICT & ~pymupdf.TEXT_PRESERVE_IMAGES
-            pages = [_measure_page(page, left, top, right, bottom, skill_categories, flags) for page in doc]
-        return {"version": VERSION, "status": "measured", "pages": pages}
+        from resume_builder.native_render_cache_b230 import _hash, _json_hash, active_render_cache
+
+        cache = active_render_cache()
+        key = None
+        categories = tuple(skill_categories)
+        if cache is not None:
+            pdf_bytes = Path(pdf_path).read_bytes()
+            key = _json_hash([VERSION, pymupdf.VersionBind, _hash(pdf_bytes),
+                              [left, top, right, bottom], categories,
+                              None if cache.cross_application else cache.application_id])
+            cached = cache.get_layout(key)
+            if cached is not None:
+                return cached
+            document = pymupdf.open(stream=pdf_bytes, filetype="pdf")
+        else:
+            document = pymupdf.open(str(pdf_path))
+        with document as doc:
+            flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_PRESERVE_IMAGES
+            pages = [_measure_page(page, left, top, right, bottom, categories, flags) for page in doc]
+        result = {"version": VERSION, "status": "measured", "pages": pages}
+        if key is not None:
+            cache.put_layout(key, result)
+        return result
     except (ImportError, OSError, RuntimeError, ValueError, AttributeError, BadZipFile, OpcError):
         return {"version": VERSION, "status": "measurement_unavailable"}
 
@@ -40,22 +62,35 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
     body_right, body_bottom = page.rect.width - right, page.rect.height - bottom
     width = max(1.0, body_right - left)
     height = max(1.0, body_bottom - top)
-    layout = page.get_text("dict", flags=flags)
+    layout = page.get_text("rawdict", flags=flags)
     lines = []
+    advances_by_style = {}
     for block in layout["blocks"]:
         for line in block.get("lines", []):
-            text = "".join(span["text"] for span in line["spans"]).strip()
+            spans = line["spans"]
+            text = "".join(char["c"] for span in spans for char in span["chars"]).strip()
             if text and line["dir"][0] > 0.99:
-                lines.append((line["bbox"], text))
+                for span in spans:
+                    style = (span["font"], span["size"], span["flags"])
+                    samples = advances_by_style.setdefault(style, {})
+                    chars = span["chars"]
+                    for index, char in enumerate(chars):
+                        advance = (chars[index + 1]["origin"][0] - char["origin"][0]
+                                   if index + 1 < len(chars) else char["bbox"][2] - char["origin"][0])
+                        if 0 < advance <= span["size"] * 2:
+                            samples.setdefault(char["c"], []).append(advance)
+                tail = spans[-1]
+                lines.append((line["bbox"], text, (tail["font"], tail["size"], tail["flags"])))
     lines.sort(key=lambda row: (round(row[0][1], 0), row[0][0]))
     skill_lines = {}
+    project_lines = []
     previous = None
     current_section = ""
     active_category = None
     gaps = {"between_sections": [], "within_sections": []}
-    text_heights = [box[3] - box[1] for box, _ in lines]
+    text_heights = [box[3] - box[1] for box, _, _ in lines]
     gap_threshold = max(4.0, median(text_heights) * 0.55) if text_heights else 4.0
-    for box, text in lines:
+    for box, text, tail_style in lines:
         heading = text.upper().rstrip(":")
         is_heading = heading in _HEADINGS
         if previous and box[1] - previous > gap_threshold:
@@ -68,20 +103,33 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         if is_heading:
             active_category = None
             current_section = heading
+        elif current_section in {"PROJECTS", "TECHNICAL PROJECTS"}:
+            project_lines.append({"width_pt": round(box[2] - box[0], 2),
+                                  "height_pt": round(box[3] - box[1], 2),
+                                  "top_pt": round(box[1], 2), "bottom_pt": round(box[3], 2)})
         elif current_section in {"SKILLS", "TECHNICAL SKILLS"}:
             for category in skill_categories:
                 if text.casefold().startswith(category.casefold() + ":"):
                     active_category = category
                     break
             if active_category:
+                glyphs = {char: round(median(samples), 3)
+                          for char, samples in advances_by_style.get(tail_style, {}).items()}
                 skill_lines.setdefault(active_category, []).append({
                     "width_pt": round(box[2] - box[0], 2),
                     "right_slack_pt": round(max(0, body_right - box[2]), 2),
                     "characters": len(text),
                     "bottom_pt": round(box[3], 2),
+                    "glyph_advances_pt": glyphs,
                 })
-    top_y = min((box[1] for box, _ in lines), default=top)
-    bottom_y = max((box[3] for box, _ in lines), default=top)
+    # A complete Skills paragraph on an actual PDF line is stronger
+    # evidence than inferring no wrapping from a category heading alone.
+    # Matching the full text also works when Skills continues on a new page.
+    prefixes = tuple(f"{category.casefold()}:" for category in skill_categories)
+    complete_skill_line_ids = sorted({_line_identity(text) for _, text, _ in lines
+                                      if text.casefold().startswith(prefixes)})
+    top_y = min((box[1] for box, _, _ in lines), default=top)
+    bottom_y = max((box[3] for box, _, _ in lines), default=top)
     return {
         "page_size_pt": [round(page.rect.width, 2), round(page.rect.height, 2)],
         "margins_pt": {"left": left, "top": top, "right": right, "bottom": bottom},
@@ -93,21 +141,55 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         "text_above_body_pt": round(max(0, top - top_y), 2),
         "text_below_body_pt": round(max(0, bottom_y - body_bottom), 2),
         "mean_horizontal_line_utilization": round(mean(min(1.0, (box[2] - box[0]) / width)
-                                                       for box, _ in lines), 4) if lines else None,
+                                                       for box, _, _ in lines), 4) if lines else None,
         "line_count": len(lines),
+        "complete_skill_line_ids": complete_skill_line_ids,
         "skill_categories": {key: {"line_count": len(rows), "wrapped_lines": len(rows) - 1,
                                    "last_line": rows[-1]} for key, rows in skill_lines.items()},
+        "project_line_measurements": project_lines,
         "observed_internal_gaps": gaps,
     }
 
 
+def _line_identity(text):
+    return sha256(" ".join(text.split()).casefold().encode("utf-8")).hexdigest()
+
+
+def single_line_skill_categories(layout, skill_lines):
+    observed = {identity for page in (layout or {}).get("pages", [])
+                for identity in page.get("complete_skill_line_ids", [])}
+    return {row["category"] for row in skill_lines
+            if _line_identity(f"{row['category']}: " + ", ".join(row["items"])) in observed}
+
+
 def estimate_skill_line_cost(layout, category, label):
     """Use measured tail width for ordering. Actual renders decide feasibility."""
-    pages = layout.get("pages") or []
+    pages = (layout or {}).get("pages") or []
     if not pages:
         return None
-    line = (pages[0]["skill_categories"].get(category) or {}).get("last_line")
+    line = ((pages[0].get("skill_categories") or {}).get(category) or {}).get("last_line")
     if not line:
         return 1
-    mean_character_width = line["width_pt"] / max(1, line["characters"])
-    return int(mean_character_width * (len(label) + 2) > line["right_slack_pt"])
+    width = estimate_skill_addition_width(line, label)
+    return int(width is None or width > max(0.0, float(line["right_slack_pt"]) - 2.0))
+
+
+def estimate_skill_addition_width(line, label):
+    """Estimate the actual appended text, including its comma and space."""
+    try:
+        mean_width = float(line["width_pt"]) / int(line["characters"])
+        slack = float(line["right_slack_pt"])
+        if not isfinite(mean_width) or not isfinite(slack) or mean_width <= 0:
+            return None
+    except (KeyError, ValueError, TypeError, ZeroDivisionError, OverflowError):
+        return None
+    glyphs = line.get("glyph_advances_pt") or {}
+    if not isinstance(glyphs, dict):
+        glyphs = {}
+    widths = []
+    for char in ", " + label:
+        advance = glyphs.get(char, mean_width)
+        if not isinstance(advance, (int, float)) or not isfinite(advance) or advance <= 0:
+            advance = mean_width
+        widths.append(float(advance))
+    return sum(widths)

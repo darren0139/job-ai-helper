@@ -84,6 +84,62 @@ class CompletePoolTests(unittest.TestCase):
         _, roomy = propose_complete(self.pool, self.projects, with_space(180), self.normal, self.base, self.settings)
         self.assertTrue(next(item for item in roomy["bullets"] if item["text"] == long)["shortlisted"])
 
+    def test_full_pool_can_trade_a_low_relevance_skill_line_for_project_evidence(self):
+        self.pool["base_profile"]["skills"]["Tools"].append("Inkscape")
+        self.fit["tailored_skills_used"]["skill_lines"].append({"category": "Tools", "items": ["Inkscape"]})
+        options = {**self.settings, "adaptive_skills_mode": "full_pool_optimized"}
+        moves, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        joint = next(move for move in moves if move["strategy"] == "reinvest_skill_space"
+                     and move.get("bullet_added") == self.migration and move.get("skill_removed") == "Inkscape")
+        self.assertEqual(joint["skills"]["skill_lines"], [{"category": "Programming", "items": ["C++", "Python"]}])
+        self.assertIn(self.migration, joint["projects"]["recommended_projects"][0]["draft_bullets"])
+        locked, diagnostics = propose_complete(
+            self.pool, self.projects, self.fit, self.normal, self.base, {**options, "lock_skills": True})
+        self.assertEqual(locked, [])
+        self.assertEqual(diagnostics["reason"], "locked_or_manual")
+
+    def test_skill_exchange_can_use_relevance_even_where_requirement_is_already_covered(self):
+        jd = "Qualifications\nProficiency in database."
+        bullet = "Migrated company records from PostgreSQL to a managed database."
+        current = native(jd, bullets=[bullet], skills=("Inkscape", "Python"))
+        self.pool["base_profile"]["skills"]["Tools"].append("Inkscape")
+        self.fit["tailored_skills_used"]["skill_lines"] = [
+            {"category": "Programming", "items": ["Python"]},
+            {"category": "Tools", "items": ["Inkscape"]},
+        ]
+        moves, admission = propose_complete(
+            self.pool, self.projects, self.fit, current, current,
+            {**self.settings, "adaptive_skills_mode": "full_pool_optimized"})
+        postgres = next(row for row in admission["skills"] if row["text"] == "PostgreSQL")
+        self.assertEqual(postgres["hits"], [])
+        self.assertTrue(postgres["selection_associations"])
+        self.assertTrue(postgres["project_evidence"][0]["fit_selected_project"])
+        self.assertTrue(any(move["strategy"] == "exchange_skill" and move["skill_added"] == "PostgreSQL"
+                            and move["skill_removed"] == "Inkscape" for move in moves))
+
+    def test_final_density_uses_authenticated_inline_skills_and_distinct_achievements(self):
+        skills = self.fit["tailored_skills_used"]
+        skills["skill_lines"].append({"category": "Databases & Data", "items": ["SQLite"]})
+        profile = self.pool["base_profile"]
+        profile["skills"]["Tools"].extend(["PostgreSQL", "Inkscape"])
+        self.fit["layout_geometry"] = {"pages": [{
+            "skill_categories": {"Databases & Data": {"line_count": 1, "last_line": {
+                "width_pt": 100, "characters": 20, "right_slack_pt": 300}}},
+        }]}
+        options = {**self.settings, "adaptive_skills_mode": "full_pool_optimized",
+                   "final_density_restoration": True}
+        moves, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        joint = next(move for move in moves if move["strategy"] == "restore_achievement_and_inline_skills"
+                     and move["bullet_added"] == self.migration)
+        self.assertIn("PostgreSQL", joint["skills_added"])
+        self.assertTrue(all("Inkscape" not in move.get("skills_added", []) for move in moves))
+        original = self.projects["recommended_projects"][0]["draft_bullets"]
+        self.assertEqual(joint["projects"]["recommended_projects"][0]["draft_bullets"], [*original, self.migration])
+        self.assertTrue(all(not move.get("skill_removed") and not move.get("bullet_removed") for move in moves))
+        locked, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base,
+                                     {**options, "lock_projects": True})
+        self.assertEqual(locked, [])
+
     def test_exclusions_and_manual_selection_are_reported(self):
         result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, {
             **self.settings, "excluded_skill_keys": ["Linux CLI"],
@@ -164,11 +220,11 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         return {"status": "verified", "jd_sha256": "same JD", "before_docx_sha256": "base",
                 "after_docx_sha256": verification["document_analysis"]["final_document_sha256"], "lanes": {}}
 
-    def run_review(self, propose, maximum=9, seconds=60):
+    def run_review(self, propose, maximum=9, seconds=60, checkpoint=None, **settings):
         from unittest.mock import patch
         from tailoring.joint_gap_campaign_b228d5 import review
 
-        def scan(*args):
+        def scan(*args, control=None):
             proposals = propose(*args)
             return proposals, {"constructed_candidate_count": len(proposals), "cheap_evaluation_count": len(proposals)}
         with patch("tailoring.b228h_candidate_search.propose_complete", side_effect=scan):
@@ -176,8 +232,54 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                           bonus=self.bonus, settings={"joint_screening_mode": "complete",
                                                      "joint_initial_render_limit": 1,
                                                      "joint_elapsed_limit_seconds": seconds,
-                                                     "joint_source_pool": {"base_sha256": "base"}},
+                                                     "joint_source_pool": {"base_sha256": "base"},
+                                                     "joint_checkpoint": checkpoint, **settings},
                           limit=maximum)
+
+    def test_checkpoint_continues_bounded_search_and_retries_transient_render(self):
+        from unittest.mock import patch
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint, checkpoint_identity
+
+        identity = checkpoint_identity(application_id=1, input_fingerprint="fit", renderer="libreoffice",
+                                       authority="jd1", source_pool=[])
+        checkpoint = SearchCheckpoint(self.root / "disposable-search.db", identity)
+
+        def propose(*_):
+            return [self.proposal("first", "equivalent"), self.proposal("winner", "combined")]
+
+        with patch.object(self, "render", side_effect=TimeoutError("transient renderer timeout")):
+            interrupted = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertEqual(interrupted["checkpoint_errors"], 0)
+        self.assertEqual(interrupted["probes"][0]["error_type"], "TimeoutError")
+        self.assertFalse(checkpoint.load()["first"]["conclusive"])
+
+        def must_use_queue(*_):
+            self.fail("The initial queue was reconstructed before continuing")
+
+        resumed = self.run_review(must_use_queue, maximum=1, checkpoint=checkpoint)
+        self.assertTrue(resumed["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
+        self.assertEqual(resumed["best_feasible"]["signature"], "winner")
+        self.assertIn("first", [item["signature"] for item in checkpoint.load()["search"]["pending"]])
+        changed = checkpoint_identity(application_id=1, input_fingerprint="fit", renderer="changed",
+                                      authority="jd1", source_pool=[])
+        self.assertEqual(SearchCheckpoint(checkpoint.path, changed).load(), {})
+
+    def test_checkpoint_keyboard_interrupt_keeps_inflight_and_pending_candidates(self):
+        from unittest.mock import patch
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+
+        checkpoint = SearchCheckpoint(self.root / "interrupt-search.db", "interrupt-context")
+        def propose(*_):
+            return [self.proposal("first", "equivalent"), self.proposal("winner", "combined")]
+        with patch.object(self, "render", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        pending = checkpoint.load()["search"]["pending"]
+        self.assertEqual({item["signature"] for item in pending}, {"first", "winner"})
+        resumed = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertTrue(resumed["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
 
     def test_neutral_compaction_unlocks_same_score_native_improvement_and_reuses_cache(self):
         def propose(pool, source, fit, *_):
@@ -195,6 +297,139 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertEqual(receipt["best_feasible"]["normal_fit_comparison"]["reason"],
                          "verified_requirement_evidence_gain")
         self.assertEqual(receipt["probes"][0]["status"], "held")
+
+    def test_after_compaction_search_only_renders_proposals_screened_against_new_frontier(self):
+        def propose(pool, source, fit, *_):
+            if fit is self.fit:
+                return [self.proposal("layout", "compacted"), self.proposal("stale", "obsolete edit")]
+            return [self.proposal("joint", "combined")]
+
+        receipt = self.run_review(propose)
+        self.assertEqual(self.requests, ["compacted", "combined"])
+        self.assertEqual(receipt["best_feasible"]["signature"], "joint")
+
+    def test_score_neutral_support_only_skill_addition_cannot_win(self):
+        from docx import Document
+        from unittest.mock import patch
+
+        extra_skills = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Inkscape"]}]}
+        proposal = {**self.proposal("more-skills", "Original evidence"), "skills": extra_skills}
+        def render(projects, skills, _):
+            fit = self.make_fit("extra-skill", projects, 3)
+            doc = Document()
+            doc.add_paragraph("Tools: SQL, Inkscape")
+            doc.save(fit["docx_path"])
+            return {**fit, "tailored_skills_used": skills}
+
+        with patch.object(self, "render", side_effect=render):
+            receipt = self.run_review(lambda *_: [proposal], adaptive_skills_mode="full_pool_optimized")
+        self.assertIsNone(receipt["best_feasible"])
+        self.assertEqual(receipt["probes"][0]["reason"], "skill_only_no_distinct_jd_relevance_gain")
+
+    def test_final_density_holds_wrapped_skills_and_preserves_the_exact_native_floor(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tests.fitted_resume_test_support import write_fitted_fixture_docx
+
+        self.analysis.update(required_core_coverage_score=50, preferred_coverage_score=0, evidence_strength_score=40)
+        expected = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Inkscape"]}]}
+        proposal = {**self.proposal("restore-supported", "Original evidence"),
+                    "strategy": "restore_inline_skill", "skills": expected, "skills_added": ["Inkscape"],
+                    "density_skill_credits": {"Inkscape": 1500}}
+        self.fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": 1}}
+        native_verify = self.verify
+
+        def verify(fit):
+            result = native_verify(fit)
+            selected_base = deepcopy(self.analysis)
+            selected_base["canonical_requirements"][0].update(match_label="none", evidence_strength=0)
+            result["selected_base_analysis"] = {"stable_analysis": selected_base}
+            result["approval_ready"] = True
+            return result
+
+        def render(projects, skills, _):
+            fit = self.make_fit("restored-skills", projects, 2)
+            path = Path(fit["docx_path"])
+            write_fitted_fixture_docx(path, {
+                "projects": [{"title": "Project Alpha", "bullets": ["Original evidence"]}],
+                "skills": {"Tools": ["SQL", "Inkscape"]},
+            })
+            fit["docx_sha256"] = sha256(path.read_bytes()).hexdigest()
+            fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": lines}}
+            return {**fit, "tailored_skills_used": skills, "page_density_mode": "maximize",
+                    "density_target_max": 0.97, "page_fill_ratio": 0.95}
+
+        with patch.object(self, "render", side_effect=render), patch.object(self, "verify", side_effect=verify):
+            lines = 2
+            blocked = self.run_review(lambda *_: [proposal], maximum=1,
+                                      final_density_restoration=True, page_density_mode="maximize")
+            self.assertEqual(blocked["probes"][0]["reason"], "final_density_skills_wrapped")
+            self.assertIsNone(blocked["best_feasible"])
+            lines = 1
+            passed = self.run_review(lambda *_: [proposal], maximum=1,
+                                     final_density_restoration=True, page_density_mode="maximize")
+        self.assertIsNotNone(passed["best_feasible"])
+        self.assertTrue(passed["best_feasible"]["final_density_verified"]["horizontal_lines_preserved"])
+        self.assertEqual(passed["best_feasible"]["native"]["score_delta"], 0)
+
+    def test_density_reuses_latest_verified_slate_and_skips_rejected_addition(self):
+        from hashlib import sha256
+        from pathlib import Path
+        from unittest.mock import patch
+
+        from tests.fitted_resume_test_support import write_fitted_fixture_docx
+
+        self.analysis.update(required_core_coverage_score=50, preferred_coverage_score=0, evidence_strength_score=40)
+        self.fit["layout_geometry"]["pages"][0]["skill_categories"] = {"Tools": {"line_count": 1}}
+        native_verify = self.verify
+
+        def move(current, addition, quality):
+            existing = current["tailored_skills_used"]["skill_lines"][0]["items"]
+            proposal = self.proposal(addition, "Original evidence")
+            return {**proposal, "strategy": "restore_inline_skill",
+                    "skills": {"skill_lines": [{"category": "Tools", "items": [*existing, addition]}]},
+                    "skills_added": [addition], "density_skill_credits": {addition: quality}}
+
+        def screen(pool, source, current, *_):
+            labels = current["tailored_skills_used"]["skill_lines"][0]["items"]
+            if labels == ["SQL"]:
+                return [move(current, "Inkscape", 2000), move(current, "Git", 1500)]
+            if labels == ["SQL", "Git"]:
+                return [move(current, "Docker", 1700)]
+            return []
+
+        def verify(fit):
+            result = native_verify(fit)
+            selected_base = deepcopy(self.analysis)
+            selected_base["canonical_requirements"][0].update(match_label="none", evidence_strength=0)
+            result["selected_base_analysis"] = {"stable_analysis": selected_base}
+            result["approval_ready"] = True
+            return result
+
+        def render(projects, skills, _):
+            labels = skills["skill_lines"][0]["items"]
+            name = labels[-1]
+            fit = self.make_fit(name, projects, 2)
+            path = Path(fit["docx_path"])
+            write_fitted_fixture_docx(path, {"projects": [{"title": "Project Alpha",
+                                                         "bullets": ["Original evidence"]}],
+                                            "skills": {"Tools": labels}})
+            fit["docx_sha256"] = sha256(path.read_bytes()).hexdigest()
+            fit["layout_geometry"]["pages"][0]["skill_categories"] = {
+                "Tools": {"line_count": 2 if name == "Inkscape" else 1}
+            }
+            return {**fit, "tailored_skills_used": skills, "page_density_mode": "maximize",
+                    "density_target_max": 0.97, "page_fill_ratio": 0.95}
+
+        with patch.object(self, "render", side_effect=render), patch.object(self, "verify", side_effect=verify):
+            receipt = self.run_review(screen, maximum=5, final_density_restoration=True, page_density_mode="maximize")
+        self.assertEqual(receipt["probes"][0]["reason"], "final_density_skills_wrapped")
+        self.assertEqual(receipt["best_feasible"]["retained_skills"], [("Tools", ("SQL", "Git", "Docker"))])
+        self.assertEqual(receipt["best_feasible"]["rank"][-1], (1700, 1500))
+        self.assertEqual(receipt["stop_reason"], "candidate_space_exhausted")
+        self.assertEqual(receipt["density_frontiers_screened"], 3)
 
     def test_progresses_past_equivalent_rounds_with_unexplored_combinations(self):
         def propose(*_):
@@ -232,6 +467,59 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertEqual(sources["base_profile"]["skills"], {"Tools": ["Linux CLI", "SQL"]})
         with self.assertRaisesRegex(ValueError, "identity_mismatch"):
             build_source_pool(base_path=path, base_sha256="0" * 64, resume_profile={}, evidence_items=[])
+
+    def test_deadline_reaches_renderer_and_skips_verification_after_expiry(self):
+        from unittest.mock import patch
+
+        calls = []
+        clock = [100.0]
+        verify = self.verify
+
+        def render(projects, skills, header, *, control):
+            self.assertEqual(control.deadline, 105.0)
+            clock[0] = 106.0
+            return {}
+
+        def track(fit):
+            calls.append(fit)
+            return verify(fit)
+
+        self.render, self.verify = render, track
+        with patch("tailoring.fit_execution_control.perf_counter", side_effect=lambda: clock[0]), \
+             patch("tailoring.joint_gap_campaign_b228d5.perf_counter", side_effect=lambda: clock[0]):
+            result = self.run_review(lambda *_: [self.proposal("late", "combined")],
+                                     seconds=5, joint_controlled_render=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(result["best_feasible"])
+        self.assertEqual(result["stop_reason"], "elapsed_time_budget_exhausted")
+        self.assertEqual(result["probes"][0]["status"], "interrupted")
+
+    def test_cancellation_preserves_verified_candidate_and_leaves_inflight_retryable(self):
+        from threading import Event
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+
+        cancelled = Event()
+        checkpoint = SearchCheckpoint(self.root / "cancelled.db", "cancelled")
+        render = self.render
+        first, second = self.proposal("verified", "combined"), self.proposal("cancelled", "other")
+
+        def stop_during_second(projects, skills, header, *, control):
+            if self.requests:
+                cancelled.set()
+                control.check()
+            return render(projects, skills, header)
+
+        self.render = stop_during_second
+        result = self.run_review(lambda *_: [first, second], checkpoint=checkpoint,
+                                 cancel_requested=cancelled.is_set, joint_controlled_render=True)
+        self.assertEqual(result["stop_reason"], "cancelled")
+        self.assertEqual(result["status"], "review_available")
+        self.assertEqual(result["best_feasible"]["status"], "verified_feasible")
+        interrupted = result["probes"][-1]
+        self.assertEqual(interrupted["status"], "interrupted")
+        stored = checkpoint.load()
+        self.assertNotIn(interrupted["signature"], stored)
+        self.assertIn(interrupted["signature"], {move["signature"] for move in stored["search"]["pending"]})
 
     def test_elapsed_budget_and_foreign_document_are_fail_closed(self):
         propose = lambda *_: [self.proposal("winner", "combined")]

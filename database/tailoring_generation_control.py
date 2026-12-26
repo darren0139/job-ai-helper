@@ -412,6 +412,7 @@ def record_generation_metadata(
         ),
     )
     connection.commit()
+    base_manager.invalidate_generation_views()
     connection.close()
 
 
@@ -438,20 +439,77 @@ def get_tailoring_generation(
 def list_tailoring_generations(
     application_id: int,
 ) -> list[dict[str, Any]]:
-    init_tailoring_generation_control()
+    from tailoring.ui_timing import timed_ui_call
+
+    from tailoring.ui_timing import timing_enabled, ui_timing_event
+    from sys import _getframe
+
+    caller = None
+    if timing_enabled():
+        frames = []
+        frame = _getframe(1)
+        while frame is not None and len(frames) < 8:
+            frames.append(frame.f_code.co_name)
+            frame = frame.f_back
+        caller = "/".join(frames)
+        ui_timing_event("generation_list", f"caller={caller} projection=full")
+    timed_ui_call("generation_list_schema", init_tailoring_generation_control)
     connection = _connect()
     cursor = connection.cursor()
-    cursor.execute(
-        _JOIN_SQL
-        + """
-        WHERE versions.application_id = ?
-        ORDER BY versions.updated_at DESC, versions.id DESC
-        """,
-        (int(application_id),),
-    )
-    rows = cursor.fetchall()
-    connection.close()
-    return [_generation_from_row(row) for row in rows]
+    try:
+        timed_ui_call("generation_list_query", cursor.execute, _JOIN_SQL + _LIST_ORDER, (int(application_id),))
+        rows = timed_ui_call("generation_list_fetch", cursor.fetchall)
+    finally:
+        connection.close()
+    if caller:
+        sizes = {field: sum(len((row[field] or "").encode("utf-8")) for row in rows)
+                 for field in _GENERATION_JSON}
+        ui_timing_event("generation_list", f"caller={caller} rows={len(rows)} json_bytes={sum(sizes.values())} "
+                        + " ".join(f"{field}_bytes={size}" for field, size in sizes.items()))
+    return timed_ui_call("generation_list_deserialize", lambda: [_generation_from_row(row) for row in rows])
+
+
+_LIST_ORDER = """
+    WHERE versions.application_id = ?
+    ORDER BY versions.updated_at DESC, versions.id DESC
+"""
+_GENERATION_JSON = (
+    "candidate_pool_json", "project_inputs_json", "fit_estimate_json",
+    "projects_json", "skills_json", "fit_result_json", "generation_settings_json",
+)
+_SUMMARY_COLUMNS = """
+    versions.id, versions.application_id, versions.generation_id,
+    versions.persistence_version, versions.docx_path, versions.pdf_path,
+    versions.created_at, versions.updated_at,
+    NULL AS candidate_pool_json, NULL AS project_inputs_json,
+    NULL AS fit_estimate_json, NULL AS projects_json, NULL AS skills_json,
+    CASE WHEN json_type(CASE WHEN json_valid(fit_result_json) THEN fit_result_json END) = 'object'
+         THEN json_object(
+            'page_count', fit_result_json -> '$.page_count',
+            'fit_one_page', fit_result_json -> '$.fit_one_page')
+    END AS fit_result_json,
+    generation_settings_json,
+"""
+
+
+def list_tailoring_generation_summaries(application_id: int) -> list[dict[str, Any]]:
+    """Navigation metadata only. Fetch the selected full generation for validation or edits."""
+    from contextlib import closing
+    from tailoring.ui_timing import timed_ui_call, ui_timing_event
+
+    init_tailoring_generation_control()
+    with closing(_connect()) as connection:
+        rows = timed_ui_call(
+            "generation_summary_query",
+            lambda: connection.execute(_JOIN_SQL.replace("versions.*,", _SUMMARY_COLUMNS) + _LIST_ORDER,
+                                       (int(application_id),)).fetchall(),
+        )
+    if ui_timing_event("generation_summary", f"rows={len(rows)}"):
+        total = sum(len((row[key] or "").encode("utf-8")) for row in rows
+                    for key in ("generation_settings_json", "fit_result_json"))
+        ui_timing_event("generation_summary", f"json_bytes={total}")
+    return timed_ui_call("generation_summary_decode",
+                         lambda: [{**_generation_from_row(row), "_display_summary": True} for row in rows])
 
 
 def find_cached_tailoring_generation(
@@ -574,6 +632,13 @@ def approve_tailoring_generation(
             raise ValueError('Phase 9F Base no-regression approval hold: '
                              + str(floor.get('reason') or 'Unknown reason'))
 
+    if not is_normal_phase9f:
+        from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+        fit = fitted_document(state)
+        if fit.get("docx_path") and audit_fit(fit)["status"] != "checked":
+            raise ValueError("Fitted DOCX achievement uniqueness requires review before approval.")
+
     # Existing pre-Phase-7 generations may not have a metadata row yet.
     record_generation_metadata(
         application_id=application_id,
@@ -626,6 +691,7 @@ def approve_tailoring_generation(
     )
     connection.commit()
     connection.close()
+    base_manager.invalidate_generation_views()
     approved = get_tailoring_generation(application_id, generation_id)
     if approved is None:
         raise RuntimeError("Approved generation could not be reloaded.")
@@ -672,6 +738,7 @@ def archive_tailoring_generation(
         (now, int(application_id), str(generation_id)),
     )
     connection.commit()
+    base_manager.invalidate_generation_views()
     connection.close()
 
 
@@ -1191,6 +1258,7 @@ def delete_tailoring_generation(
         )
         version_deleted = max(0, int(cursor.rowcount or 0))
         connection.commit()
+        base_manager.invalidate_generation_views()
     except Exception:
         connection.rollback()
         raise
@@ -1320,6 +1388,7 @@ def delete_application_generation_control(
     from database.phase9f_bestof_review_state import delete_bestof_display_receipts
     delete_bestof_display_receipts(int(application_id), connection=connection)
     connection.commit()
+    base_manager.invalidate_generation_views()
     connection.close()
     return {
         "metadata_deleted": metadata_deleted,

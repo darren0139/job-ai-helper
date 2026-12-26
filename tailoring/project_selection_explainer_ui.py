@@ -132,12 +132,13 @@ def render_project_selection_explainer(
             _bound_candidate_sources, render_project_bullet_source_comparison,
         )
         from tailoring.phase9f_pre_fit_decision_explorer_v281 import render_pre_fit_decision_explorer
-        candidates, source_note = _bound_candidate_sources(phase9f_execution, current_phase9e_decision)
-        if candidates is not None:
-            render_pre_fit_decision_explorer(st, projects=projects, candidates=candidates,
-                                             application_id=application_id, stable_analysis=stable_analysis)
-        else:
-            st.info("Pre-fit interactive comparison unavailable: " + source_note)
+        if st.checkbox("Inspect pre-fit project candidates", key=f"phase9f_prefit_candidates_{application_id}"):
+            candidates, source_note = _bound_candidate_sources(phase9f_execution, current_phase9e_decision)
+            if candidates is not None:
+                render_pre_fit_decision_explorer(st, projects=projects, candidates=candidates,
+                                                 application_id=application_id, stable_analysis=stable_analysis)
+            else:
+                st.info("Pre-fit interactive comparison unavailable: " + source_note)
         if st.checkbox("Show advanced — original project ranking and full bullet allocation records",
                        value=False,key=f"phase9f_prefit_explorer_advanced_{int(application_id)}"):
             from tailoring.phase9f_explainer_clarity_v2_2 import project_selection_summary

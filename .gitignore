@@ -57,3 +57,25 @@ debug_exports/
 
 # Local browser-extension build output
 dist/browser_extension/
+
+# Private exact regression packets and transient replay output
+/.private-replay/
+
+# Additional privacy protection
+*.bak
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+.env.*
+!.env.example
+!.env.template
+/private_fixtures/
+/private_audits/
+*_debug_bundle_*.json
+*_optimizer_diagnostics.json
+*_selection_debug.json
+*_jd_diagnostics_*.json
+*_publication_audit*.json

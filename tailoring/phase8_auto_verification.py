@@ -11,6 +11,7 @@ from tailoring.phase8_verification import (
     build_phase8_generation_snapshot_fingerprint,
     document_artifact_is_current,
 )
+from tailoring.final_uniqueness_b249d import receipt_policy_is_current
 from tailoring.job_match_ab_analysis import inspect_job_match_ab_lifecycle
 
 PHASE8_AUTO_VERIFY_VERSION = "phase8-auto-verify-v1"
@@ -37,12 +38,26 @@ def phase8_verification_is_current(
 ) -> bool:
     if not isinstance(verification, dict) or not isinstance(generation_state, dict):
         return False
+    expected_generation_id = str(generation_state.get("generation_id") or "").strip()
+    receipt_generation_id = str(verification.get("generation_id") or "").strip()
+    if expected_generation_id and receipt_generation_id != expected_generation_id:
+        return False
+    expected_application_id = generation_state.get("application_id")
+    receipt_application_id = verification.get("application_id")
+    if expected_application_id is not None:
+        try:
+            if receipt_application_id is None or int(receipt_application_id or 0) != int(expected_application_id):
+                return False
+        except (TypeError, ValueError, OverflowError):
+            return False
     if not isinstance(generation_state.get("fit_result"), dict):
         return False
     if ((generation_state.get('generation_settings') or {}).get('phase9f_f_normal_lifecycle')
             and not isinstance(verification.get('document_analysis'), dict)):
         return False  # A legacy profile comparison is not a document-grounded certificate.
     if not document_artifact_is_current(verification, generation_state):
+        return False
+    if not receipt_policy_is_current(verification, generation_state):
         return False
     if str(verification.get("phase8_version") or "").strip() != PHASE8_VERIFICATION_VERSION:
         return False
@@ -74,6 +89,18 @@ def phase8_verification_refresh_reason(
         return "verification_missing"
     if not isinstance(generation_state, dict):
         return "generation_missing"
+    expected_generation_id = str(generation_state.get("generation_id") or "").strip()
+    receipt_generation_id = str(verification.get("generation_id") or "").strip()
+    if expected_generation_id and receipt_generation_id != expected_generation_id:
+        return "generation_binding_mismatch"
+    expected_application_id = generation_state.get("application_id")
+    receipt_application_id = verification.get("application_id")
+    if expected_application_id is not None:
+        try:
+            if receipt_application_id is None or int(receipt_application_id or 0) != int(expected_application_id):
+                return "application_binding_mismatch"
+        except (TypeError, ValueError, OverflowError):
+            return "application_binding_mismatch"
     if not isinstance(generation_state.get("fit_result"), dict):
         return "fit_missing"
     if ((generation_state.get('generation_settings') or {}).get('phase9f_f_normal_lifecycle')
@@ -81,6 +108,8 @@ def phase8_verification_refresh_reason(
         return 'legacy_profile_only_requires_new_selected_base_docx_verification'
     if not document_artifact_is_current(verification, generation_state):
         return 'actual_final_document_changed_or_unavailable'
+    if not receipt_policy_is_current(verification, generation_state):
+        return 'achievement_uniqueness_requires_fresh_verification'
     if str(verification.get("phase8_version") or "").strip() != PHASE8_VERIFICATION_VERSION:
         return "phase8_version_mismatch"
     if (

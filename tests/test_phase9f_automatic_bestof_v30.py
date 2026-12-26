@@ -175,7 +175,8 @@ class ExplicitActionIntegration(unittest.TestCase):
         root=Path(__file__).resolve().parents[1]
         app=(root/'app.py').read_text(encoding='utf-8')
         self.assertEqual(app.count('mark_fit_request(st, int(current_application_id)'),3)
-        self.assertEqual(app.count('render_automatic_bestof('),1)
+        from tests.workflow_source import workflow_source
+        self.assertEqual(workflow_source().count('render_automatic_bestof('),1)
         self.assertNotIn('render_verified_best_of(',app)
 
 

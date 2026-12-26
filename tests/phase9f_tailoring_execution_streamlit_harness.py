@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import json
 import os
 from contextlib import contextmanager
 from pathlib import Path
 
+from docx import Document
 import streamlit as st
 
 from database import (
@@ -20,6 +22,7 @@ from database.phase9f_tailoring_execution_manager import (
     run_phase9f_normal_fit,
     run_phase9f_normal_generation,
 )
+from database.tailoring_generation_control import get_tailoring_generation
 from tailoring.phase9f_tailoring_execution import (
     PHASE9F_F_SECTION_SCOPE_POLICY_VERSION,
 )
@@ -91,6 +94,8 @@ def _projects_writer(**kwargs) -> dict:
     st.session_state["phase9f_f_test_projects_writer_calls"] = int(
         st.session_state.get("phase9f_f_test_projects_writer_calls", 0)
     ) + 1
+    if os.environ.get("PHASE9F_F_TEST_NATIVE_FIT") == "1":
+        return json.loads(Path(os.environ["PHASE9F_F_TEST_NATIVE_SECTIONS"]).read_text(encoding="utf-8"))["projects"]
     return {
         "recommended_projects": [
             {
@@ -110,6 +115,8 @@ def _skills_writer(**kwargs) -> dict:
     st.session_state["phase9f_f_test_skills_writer_calls"] = int(
         st.session_state.get("phase9f_f_test_skills_writer_calls", 0)
     ) + 1
+    if os.environ.get("PHASE9F_F_TEST_NATIVE_FIT") == "1":
+        return json.loads(Path(os.environ["PHASE9F_F_TEST_NATIVE_SECTIONS"]).read_text(encoding="utf-8"))["skills"]
     return {
         "skill_lines": [
             {"category": "Evidence-backed", "items": ["PostgreSQL"]}
@@ -121,6 +128,28 @@ def _fit_writer(**kwargs) -> dict:
     st.session_state["phase9f_f_test_fit_writer_calls"] = int(
         st.session_state.get("phase9f_f_test_fit_writer_calls", 0)
     ) + 1
+    document = Document()
+    document.add_heading("Phase 9F UI fitted result", level=1)
+    document.add_paragraph(
+        "Built a truthful frozen-evidence integration for the target role. "
+        "Designed and maintained application workflows using Python, React, and "
+        "PostgreSQL, implemented reliable service interfaces, improved data access, "
+        "and wrote automated tests to validate important user and system behaviours. "
+        "Worked with an engineering team to document decisions, review changes, "
+        "and deliver a stable implementation against the frozen job requirements."
+    )
+    document.add_paragraph("PROJECTS")
+    for proj in (kwargs.get("tailored_projects") or {}).get("recommended_projects") or []:
+        document.add_paragraph(str(proj.get("display_title") or proj.get("title") or "Project"))
+        for bullet in proj.get("draft_bullets") or []:
+            document.add_paragraph(str(bullet), style="List Bullet")
+    document.add_paragraph("SKILLS")
+    from tailoring.technology_display import skills_payload
+
+    normalized_skills = skills_payload(copy.deepcopy(kwargs.get("tailored_skills") or {}))
+    for line in normalized_skills.get("skill_lines") or []:
+        document.add_paragraph(f"{line['category']}: {', '.join(line.get('items') or [])}")
+    document.save(os.environ["PHASE9F_F_TEST_OUTPUT_DOCX"])
     return {
         "generation_id": kwargs["generation_id"],
         "fit_one_page": True,
@@ -266,10 +295,11 @@ def _render_settings_surface() -> None:
         disabled=fit_controls_locked,
     ):
         with _forced_test_f_scope():
-            run_phase9f_normal_fit(
+            fit_kwargs = {} if os.environ.get("PHASE9F_F_TEST_NATIVE_FIT") == "1" else {"fit_writer": _fit_writer}
+            fitted = run_phase9f_normal_fit(
                 application_id=application_id,
                 generation_id=generation_id,
-                fit_writer=_fit_writer,
+                **fit_kwargs,
                 fit_settings={
                     "page_density_mode": {
                         "Fit only": "none",
@@ -278,7 +308,32 @@ def _render_settings_surface() -> None:
                     }[page_density]
                 },
             )
+        phase8_state = fitted.get("phase8_verification") or {}
+        st.session_state["phase9f_f_test_automatic_phase8"] = copy.deepcopy(phase8_state)
         st.rerun()
+
+    phase8_state = st.session_state.get("phase9f_f_test_automatic_phase8") or {}
+    if phase8_state:
+        st.caption("Automatic Phase 8 test status · " + str(phase8_state.get("status") or "unavailable"))
+        if phase8_state.get("status") != "verified":
+            st.warning(str(phase8_state.get("reason") or "No Phase 8 receipt was saved."))
+
+    # Render the real saved Phase 8 panel after Build and Fit. This acceptance
+    # surface verifies the automatic receipt without clicking its verify button.
+    generation = get_tailoring_generation(application_id, generation_id)
+    if isinstance(generation, dict) and isinstance(generation.get("fit_result"), dict):
+        from tailoring.phase8_verification_ui import render_phase8_verification
+
+        active_execution = get_phase9f_tailoring_execution(application_id)
+        prepared = execution_manager._prepare_frozen_phase8_context(active_execution)
+        baseline = prepared["baseline_report"]
+        render_phase8_verification(
+            application_id=application_id,
+            baseline_report=baseline,
+            raw_jd_text=str(baseline.get("raw_jd_text") or ""),
+            phase9f_execution=active_execution,
+            preferred_generation_id=generation_id,
+        )
 
 
 if surface == "settings":

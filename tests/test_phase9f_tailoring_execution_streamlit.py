@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 import hashlib
 import os
 import tempfile
@@ -19,6 +20,8 @@ from database.phase9f_tailoring_execution_manager import (
     get_phase9f_tailoring_execution,
 )
 import database.phase9f_tailoring_execution_manager as execution_manager
+from database.tailoring_generation_control import list_tailoring_generations
+from database.tailoring_verification_manager import get_latest_tailoring_verification
 from tailoring.phase9f_tailoring_execution import (
     PHASE9F_F_SECTION_SCOPE_POLICY_VERSION,
     Phase9FFExecutionError,
@@ -56,7 +59,15 @@ class Phase9FTailoringExecutionStreamlitTests(unittest.TestCase):
         self.source_docx = self.root / "source.docx"
         self.output_docx = self.root / "output.docx"
         self.output_pdf = self.root / "output.pdf"
-        self.source_docx.write_bytes(b"phase9f-f-settings-source")
+        source_document = Document()
+        source_document.add_heading("Software Engineer", level=1)
+        source_document.add_paragraph(
+            "Built and maintained web applications using Python, React, and PostgreSQL. "
+            "Designed REST APIs, improved database reliability, and wrote automated tests "
+            "for production workflows. Collaborated with engineering teams to deliver "
+            "accessible software and maintain clear technical documentation."
+        )
+        source_document.save(self.source_docx)
         self.output_docx.write_bytes(b"phase9f-f-settings-output-docx")
         self.output_pdf.write_bytes(b"phase9f-f-settings-output-pdf")
         self.environment = {
@@ -444,6 +455,37 @@ class Phase9FTailoringExecutionStreamlitTests(unittest.TestCase):
             )
         self.assertEqual(fitted.exception, [])
         self.assertFalse(self._widget(fitted.radio, "Page density").disabled)
+        visible = " ".join(
+            str(item.value)
+            for collection in (fitted.success, fitted.info, fitted.warning, fitted.error, fitted.caption)
+            for item in collection
+        )
+        self.assertIn("current exact fitted snapshot", visible)
+        self.assertNotIn("No current Phase 8 receipt", visible)
+        metric_labels = [metric.label for metric in fitted.metric]
+        self.assertIn("Selected Base Job Match", metric_labels)
+        self.assertIn("Final Job Match", metric_labels)
+        self.assertIn("Required/Core Δ", metric_labels)
+        self.assertTrue(
+            any(
+                button.label == "Download Phase 8 Verification JSON"
+                for button in fitted.get("download_button")
+            ),
+            "A current automatic receipt should expose its Phase 8 download.",
+        )
+        self.assertFalse(
+            any(button.label == "Verify exact fitted résumé" for button in fitted.button),
+            "A completed Build and Fit UI action must already expose its current Phase 8 receipt.",
+        )
+        fitted_generation = next(
+            row for row in list_tailoring_generations(application_id)
+            if (row.get("fit_result") or {}).get("fit_one_page") is True
+        )
+        receipt = get_latest_tailoring_verification(
+            application_id, fitted_generation["generation_id"], read_only=True
+        )
+        from tailoring.phase8_auto_verification import phase8_verification_is_current
+        self.assertTrue(phase8_verification_is_current(receipt, fitted_generation))
         fitted_versions = execution_manager.list_tailoring_generations(application_id)
         self.assertEqual(len(fitted_versions), 1)
         fit_stage = fitted_versions[0]["generation_settings"][

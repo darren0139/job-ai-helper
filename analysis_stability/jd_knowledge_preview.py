@@ -57,22 +57,41 @@ def build_jd_knowledge(raw_jd):
         status = resolved["knowledge_status"]
         capability = resolved["decision"].get("capability_id")
         technology = resolved.get("technology_id")
+        identity_scope = resolved.get("identity_scope") or {}
+        identities = identity_scope.get("identities") or []
         structure = technology_requirement_structure(row)
         components = structure.get("components", [])
         compound = None
         if components:
             compound = {
                 "operator": {"all": "AND", "any": "OR"}.get(structure.get("mode"), "Unverified"),
-                "children": [{"text": part["text"], "complete": False} for part in components],
+                "children": [
+                    {"text": part["text"], "complete": bool(
+                        index < len(identities)
+                        and identities[index].get("status") in {"resolved", "recognized_unmapped"}
+                    )}
+                    for index, part in enumerate(components)
+                ],
                 "complete": False,
             }
+        technology_labels = []
+        if technology:
+            technology_labels.append(resolved.get("technology_label") or technology)
+        else:
+            for identity in identities:
+                if identity.get("status") in {"resolved", "recognized_unmapped"}:
+                    label = identity.get("technology_label") or identity.get("matched_alias") or identity.get("matched_term")
+                    if label and label not in technology_labels:
+                        technology_labels.append(label)
         items.append({
             "id": row["requirement_id"], "text": row["text"],
             "parent": row.get("parent_text") or row["text"], "importance": row.get("importance"),
+            "score_eligible": row.get("score_eligible"),
             "type": row.get("semantic_type"), "basis": row.get("assessment_basis"), "status": status,
             "understanding": ("COMPLETE_MEANING_NOT_ESTABLISHED" if status == "UNRESOLVED" and not components
                               else "PARTIAL_OR_SCOPED__FULL_PARENT_UNVERIFIED"),
             "capabilities": [capability] if capability else [],
-            "technologies": [technology] if technology else [], "compound": compound,
+            "technologies": technology_labels, "compound": compound,
+            "technology_scope_status": identity_scope.get("category") if identity_scope else None,
         })
     return {"requirements": items, "reviews": []}

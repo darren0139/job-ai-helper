@@ -155,7 +155,8 @@ class DocumentInputTests(unittest.TestCase):
                 document.build_tailoring_evidence_opportunities(current, [])
 
     def test_results_order_and_one_taxonomy_surface(self):
-        source = (ROOT / 'app.py').read_text(encoding='utf-8')
+        from tests.workflow_source import workflow_source
+        source = workflow_source()
         ast.parse(source)
         index = source.index('    if report:\n        overall_score')
         section = source[index:source.index('        phase9a_jd_record:', index)]
@@ -283,6 +284,59 @@ class FinalDocumentTests(unittest.TestCase):
             generation['fit_result']['docx_path'] = str(Path(temp) / 'absent.docx')
             with self.assertRaises(ValueError):
                 build_phase8_verification(baseline_report=report(), generation_state=generation, raw_jd_text=JD)
+
+    def test_fitted_approval_requires_current_uniqueness_for_same_bytes_and_legacy_profile(self):
+        from copy import deepcopy
+        from database.tailoring_verification_manager import get_tailoring_verification_approval_gate
+        from tailoring.phase8_auto_verification import phase8_verification_refresh_reason
+        from tailoring.phase8_verification import build_phase8_verification
+        from tests.test_b250c6_achievement_regressions import write_doc
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "final.docx"
+            write_doc(path, [BULLET])
+            state = self.generation(path)
+            baseline = report()
+            current = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
+            self.assertEqual(current["b249d_uniqueness"]["status"], "checked")
+            stale = deepcopy(current)
+            stale["b249d_uniqueness"]["version"] = "previous-relationship-policy"
+            with patch("database.tailoring_generation_control.get_tailoring_generation", return_value=state), \
+                 patch("database.tailoring_verification_manager.get_latest_tailoring_verification", return_value=stale):
+                gate = get_tailoring_verification_approval_gate(1, "generation")
+                self.assertFalse(gate["ready"])
+                self.assertIn("achievement_uniqueness_requires_fresh_verification", gate["reasons"])
+            self.assertEqual(phase8_verification_refresh_reason(stale, state),
+                             "achievement_uniqueness_requires_fresh_verification")
+
+            second = "Documented archive retention procedures."
+            write_doc(path, [BULLET, second])
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET, second]
+            ordered = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
+            self.assertEqual(ordered["b249d_uniqueness"]["status"], "checked")
+            write_doc(path, [second, BULLET])
+            self.assertEqual(phase8_verification_refresh_reason(ordered, state),
+                             "actual_final_document_changed_or_unavailable")
+
+            baseline["meta"].pop("document_analysis")
+            # Mismatched expected payload vs actual DOCX must remain fail-closed.
+            mismatched = deepcopy(state)
+            mismatched["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET]
+            self.assertEqual(
+                build_phase8_verification(baseline_report=baseline, generation_state=mismatched, raw_jd_text=JD)["b249d_uniqueness"]["status"],
+                "incomplete_project_readback",
+            )
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [second, BULLET]
+            profile = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
+            self.assertIsNone(profile["document_analysis"])
+            self.assertEqual(profile["b249d_uniqueness"]["status"], "checked")
+            write_doc(path, [BULLET, BULLET])
+            state["fit_result"]["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"] = [BULLET, BULLET]
+            self.assertEqual(phase8_verification_refresh_reason(profile, state),
+                             "actual_final_document_changed_or_unavailable")
+            duplicate = build_phase8_verification(baseline_report=baseline, generation_state=state, raw_jd_text=JD)
+            self.assertEqual(duplicate["b249d_uniqueness"]["status"], "confirmed_duplicates")
+            self.assertFalse(duplicate["approval_ready"])
 
 
 class DocumentSelectionTests(unittest.TestCase):

@@ -26,9 +26,7 @@ from database.global_blueprint_manager import (
 )
 from database.jd_library_manager import init_jd_library
 from tests.phase9d_test_support import seed_phase9d_database
-from resume_builder.immutable_snapshot_docx import (
-    materialise_immutable_snapshot_docx,
-)
+from tests.fitted_resume_test_support import write_fitted_fixture_docx
 from tailoring.phase8_verification import build_resume_text_from_profile
 from tailoring.phase9f_master_resume import (
     build_prepared_master_resume_snapshot,
@@ -250,15 +248,13 @@ def seed_phase9e_database(
         connection.close()
 
     source_artifact = database_path.parent / "phase9e-source-approved.docx"
-    materialise_immutable_snapshot_docx(
-        resume_text=str(candidate["resume_text_snapshot"]),
-        output_path=source_artifact,
-    )
+    write_fitted_fixture_docx(source_artifact, blueprint_profile)
     source_generation_id = str(candidate["source_generation_id"])
     source_fit = {
         "fit_one_page": True,
         "page_count": 1,
         "docx_path": str(source_artifact),
+        "docx_sha256": sha256_bytes(source_artifact.read_bytes()),
         "fit_policy_version": "phase9e-test-one-page-fit-v1",
     }
     save_application_tailoring_generation(

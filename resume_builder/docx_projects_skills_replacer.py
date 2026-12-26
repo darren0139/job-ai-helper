@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -41,6 +42,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+
+from tailoring.fit_execution_control import FitExecutionControl
 
 from docx import Document
 from docx.shared import Inches, Pt
@@ -55,6 +58,7 @@ from resume_builder.project_header_format import (
     normalise_project_header_layout,
     normalise_project_metadata_style,
     split_legacy_project_title,
+    VERSION as PROJECT_HEADER_FORMAT_VERSION,
 )
 from resume_builder.skills_section_compactor import (
     compact_skills_one_step,
@@ -67,9 +71,15 @@ from resume_builder.adaptive_skill_restoration import (
     VERSION as ADAPTIVE_RESTORATION_VERSION,
     ROUND_WIDTH, deferred_skill_changes, skill_fit_receipt,
     INITIAL_PROBES, MAX_PROBES, MAX_RESTORATION_SECONDS, pack_restoration_candidates,
-    restoration_skill_keys,
+    restoration_skill_keys, normalized_skill_addition,
 )
-from resume_builder.pdf_layout_geometry import estimate_skill_line_cost, measure_resume_layout
+from resume_builder.horizontal_skill_packing_b231a import (
+    propose_horizontal_packs, horizontal_layout_preserved, supported_horizontal_keys,
+    restoration_lane, select_restoration_probes,
+)
+from resume_builder.pdf_layout_geometry import (
+    estimate_skill_addition_width, estimate_skill_line_cost, measure_resume_layout, single_line_skill_categories,
+)
 from tailoring.adaptive_skill_selection_v2 import _key as _adaptive_skill_key
 from resume_builder.evidence_aware_fitting import (
     PHASE6C_BULLET_FUSION_VERSION,
@@ -2171,6 +2181,19 @@ def _restore_fitting_change(
                 },
             )
 
+        from tailoring.phase9f_bullet_redundancy import restoration_coverage, same_achievement
+
+        existing = list(project.get("draft_bullets") or [])
+        del existing[merged_bullet_index:merged_bullet_index + 1]
+        if (same_achievement(*source_bullets)
+                or any(same_achievement(source, text) for source in source_bullets for text in existing)
+                or any(restoration_coverage(source, [*existing, other])
+                       for source, other in (source_bullets, source_bullets[::-1]))):
+            return restored, False, {
+                "change_type": "restore_unavailable",
+                "reason": "Restoring the fused wording would repeat a project achievement.",
+            }
+
         restore_fused_bullet_metadata(
             project,
             merged_bullet_index=merged_bullet_index,
@@ -2230,6 +2253,15 @@ def _restore_fitting_change(
             )
             if str(value).strip()
         ]
+
+        from tailoring.phase9f_bullet_redundancy import restoration_coverage, same_achievement
+
+        if (restoration_coverage(removed_bullet, bullets)
+                or any(same_achievement(removed_bullet, text) for text in bullets)):
+            return restored, False, {
+                "change_type": "restore_unavailable",
+                "reason": "The project already contains this achievement.",
+            }
 
         insert_index = int(
             change.get(
@@ -2630,15 +2662,10 @@ def _add_project_title_after(
     except Exception:
         pass
 
-    # Right tab stop for date.
-    if right_tab_position is not None:
-        try:
-            new_paragraph.paragraph_format.tab_stops.add_tab_stop(
-                right_tab_position,
-                WD_TAB_ALIGNMENT.RIGHT,
-            )
-        except Exception:
-            pass
+    # B2.46: a copied/inherited left tab can steal the date's only tab.
+    if right_tab_position is not None and period:
+        from resume_builder.source_template_fidelity_b246 import set_right_date_tab
+        set_right_date_tab(new_paragraph, right_tab_position)
 
     source_run = _get_first_run_template(template)
 
@@ -2888,11 +2915,11 @@ def replace_projects_section(
     section = document.sections[0]
     right_tab_position = section.page_width - section.left_margin - section.right_margin
 
+    from resume_builder.source_template_fidelity_b246 import inspect_source, resolve_layout, render_period
+    source_format = inspect_source(document)
     anchor = _clear_section_content(document, {"PROJECTS"})
     projects = tailored_projects.get("recommended_projects", [])[:max_projects]
-    resolved_layout = normalise_project_header_layout(project_header_layout)
-    if resolved_layout == "auto":
-        resolved_layout = "stacked"
+    resolved_layout = resolve_layout(normalise_project_header_layout(project_header_layout), source_format)
     resolved_metadata_style = normalise_project_metadata_style(project_metadata_style)
 
     if not projects:
@@ -2902,7 +2929,8 @@ def replace_projects_section(
     for project_index, project in enumerate(projects):
         title = _format_project_heading(project)
         metadata = format_project_metadata(project, style=resolved_metadata_style)
-        period = str(project.get("period", "")).strip()
+        # Display only: do not modify source facts or project payloads.
+        period = render_period(project.get("period"), title, source_format)
         bullets = project.get("draft_bullets", [])[:max_bullets_per_project]
 
         should_add_spacing_before = project_index > 0 or add_spacing_before_first_project
@@ -3460,6 +3488,13 @@ def _restore_whole_resume_change(
         tailored_projects,
         change,
     )
+    from tailoring.same_work_reinsertion_b249c import introduced
+
+    if restored and introduced(tailored_projects, restored_projects):
+        return tailored_projects, tailored_skills, False, {
+            "section": "projects", "change_type": "restore_unavailable",
+            "reason": "Restoration would repeat a project achievement.",
+        }
     restore_info["section"] = "projects"
     return restored_projects, tailored_skills, restored, restore_info
 
@@ -3523,13 +3558,20 @@ def _change_identity(change: dict[str, Any]) -> str:
 
 def _choose_layout_aware_reduction(
     candidates: list[dict[str, Any]],
+    *,
+    baseline_quality: tuple[int, ...] | None = None,
+    analysis: dict[str, Any] | None = None,
+    resume_profile: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """
-    Choose a rendered reduction while protecting requirement evidence.
+    Choose a rendered reduction while protecting requirement evidence and
+    whole-résumé B2.43 content quality.
 
     Phase 6C first limits consideration to candidates with the lowest
-    protection tier that produce a measurable layout improvement. It then uses
-    the existing one-page/efficiency comparison inside that safer tier.
+    protection tier that produce a measurable layout improvement. Within that
+    safer tier, candidates that avoid a B2.43 whole-résumé regression are
+    preferred over regressed ones, using the shared evaluator rather than a
+    separate scoring system.
     """
     if not candidates:
         raise ValueError("No rendered fitting candidates were supplied.")
@@ -3554,9 +3596,53 @@ def _choose_layout_aware_reduction(
         if protection_tier(candidate) == safest_tier
     ]
 
+    b243_cache: dict[int, tuple[int, tuple[int, ...]]] = {}
+    if baseline_quality is not None:
+        from tailoring.unified_content_quality_b243 import (
+            audit as b243_audit,
+            regression as b243_regression,
+        )
+
+        for candidate in pool:
+            if isinstance(candidate.get("b243_quality"), tuple):
+                cand_q = candidate["b243_quality"]
+                evaluation_has_authoritative_context = (
+                    candidate.get("b243_evaluation_status") == "evaluated"
+                    or candidate.get("b243_evaluation_status") is None
+                )
+            elif isinstance(candidate.get("projects"), dict) and (
+                isinstance(candidate.get("skills"), dict) or candidate.get("skills") is None
+            ):
+                cand_q = b243_audit(
+                    candidate["projects"],
+                    candidate.get("skills") or {},
+                    analysis if isinstance(analysis, dict) else {},
+                    resume_profile=resume_profile,
+                )["quality"]
+                evaluation_has_authoritative_context = (
+                    isinstance(analysis, dict)
+                    and isinstance(analysis.get("canonical_requirements"), list)
+                )
+            else:
+                continue
+            # 0 = verified non-regressing, 1 = unevaluated/partial, 2 = regressing.
+            regresses = b243_regression(baseline_quality, cand_q)
+            eval_rank = (
+                2 if regresses else 0 if evaluation_has_authoritative_context else 1
+            )
+            # Prioritize marginal project facets [9], technical depth [11], and
+            # authenticated recency [10] ahead of raw visible Skills count [5].
+            q_rank = (
+                -(cand_q[9] if len(cand_q) > 9 else 0),
+                -(cand_q[11] if len(cand_q) > 11 else 0),
+                -(cand_q[10] if len(cand_q) > 10 else 0),
+                tuple(-x for x in cand_q),
+            )
+            b243_cache[id(candidate)] = (eval_rank, q_rank)
+
     def key(
         candidate: dict[str, Any],
-    ) -> tuple[float, float, int, int]:
+    ) -> tuple[float, int, tuple[Any, ...], float, int, int]:
         reaches_one_page = bool(candidate.get("reaches_one_page"))
         space_saved = float(
             candidate.get("space_saved_ratio", 0.0) or 0.0
@@ -3570,10 +3656,15 @@ def _choose_layout_aware_reduction(
             0,
             int(change.get("evidence_priority", 0) or 0),
         )
+        # Missing quality evaluation is neutral (1), never equal to evaluated
+        # non-regressing (0).
+        eval_rank, q_rank = b243_cache.get(id(candidate), (1, ()))
 
         if reaches_one_page:
             return (
                 0.0,
+                eval_rank,
+                q_rank,
                 quality_loss,
                 -evidence_priority,
                 candidate_order,
@@ -3582,6 +3673,8 @@ def _choose_layout_aware_reduction(
         if space_saved >= _LAYOUT_EFFECT_THRESHOLD:
             return (
                 1.0,
+                eval_rank,
+                q_rank,
                 quality_loss / space_saved,
                 -evidence_priority,
                 candidate_order,
@@ -3589,6 +3682,8 @@ def _choose_layout_aware_reduction(
 
         return (
             2.0,
+            eval_rank,
+            q_rank,
             quality_loss,
             -evidence_priority,
             candidate_order,
@@ -3701,6 +3796,8 @@ def prepare_fitting_input_snapshot(
     project_header_layout: str,
     project_metadata_style: str,
     source_artifact_identity: dict[str, Any] | None,
+    quality_analysis: dict[str, Any] | None = None,
+    quality_resume_profile: dict[str, Any] | None = None,
 ) -> PreparedFittingInput:
     """Build caller/prepared fitting provenance before the first render.
 
@@ -3714,10 +3811,10 @@ def prepare_fitting_input_snapshot(
     requested_project_header_layout = normalise_project_header_layout(
         project_header_layout
     )
-    active_project_header_layout = (
-        "stacked"
-        if requested_project_header_layout == "auto"
-        else requested_project_header_layout
+    from resume_builder.source_template_fidelity_b246 import inspect_source, resolve_layout
+    # Auto is source inheritance, not permission to redesign the résumé.
+    active_project_header_layout = resolve_layout(
+        requested_project_header_layout, inspect_source(Document(str(saved_resume_docx_path)))
     )
     active_project_metadata_style = normalise_project_metadata_style(
         project_metadata_style
@@ -3749,24 +3846,46 @@ def prepare_fitting_input_snapshot(
         if tailored_projects
         else None
     )
+    from tailoring.technology_display import VERSION as technology_display_version, skills_payload
+
     working_skills = deepcopy(tailored_skills) if tailored_skills else None
+    if not lock_skills:
+        working_skills = skills_payload(working_skills)
+    from resume_builder.paired_witness_fitting_p3c2d1b import preparation_guard, preparation_report, cap_project_pair_aware, scoped_requirements
+    from tailoring.phase9f_lead_intro_v310 import VERSION as lead_version
+    from tailoring.phase9f_prefit_dedupe_v39 import VERSION as dedupe_version
+
+    pair_preparation_audit = []
     if working_projects:
         from tailoring.phase9f_prefit_dedupe_v39 import dedupe_prepared_projects
-        working_projects = dedupe_prepared_projects(
+        before_pair_stage = deepcopy(working_projects)
+        proposed = dedupe_prepared_projects(
             working_projects, enabled=not lock_policy["lock_projects"]
         )
+        working_projects = preparation_guard(before_pair_stage, proposed, "dedupe", pair_preparation_audit)
+        if working_projects is before_pair_stage:
+            receipt = proposed["_v39_auto_dedupe"]
+            working_projects["_v39_auto_dedupe"] = {
+                **receipt, "status": "blocked_evidence_preservation",
+                "proposed_removals": receipt["removals"], "removals": [],
+            }
     # V3.10: preserve one grounded project overview and order it first.
     if working_projects:
         from tailoring.phase9f_lead_intro_v310 import apply_lead_first_prepared
+        before_pair_stage = deepcopy(working_projects)
         working_projects = apply_lead_first_prepared(
             working_projects, enabled=not lock_policy["lock_projects"]
         )
+        working_projects = preparation_guard(before_pair_stage, working_projects, "lead_first", pair_preparation_audit)
 
     if working_projects and not lock_policy["lock_projects"]:
+        before_pair_caps = deepcopy(working_projects)
         visible_projects = (
             working_projects.get("recommended_projects", []) or []
         )[:max_projects]
         for project in visible_projects:
+            if cap_project_pair_aware(project, payload_max_bullets, scoped_requirements(before_pair_caps)):
+                continue
             project["draft_bullets"] = (
                 project.get("draft_bullets", []) or []
             )[:payload_max_bullets]
@@ -3778,18 +3897,25 @@ def prepare_fitting_input_snapshot(
                 bullet_texts=project["draft_bullets"],
             )
         working_projects["recommended_projects"] = visible_projects
+        preparation_report(before_pair_caps, working_projects, "caps", pair_preparation_audit)
 
     # B1 repeats the conservative reduction AFTER fitter-side lead-bullet
     # enrichment and caps. The caller's explicit policy marker is required.
     if (isinstance(working_projects, dict) and
             working_projects.get("portfolio_quality_b1_active") == "portfolio-quality-v312b1-fit-input-marginal-v1"):
         from tailoring.portfolio_quality_v312b1 import improve_portfolio_fit_input
+        before_pair_stage = deepcopy(working_projects)
         working_projects = improve_portfolio_fit_input(
             working_projects, mode="portfolio_quality", stage="prepared"
         )
+        working_projects = preparation_guard(before_pair_stage, working_projects, "portfolio", pair_preparation_audit)
+    if working_projects and pair_preparation_audit:
+        working_projects["p3c2d1b_preparation_audit"] = pair_preparation_audit
 
     source_signature = source_docx_signature(saved_resume_docx_path)
     source_docx_bytes = Path(saved_resume_docx_path).read_bytes()
+    from resume_builder.fitting_provenance import quality_context_fingerprint
+
     fitting_input_snapshot = build_fitting_input_snapshot(
         source_docx_sha256=hashlib.sha256(source_docx_bytes).hexdigest(),
         source_docx_byte_size=len(source_docx_bytes),
@@ -3829,7 +3955,11 @@ def prepare_fitting_input_snapshot(
             "requested_project_header_layout": requested_project_header_layout,
             "project_metadata_style": active_project_metadata_style,
         },
-        fitting_policy_version=PHASE6C_FITTING_VERSION,
+        fitting_policy_version=PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + dedupe_version + "+" + lead_version + "+" + technology_display_version + "+" + PROJECT_HEADER_FORMAT_VERSION,
+        quality_context_fingerprint=quality_context_fingerprint(
+            quality_analysis,
+            quality_resume_profile,
+        ),
     )
     return PreparedFittingInput(
         fitting_input_snapshot=fitting_input_snapshot,
@@ -3905,7 +4035,10 @@ def generate_tailored_resume_copy_fit_one_page(
     project_metadata_style: str = "pipes",
     generation_id: str | None = None,
     source_artifact_identity: dict[str, Any] | None = None,
+    quality_resume_profile: dict[str, Any] | None = None,
+    quality_analysis: dict[str, Any] | None = None,
     prepared_fitting_input: PreparedFittingInput | None = None,
+    control: FitExecutionControl | None = None,
 ) -> dict[str, Any]:
     """
     Fit the tailored resume to one page using layout-aware candidate probes.
@@ -3914,10 +4047,20 @@ def generate_tailored_resume_copy_fit_one_page(
     It compares the already-generated Projects and Skills using deterministic
     evidence-loss estimates and actual rendered PDF space saved.
     """
+    def check_control():
+        if control is not None:
+            control.check()
+
+    check_control()
     if not tailored_projects and not tailored_skills:
         raise ValueError(
             "Generate a tailored Projects section or Skills section first."
         )
+
+    quality_context_is_authoritative = (
+        isinstance(quality_analysis, dict)
+        and isinstance(quality_analysis.get("canonical_requirements"), list)
+    )
 
     fitting_started_at = time.perf_counter()
 
@@ -3948,6 +4091,8 @@ def generate_tailored_resume_copy_fit_one_page(
         project_header_layout=project_header_layout,
         project_metadata_style=project_metadata_style,
         source_artifact_identity=source_artifact_identity,
+        quality_analysis=quality_analysis,
+        quality_resume_profile=quality_resume_profile,
     )
     if not isinstance(preparation, PreparedFittingInput):
         raise TypeError("prepared_fitting_input must be a PreparedFittingInput")
@@ -3972,7 +4117,10 @@ def generate_tailored_resume_copy_fit_one_page(
 
     source_signature = preparation.source_signature
     fitting_input_snapshot = preparation.fitting_input_snapshot
+    from tailoring.technology_display import VERSION as technology_display_version
+
     render_layout_options = {
+        "technology_display_policy": technology_display_version,
         "max_projects": effective_max_projects,
         "max_bullets_per_project": effective_max_bullets,
         "spacing_mode": spacing_mode,
@@ -3996,6 +4144,7 @@ def generate_tailored_resume_copy_fit_one_page(
         "libreoffice_fallback_processes": 0,
         "reduction_tier_batches": 0,
         "reduction_candidates_generated": 0,
+        "paired_witness_reductions_rejected": 0,
         "reduction_candidates_rendered": 0,
         "reduction_candidates_skipped_by_tier_stop": 0,
         "restoration_batch_count": 0,
@@ -4106,6 +4255,11 @@ def generate_tailored_resume_copy_fit_one_page(
     ) -> dict[str, Any]:
         projects_state = specification.get("projects")
         skills_state = specification.get("skills")
+        if not lock_policy["lock_skills"]:
+            from tailoring.technology_display import skills_payload
+
+            skills_state = skills_payload(skills_state)
+            specification = {**specification, "skills": skills_state}
         margin_profile = _normalise_margin_profile(
             specification.get("margin_profile") or active_margin_profile
         )
@@ -4114,7 +4268,9 @@ def generate_tailored_resume_copy_fit_one_page(
             or active_project_header_layout
         )
         if candidate_project_header_layout == "auto":
-            candidate_project_header_layout = "stacked"
+            candidate_project_header_layout = active_project_header_layout
+        if candidate_project_header_layout != active_project_header_layout:
+            raise ValueError("b246_project_header_layout_locked")
         candidate_layout_options = {
             **render_layout_options,
             "margin_profile": margin_profile,
@@ -4281,6 +4437,9 @@ def generate_tailored_resume_copy_fit_one_page(
         batch_label: str,
         deadline: float | None = None,
     ) -> list[dict[str, Any]]:
+        check_control()
+        if control is not None and control.deadline is not None:
+            deadline = control.deadline if deadline is None else min(deadline, control.deadline)
         if not specifications:
             return []
 
@@ -4311,10 +4470,10 @@ def generate_tailored_resume_copy_fit_one_page(
         ] += len(specifications)
 
         preparation_started_at = time.perf_counter()
-        prepared_candidates = [
-            _prepare_candidate(specification)
-            for specification in specifications
-        ]
+        prepared_candidates = []
+        for specification in specifications:
+            check_control()
+            prepared_candidates.append(_prepare_candidate(specification))
         timing_stats["candidate_generation_elapsed_seconds"] += (
             time.perf_counter() - preparation_started_at
         )
@@ -4338,6 +4497,7 @@ def generate_tailored_resume_copy_fit_one_page(
 
         converted: dict[str, Path | None] = {}
         if uncached:
+            check_control()
             conversion_started_at = time.perf_counter()
             converted, diagnostics = (
                 convert_docx_batch_to_pdf_if_possible(
@@ -4354,6 +4514,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 f"label={batch_label} candidates={len(uncached)} "
                 f"elapsed={conversion_elapsed:.3f}s"
             )
+            optimization_stats["libreoffice_last_batch_return_code"] = diagnostics.get("batch_return_code")
             optimization_stats[
                 "libreoffice_batch_processes"
             ] += int(
@@ -4485,6 +4646,8 @@ def generate_tailored_resume_copy_fit_one_page(
             },
         }
 
+    observed_single_line_categories: frozenset[str] = frozenset()
+
     def build_reduction_candidates(
         projects_state: dict[str, Any] | None,
         skills_state: dict[str, Any] | None,
@@ -4492,6 +4655,8 @@ def generate_tailored_resume_copy_fit_one_page(
         v312b16_lazy_path: bool = False,
     ) -> list[dict[str, Any]]:
         """Build the existing evidence-safe one-step candidates without rendering."""
+        from tailoring.same_work_reinsertion_b249c import introduced
+
         candidates: list[dict[str, Any]] = []
 
         if (
@@ -4502,7 +4667,7 @@ def generate_tailored_resume_copy_fit_one_page(
             compact_projects, changed, change = apply_compact_bullets_once(
                 projects_state
             )
-            if changed:
+            if changed and not introduced(projects_state, compact_projects):
                 change = deepcopy(change)
                 change["section"] = "projects"
                 candidates.append(
@@ -4529,6 +4694,8 @@ def generate_tailored_resume_copy_fit_one_page(
                 fusion_candidates,
                 start=2,
             ):
+                if introduced(projects_state, fused_projects):
+                    continue
                 change = deepcopy(raw_change)
                 change["section"] = "projects"
                 candidates.append(
@@ -4549,6 +4716,10 @@ def generate_tailored_resume_copy_fit_one_page(
             compact_skills, changed, change = compact_skills_one_step(
                 skills_state,
                 minimum_total_items=minimum_total_skills,
+                observed_single_line_categories=observed_single_line_categories,
+                quality_projects=projects_state,
+                quality_resume_profile=quality_resume_profile,
+                quality_analysis=quality_analysis,
             )
             if changed:
                 candidates.append(
@@ -4606,7 +4777,121 @@ def generate_tailored_resume_copy_fit_one_page(
         if v312b13_depth_aware_active:
             from tailoring.portfolio_quality_v312b13 import prioritize_portfolio_reductions
             candidates = prioritize_portfolio_reductions(projects_state, candidates)
+        from resume_builder.paired_witness_fitting_p3c2d1b import protect_reductions
+        candidates, pair_rejections = protect_reductions(projects_state, candidates)
+        optimization_stats["paired_witness_reductions_rejected"] += len(pair_rejections)
+        for rejection in pair_rejections:
+            _fit_log("P3c2d1b paired coverage loss: " + str(rejection))
         return candidates
+
+    quality_assessment_cache: dict[str, tuple[int, ...]] = {}
+    quality_assessment_status: dict[str, str] = {}
+    quality_assessment_cache_hits = 0
+    quality_baseline: tuple[int, ...] | None = None
+    quality_baseline_computed = False
+    quality_reduction_tournament: dict[str, Any] = {
+        "status": "not_run",
+        "candidate_count": 0,
+        "feasible_one_page_count": 0,
+        "quality_assessment_cache_entries": 0,
+        "context_status": (
+            "authoritative"
+            if quality_context_is_authoritative
+            else "unevaluated"
+        ),
+        "selected_state": None,
+    }
+    def assess_reduction_candidate(candidate: dict[str, Any]) -> dict[str, Any]:
+        """Reuse one B2.43 assessment per identical content/context state."""
+        nonlocal quality_assessment_cache_hits
+        projects = candidate.get("projects") or {}
+        skills = candidate.get("skills") or {}
+        cache_key = reduction_quality_cache_key(projects, skills)
+        if cache_key not in quality_assessment_cache:
+            from tailoring.unified_content_quality_b243 import audit as _b243_audit
+
+            quality_assessment_cache[cache_key] = tuple(
+                _b243_audit(
+                    projects,
+                    skills,
+                    quality_analysis if isinstance(quality_analysis, dict) else {},
+                    resume_profile=quality_resume_profile,
+                )["quality"]
+            )
+            quality_assessment_status[cache_key] = (
+                "evaluated"
+                if isinstance(quality_analysis, dict)
+                and isinstance(quality_analysis.get("canonical_requirements"), list)
+                else "unevaluated"
+            )
+        else:
+            quality_assessment_cache_hits += 1
+        candidate["b243_quality"] = quality_assessment_cache[cache_key]
+        candidate["b243_evaluation_status"] = quality_assessment_status[cache_key]
+        candidate["quality_assessment_cache_key"] = cache_key
+        return candidate
+
+    def reduction_quality_cache_key(projects: Any, skills: Any) -> str:
+        return hashlib.sha256(
+            json.dumps(
+                {
+                    "projects": projects,
+                    "skills": skills,
+                    "analysis": quality_analysis,
+                    "resume_profile": quality_resume_profile,
+                },
+                ensure_ascii=False,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            ).encode("utf-8")
+        ).hexdigest()
+
+    def bounded_quality_alternatives(
+        candidates: list[dict[str, Any]],
+        *,
+        limit: int,
+    ) -> list[dict[str, Any]]:
+        """Keep a small, quality-ranked competing set within the safest tier."""
+        if not candidates or limit <= 0:
+            return []
+        tier_groups = group_candidates_by_protection_tier(candidates)
+        if not tier_groups:
+            return []
+        safest_tier, safest = tier_groups[0]
+        for candidate in safest:
+            candidate.setdefault("change", {})["protection_tier"] = safest_tier
+        from tailoring.unified_content_quality_b243 import regression as _b243_regression
+
+        ranked = [assess_reduction_candidate(candidate) for candidate in safest]
+
+        def key(candidate: dict[str, Any]) -> tuple[Any, ...]:
+            quality = candidate["b243_quality"]
+            status = candidate["b243_evaluation_status"]
+            regresses = bool(
+                quality_baseline is not None
+                and _b243_regression(quality_baseline, quality)
+            )
+            state_rank = (
+                2 if regresses else 0 if status == "evaluated" else 1
+            )
+            # These are existing B2.43 tuple facets: marginal activity,
+            # technical depth, and recency precede the remaining tuple fields.
+            q_rank = (
+                -(quality[9] if len(quality) > 9 else 0),
+                -(quality[11] if len(quality) > 11 else 0),
+                -(quality[10] if len(quality) > 10 else 0),
+                tuple(-item for item in quality),
+            )
+            return (
+                state_rank,
+                q_rank,
+                float(candidate.get("quality_loss", 0) or 0),
+                int(candidate.get("candidate_order", 99) or 99),
+            )
+
+        ranked.sort(key=key)
+        return ranked[:limit]
 
     def build_safe_reduction_path(
         projects_state: dict[str, Any] | None,
@@ -4642,6 +4927,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 )
                 next_candidate = materialize_selected(current_projects, next_candidate)
             change = deepcopy(next_candidate["change"])
+            change["protection_tier"] = protection_tier
             cumulative_changes.append(change)
             current_projects = deepcopy(next_candidate["projects"])
             current_skills = deepcopy(next_candidate["skills"])
@@ -4711,6 +4997,7 @@ def generate_tailored_resume_copy_fit_one_page(
             "project_metadata_style": active_project_metadata_style,
             "project_header_compaction_used": project_header_compaction_used,
             **optimization_summary(),
+            "b254e_r3d_reduction_tournament": quality_reduction_tournament,
             "note": (
                 "Could not verify page count because LibreOffice is unavailable, "
                 "timed out, or DOCX-to-PDF conversion failed. DOCX generation "
@@ -4725,69 +5012,9 @@ def generate_tailored_resume_copy_fit_one_page(
         f"elapsed={time.perf_counter() - fitting_started_at:.3f}s"
     )
 
-    # Auto may save vertical space, but an overlong inline project header
-    # cannot faithfully represent the source's title / metadata / date rows.
-    # Explicitly requested Inline remains the user's choice.  The conservative
-    # Auto guard only prevents *automatic* header layout degradation.
-    auto_inline_safe = _auto_inline_project_header_budget_allows(
-        working_projects, metadata_style=active_project_metadata_style
-    )
-    if (
-        requested_project_header_layout == "auto"
-        and working_projects
-        and int(current_render["page_count"]) > 1
-        and not auto_inline_safe
-    ):
-        _fit_log("auto inline header skipped: long title/metadata/date; keep stacked")
-
-    if (
-        requested_project_header_layout == "auto"
-        and working_projects
-        and int(current_render["page_count"]) > 1
-        and auto_inline_safe
-    ):
-        inline_render = render_candidate(
-            working_projects,
-            working_skills,
-            attempt_type="project_header_inline_compaction",
-            change_applied={
-                "section": "formatting",
-                "change_type": "project_header_layout",
-                "from": "stacked",
-                "to": "inline",
-                "evidence_loss_score": 0,
-            },
-            probe_candidate=True,
-            quality_loss=0,
-            project_header_layout_override="inline",
-        )
-        if inline_render["pdf_path"] is not None:
-            baseline_overflow = _rendered_overflow_value(current_render)
-            inline_overflow = _rendered_overflow_value(inline_render)
-            inline_improved = (
-                int(inline_render.get("page_count") or 99) <= 1
-                or inline_overflow
-                <= baseline_overflow - _LAYOUT_EFFECT_THRESHOLD
-            )
-            inline_render["attempt_entry"]["project_header_auto_probe"] = True
-            inline_render["attempt_entry"]["project_header_auto_accepted"] = (
-                inline_improved
-            )
-            if inline_improved:
-                _delete_generated_output(
-                    current_render.get("docx_path"),
-                    current_render.get("pdf_path"),
-                )
-                current_render["attempt_entry"]["superseded_output_deleted"] = True
-                current_render = inline_render
-                active_project_header_layout = "inline"
-                project_header_compaction_used = True
-            else:
-                _delete_generated_output(
-                    inline_render.get("docx_path"),
-                    inline_render.get("pdf_path"),
-                )
-                inline_render["attempt_entry"]["temporary_output_deleted"] = True
+    # B2.46: layout is immutable during fitting. To request Inline explicitly,
+    # select it before Generate & Fit. The source-owned Auto choice is not a
+    # space donor; evidence-safe fitting retains the chosen header structure.
 
     fitting_render: dict[str, Any] | None = None
 
@@ -4847,6 +5074,26 @@ def generate_tailored_resume_copy_fit_one_page(
         fitting_render = current_render
 
     if fitting_render is None:
+        if not quality_baseline_computed:
+            from tailoring.unified_content_quality_b243 import audit as _b243_audit
+
+            quality_baseline = _b243_audit(
+                working_projects or {},
+                working_skills or {},
+                quality_analysis if isinstance(quality_analysis, dict) else {},
+                resume_profile=quality_resume_profile,
+            )["quality"]
+            quality_baseline_computed = True
+        if allow_skills_compaction and not lock_skills:
+            lines = (working_skills or {}).get("skill_lines") or []
+            initial_layout = measure_resume_layout(
+                current_render.get("pdf_path"), current_render.get("docx_path"),
+                skill_categories=[row["category"] for row in lines],
+            )
+            observed_single_line_categories = frozenset(single_line_skill_categories(initial_layout, lines))
+            optimization_stats["skill_categories_preserved_on_one_rendered_line"] = sorted(
+                observed_single_line_categories
+            )
         reduction_path = build_safe_reduction_path(
             working_projects,
             working_skills,
@@ -4891,6 +5138,130 @@ def generate_tailored_resume_copy_fit_one_page(
                 batch_label="coarse_reduction",
             )
             optimization_stats["coarse_render_count"] += len(rendered_coarse)
+
+            # Branch from the state immediately before sampled cumulative
+            # checkpoints. This keeps the established path and adds only a
+            # small set of its closest, quality-ranked competitors.
+            branch_candidates: list[dict[str, Any]] = []
+            seen_branch_keys: set[str] = set()
+            for count in coarse_counts:
+                prior_projects = (
+                    working_projects if count == 1
+                    else reduction_path[count - 2]["projects"]
+                )
+                prior_skills = (
+                    working_skills if count == 1
+                    else reduction_path[count - 2]["skills"]
+                )
+                for candidate in build_reduction_candidates(
+                    prior_projects,
+                    prior_skills,
+                ):
+                    candidate["cumulative_changes"] = deepcopy(
+                        [] if count == 1 else reduction_path[count - 2]["changes"]
+                    ) + [deepcopy(candidate["change"])]
+                    cache_key = reduction_quality_cache_key(
+                        candidate.get("projects") or {},
+                        candidate.get("skills") or {},
+                    )
+                    if cache_key not in seen_branch_keys:
+                        seen_branch_keys.add(cache_key)
+                        branch_candidates.append(candidate)
+            branch_tiers = group_candidates_by_protection_tier(branch_candidates)
+            if branch_tiers:
+                branch_safest_tier = branch_tiers[0][0]
+                for candidate in branch_tiers[0][1]:
+                    candidate.setdefault("change", {})[
+                        "protection_tier"
+                    ] = branch_safest_tier
+            branch_candidates = (
+                sorted(
+                    branch_tiers[0][1],
+                    key=lambda candidate: (
+                        float(candidate.get("quality_loss", 0) or 0),
+                        int(candidate.get("candidate_order", 99) or 99),
+                    ),
+                )[:FIT_LOCAL_REFINEMENT_LIMIT]
+                if branch_tiers
+                else []
+            )
+            branch_candidates = [
+                assess_reduction_candidate(candidate)
+                for candidate in branch_candidates
+            ]
+            branch_candidates = bounded_quality_alternatives(
+                branch_candidates,
+                limit=FIT_LOCAL_REFINEMENT_LIMIT,
+            )
+            branch_specs = [
+                {
+                    "projects": candidate["projects"],
+                    "skills": candidate["skills"],
+                    "attempt_type": "coarse_quality_branch",
+                    "change_applied": candidate["change"],
+                    "probe_candidate": True,
+                    "quality_loss": candidate["quality_loss"],
+                    "margin_profile": active_margin_profile,
+                }
+                for candidate in branch_candidates
+            ]
+            rendered_branches = render_candidates_batch(
+                branch_specs,
+                batch_label="coarse_quality_branches",
+            )
+            optimization_stats["coarse_render_count"] += len(rendered_branches)
+
+            def rendered_reduction_candidate(
+                candidate: dict[str, Any], rendered: dict[str, Any], *, order: int
+            ) -> dict[str, Any]:
+                overflow_before = _rendered_overflow_value(current_render)
+                overflow_after = _rendered_overflow_value(rendered)
+                return {
+                    **candidate,
+                    "rendered": rendered,
+                    "candidate_order": order,
+                    "space_saved_ratio": max(0.0, overflow_before - overflow_after),
+                    "reaches_one_page": int(rendered.get("page_count") or 99) <= 1,
+                }
+
+            coarse_quality_results: list[dict[str, Any]] = []
+            for count, rendered in zip(coarse_counts, rendered_coarse):
+                if rendered.get("pdf_path") is None:
+                    continue
+                state = reduction_path[count - 1]
+                path_candidate = {
+                    "projects": state["projects"],
+                    "skills": state["skills"],
+                    "change": {
+                        "change_type": "cumulative_reduction",
+                        "protection_tier": max(
+                            (int(change.get("protection_tier", 0) or 0)
+                             for change in state["changes"]),
+                            default=0,
+                        ),
+                    },
+                    "quality_loss": sum(
+                        _skill_reduction_quality_loss(change)
+                        if str(change.get("section", "projects")) == "skills"
+                        else _project_reduction_quality_loss(change)
+                        for change in state["changes"]
+                    ),
+                    "candidate_order": count,
+                    "cumulative_changes": deepcopy(state["changes"]),
+                }
+                assess_reduction_candidate(path_candidate)
+                coarse_quality_results.append(
+                    rendered_reduction_candidate(path_candidate, rendered, order=count)
+                )
+            for index, (candidate, rendered) in enumerate(
+                zip(branch_candidates, rendered_branches),
+                start=len(coarse_counts) + 1,
+            ):
+                if rendered.get("pdf_path") is None:
+                    continue
+                coarse_quality_results.append(
+                    rendered_reduction_candidate(candidate, rendered, order=index)
+                )
 
             coarse_results: dict[int, dict[str, Any]] = {}
             for count, rendered in zip(coarse_counts, rendered_coarse):
@@ -4953,12 +5324,42 @@ def generate_tailored_resume_copy_fit_one_page(
                             break
                         if int(rendered_midpoint["page_count"]) <= 1:
                             exact_fit_count = midpoint
+                            midpoint_candidate = {
+                                "projects": midpoint_state["projects"],
+                                "skills": midpoint_state["skills"],
+                                "change": {
+                                    "change_type": "cumulative_reduction",
+                                    "protection_tier": int(
+                                        max(
+                                            (int(change.get("protection_tier", 0) or 0)
+                                             for change in midpoint_state["changes"]),
+                                            default=0,
+                                        )
+                                    ),
+                                },
+                                "quality_loss": sum(
+                                    _skill_reduction_quality_loss(change)
+                                    if str(change.get("section", "projects")) == "skills"
+                                    else _project_reduction_quality_loss(change)
+                                    for change in midpoint_state["changes"]
+                                ),
+                                "candidate_order": midpoint,
+                                "cumulative_changes": deepcopy(midpoint_state["changes"]),
+                            }
+                            assess_reduction_candidate(midpoint_candidate)
+                            coarse_quality_results.append(
+                                rendered_reduction_candidate(
+                                    midpoint_candidate,
+                                    rendered_midpoint,
+                                    order=midpoint,
+                                )
+                            )
                         else:
                             lower_count = midpoint
-                        _delete_generated_output(
-                            rendered_midpoint.get("docx_path"),
-                            rendered_midpoint.get("pdf_path"),
-                        )
+                            _delete_generated_output(
+                                rendered_midpoint.get("docx_path"),
+                                rendered_midpoint.get("pdf_path"),
+                            )
 
                     if not optimization_stats["render_verification_failed"]:
                         boundary_before_projects = (
@@ -5031,8 +5432,7 @@ def generate_tailored_resume_copy_fit_one_page(
                                 0.0,
                                 baseline_overflow - candidate_overflow,
                             )
-                            local_results.append(
-                                {
+                            local_candidate = {
                                     **candidate,
                                     "rendered": rendered,
                                     "space_saved_ratio": space_saved,
@@ -5040,34 +5440,78 @@ def generate_tailored_resume_copy_fit_one_page(
                                         rendered["page_count"]
                                     ) <= 1,
                                 }
+                            local_results.append(
+                                assess_reduction_candidate(local_candidate)
                             )
 
+                        # The exact cumulative boundary remains a candidate in
+                        # this same tournament. It cannot be accepted by a
+                        # special fallback that skips the B2.43 ordering.
+                        eligible_reductions = [
+                            candidate
+                            for candidate in [*coarse_quality_results, *local_results]
+                            if candidate.get("reaches_one_page")
+                        ]
                         selected = (
-                            _choose_layout_aware_reduction(local_results)
-                            if local_results
+                            _choose_layout_aware_reduction(
+                                eligible_reductions,
+                                baseline_quality=quality_baseline,
+                                analysis=quality_analysis,
+                                resume_profile=quality_resume_profile,
+                            )
+                            if eligible_reductions
                             else None
+                        )
+                        quality_reduction_tournament.update(
+                            {
+                                "status": (
+                                    "selected"
+                                    if selected is not None
+                                    else "no_feasible_candidate"
+                                ),
+                                "candidate_count": len(
+                                    [*coarse_quality_results, *local_results]
+                                ),
+                                "feasible_one_page_count": len(eligible_reductions),
+                                "quality_assessment_cache_entries": len(
+                                    quality_assessment_cache
+                                ),
+                                "quality_assessment_cache_hits": quality_assessment_cache_hits,
+                                "selected_state": (
+                                    selected.get("quality_assessment_cache_key")
+                                    if selected is not None
+                                    else None
+                                ),
+                            }
                         )
                         if selected is not None and selected.get(
                             "reaches_one_page"
                         ):
                             working_projects = deepcopy(selected["projects"])
                             working_skills = deepcopy(selected["skills"])
-                            active_changes = [
-                                *boundary_before_changes,
-                                deepcopy(selected["change"]),
-                            ]
+                            active_changes = deepcopy(
+                                selected.get("cumulative_changes")
+                                or [selected["change"]]
+                            )
+                            _fit_log(
+                                "reduction quality tournament "
+                                f"feasible={len(eligible_reductions)} "
+                                f"context={selected.get('b243_evaluation_status', 'unevaluated')}"
+                            )
                         else:
-                            selected_state = reduction_path[exact_fit_count - 1]
-                            working_projects = deepcopy(selected_state["projects"])
-                            working_skills = deepcopy(selected_state["skills"])
-                            active_changes = deepcopy(selected_state["changes"])
+                            selected = None
+                            _fit_log(
+                                "reduction quality tournament found no rendered "
+                                "one-page candidate; no cumulative fallback accepted"
+                            )
 
                         for candidate in local_results:
                             _delete_generated_output(
                                 candidate["rendered"].get("docx_path"),
                                 candidate["rendered"].get("pdf_path"),
                             )
-                        for rendered in rendered_coarse:
+                        for candidate in coarse_quality_results:
+                            rendered = candidate["rendered"]
                             _delete_generated_output(
                                 rendered.get("docx_path"),
                                 rendered.get("pdf_path"),
@@ -5141,6 +5585,7 @@ def generate_tailored_resume_copy_fit_one_page(
             "project_metadata_style": active_project_metadata_style,
             "project_header_compaction_used": project_header_compaction_used,
             **optimization_summary(),
+            "b254e_r3d_reduction_tournament": quality_reduction_tournament,
             "note": (
                 (
                     "Resume still exceeds one page while preserving the locked "
@@ -5173,8 +5618,40 @@ def generate_tailored_resume_copy_fit_one_page(
         for row in (best_skills or {}).get("deterministic_skill_ranking") or []
     }
     restoration_shortlist = restoration_skill_keys(best_skills or {}) if adaptive_restoration else set()
+    horizontal_packing = bool(adaptive_restoration and allow_skills_compaction
+                              and density_max_fill is not None
+                              and selection.get("mode") in {"balanced", "jd_focused", "preserve_supported", "full_pool_optimized"})
+    from tailoring.full_pool_guard_b231a1 import VERSION as full_pool_guard_version
+    horizontal_extra_keys = set()
+    if horizontal_packing and selection.get("mode") in {"preserve_supported", "full_pool_optimized"}:
+        from tailoring.full_pool_guard_b231a1 import full_pool_horizontal_keys
+        horizontal_rows = (best_skills or {}).get("deterministic_skill_ranking") or []
+        verified_support = False
+        if (best_skills or {}).get("selected_project_identity_debug"):
+            from tailoring.skill_project_support import reconcile_skill_project_support
+            try:
+                horizontal_rows = reconcile_skill_project_support(best_skills, best_projects or {})
+                verified_support = True
+            except (KeyError, TypeError, ValueError):
+                pass  # No retained-project support credit without revalidation.
+        horizontal_extra_keys = full_pool_horizontal_keys(
+            horizontal_rows, selection.get("restoration_eligible_skill_keys") or [],
+            restoration_shortlist, _adaptive_skill_key,
+            project_support_verified=verified_support,
+        )
+    horizontal_rounds = []
+    tried_vertical_lanes = set()
+    horizontal_screen = {
+        "ranked_pool_count": len(skills_by_key),
+        "admitted_pool_count": len(set(selection.get("restoration_eligible_skill_keys") or [])),
+        "restoration_shortlisted_count": len(restoration_shortlist),
+        "full_pool_supported_count": len(horizontal_extra_keys),
+        "full_pool_supported_keys": sorted(horizontal_extra_keys),
+        "policy": "authenticated_full_pool_candidates_native_rendered_under_page_density_and_score_safeguards",
+        "guard_version": full_pool_guard_version,
+    } if horizontal_packing else None
     if adaptive_restoration and allow_skills_compaction and density_max_fill is not None:
-        active_changes.extend(deferred_skill_changes(best_skills))
+        active_changes.extend(deferred_skill_changes(best_skills, horizontal_extra_keys=horizontal_extra_keys))
     restoration_stop_reason = "density_disabled" if density_max_fill is None else "no_eligible_changes"
 
     def measure_candidate_layout(rendered, skills_payload):
@@ -5184,8 +5661,38 @@ def generate_tailored_resume_copy_fit_one_page(
         )
 
     best_layout = measure_candidate_layout(best_render, best_skills)
+    from tailoring.unified_content_quality_b243 import VERSION as B243_QUALITY_VERSION
+    from tailoring.unified_content_quality_b243 import (
+        audit as audit_marginal_quality, regression as marginal_quality_regression,
+        visible_skill_requirement_ids,
+    )
+
+    def marginal_quality(projects, skills):
+        return audit_marginal_quality(
+            projects or {}, skills or {},
+            quality_analysis if isinstance(quality_analysis, dict) else {},
+            resume_profile=quality_resume_profile,
+        )
+
+    initial_marginal_quality = marginal_quality(best_projects, best_skills)
+    best_marginal_quality = initial_marginal_quality
+    marginal_quality_rejections = []
     restoration_budget = INITIAL_PROBES if adaptive_restoration else FIT_RESTORATION_RENDER_BUDGET
-    restoration_deadline = time.perf_counter() + MAX_RESTORATION_SECONDS if adaptive_restoration else None
+    # Slow cold native renders (especially on Windows) need enough time for
+    # one restoration batch and a follow-up. The probe cap and any outer
+    # execution deadline still bound the search.
+    native_seconds_per_render = timing_stats["libreoffice_elapsed_seconds"] / max(
+        1, optimization_stats["render_budget_used"])
+    restoration_seconds = max(MAX_RESTORATION_SECONDS, min(120, native_seconds_per_render * 3))
+    restoration_deadline = time.perf_counter() + restoration_seconds if adaptive_restoration else None
+    last_restoration_batch_seconds = native_seconds_per_render
+    restoration_quality_context = quality_analysis if isinstance(quality_analysis, dict) else {}
+    current_requirement_ids = {
+        str(row.get("requirement_id") or row.get("id"))
+        for row in restoration_quality_context.get("canonical_requirements", [])
+        if isinstance(row, dict) and (row.get("requirement_id") or row.get("id"))
+        and not any(row.get(flag) is False for flag in ("score_eligible", "evidence_eligible", "tailoring_eligible"))
+    }
 
     while (
         active_changes
@@ -5211,6 +5718,7 @@ def generate_tailored_resume_copy_fit_one_page(
         restoration_prepared: list[
             dict[str, Any]
         ] = []
+        visible_requirement_ids = visible_skill_requirement_ids(best_skills, restoration_quality_context) if horizontal_packing else set()
 
         restorable_indices = set(_whole_resume_restorable_change_indices(active_changes))
         if adaptive_restoration:
@@ -5220,9 +5728,13 @@ def generate_tailored_resume_copy_fit_one_page(
             source_change = active_changes[
                 change_index
             ]
+            full_pool_supported = False
             if adaptive_restoration and source_change.get("section") == "skills":
-                if _adaptive_skill_key(source_change.get("removed_skill")) not in restoration_shortlist:
-                    continue
+                restore_key = _adaptive_skill_key(source_change.get("removed_skill"))
+                if restore_key not in restoration_shortlist:
+                    if restore_key not in horizontal_extra_keys:
+                        continue
+                    full_pool_supported = True
             change_key = _change_identity(
                 source_change
             )
@@ -5253,10 +5765,24 @@ def generate_tailored_resume_copy_fit_one_page(
                 )
             )
             layout_estimate = None
+            estimated_label_width = 0.0
+            additional_requirement_ids = set()
             if adaptive_restoration and source_change.get("section") == "skills":
+                restored_skills, addition = normalized_skill_addition(best_skills, restored_skills)
+                if addition is None:
+                    continue
+                category, label = addition
+                restore_info = {**restore_info, "category": category, "restored_skill": label}
                 layout_estimate = estimate_skill_line_cost(
-                    best_layout, source_change["category"], source_change["removed_skill"],
+                    best_layout, category, label,
                 )
+                category_lines = ((best_layout.get("pages") or [{}])[0].get("skill_categories") or {})
+                sample = category_lines.get(category) or next(iter(category_lines.values()), {})
+                measured_width = estimate_skill_addition_width(sample.get("last_line") or {}, label)
+                estimated_label_width = measured_width if measured_width is not None else float(len(label))
+                if horizontal_packing:
+                    additional_requirement_ids = (visible_skill_requirement_ids(restored_skills, restoration_quality_context)
+                                                  - visible_requirement_ids) & current_requirement_ids
             restoration_prepared.append(
                 {
                     "change_index": change_index,
@@ -5264,7 +5790,15 @@ def generate_tailored_resume_copy_fit_one_page(
                     "projects": restored_projects,
                     "skills": restored_skills,
                     "quality_gain": quality_gain,
+                    "quality_requirement_ids": sorted(additional_requirement_ids),
+                    "estimated_skill_label_width": estimated_label_width,
                     "estimated_additional_skill_lines": layout_estimate,
+                    "b231a_horizontal_pack": horizontal_packing and layout_estimate == 0,
+                    "b231a_full_pool_reinvestment": full_pool_supported,
+                    "reinvestment_space_class": (
+                        "horizontal" if full_pool_supported and layout_estimate == 0
+                        else "vertical" if full_pool_supported else "shortlisted"
+                    ),
                     "attempt_type": restore_info.get(
                         "change_type",
                         "restore_content",
@@ -5289,29 +5823,54 @@ def generate_tailored_resume_copy_fit_one_page(
         restoration_prepared = sorted(
             restoration_prepared,
             key=lambda candidate: (
+                -len(candidate["quality_requirement_ids"]),
                 -int(candidate["quality_gain"]) / (1 + 0.12 * (candidate["estimated_additional_skill_lines"] or 0)),
+                candidate["estimated_skill_label_width"],
                 int(candidate["change_index"]),
             ),
         )
         if adaptive_restoration:
             def restore_from_pack(skills, index):
                 _, restored_skills, ok, _ = _restore_whole_resume_change(best_projects, skills, active_changes[index])
-                return restored_skills, ok
+                if not ok:
+                    return restored_skills, False
+                restored_skills, addition = normalized_skill_addition(skills, restored_skills)
+                return restored_skills, addition is not None
 
-            pack = pack_restoration_candidates(restoration_prepared, best_layout, restore_from_pack)
-            if pack and pack["change_key"] not in permanently_rejected_restorations:
-                restoration_prepared.insert(0, pack)
+            if horizontal_packing:
+                packs, horizontal_diag = propose_horizontal_packs(
+                    restoration_prepared, best_layout, restore_from_pack,
+                    permanently_rejected_restorations,
+                )
+                restoration_prepared = select_restoration_probes(
+                    restoration_prepared, packs, min(restoration_remaining, ROUND_WIDTH),
+                    tried_vertical_lanes,
+                )
+                horizontal_diag["pack_proposals_queued"] = sum(
+                    c["attempt_type"] == "restore_skill_pack" for c in restoration_prepared)
+                horizontal_rounds.append(horizontal_diag)
             else:
-                # Reserve a probe for horizontal capacity before testing more
-                # project additions that require a new paragraph.
-                zero_line = next((c for c in restoration_prepared
-                                  if c["estimated_additional_skill_lines"] == 0), None)
-                if zero_line:
-                    restoration_prepared.remove(zero_line)
-                    restoration_prepared.insert(0, zero_line)
+                pack = pack_restoration_candidates(restoration_prepared, best_layout, restore_from_pack)
+                packs = [pack] if pack and pack["change_key"] not in permanently_rejected_restorations else []
+                if packs:
+                    restoration_prepared[0:0] = packs
+                else:
+                    zero_line = next((c for c in restoration_prepared
+                                      if c["estimated_additional_skill_lines"] == 0), None)
+                    if zero_line:
+                        restoration_prepared.remove(zero_line)
+                        restoration_prepared.insert(0, zero_line)
         restoration_prepared = restoration_prepared[:min(restoration_remaining, ROUND_WIDTH)
                                                    if adaptive_restoration else restoration_remaining]
         if not restoration_prepared:
+            break
+
+        # Do not dispatch a new native batch with less time than a recent
+        # native conversion required. Keep the incumbent and report the
+        # unsearched candidates through the restoration stop reason.
+        if (restoration_deadline is not None and last_restoration_batch_seconds > 0
+                and restoration_deadline - time.perf_counter() < last_restoration_batch_seconds):
+            restoration_stop_reason = "restoration_time_remaining_insufficient_for_native_batch"
             break
 
         _fit_log(
@@ -5323,6 +5882,7 @@ def generate_tailored_resume_copy_fit_one_page(
         optimization_stats[
             "restoration_batch_count"
         ] += 1
+        conversion_before = timing_stats["libreoffice_elapsed_seconds"]
         rendered_restorations = (
             render_candidates_batch(
                 restoration_prepared,
@@ -5330,11 +5890,16 @@ def generate_tailored_resume_copy_fit_one_page(
                 deadline=restoration_deadline,
             )
         )
+        conversion_seconds = timing_stats["libreoffice_elapsed_seconds"] - conversion_before
+        if conversion_seconds > 0:
+            last_restoration_batch_seconds = conversion_seconds
 
         for prepared, rendered in zip(
             restoration_prepared,
             rendered_restorations,
         ):
+            if horizontal_packing and prepared["estimated_additional_skill_lines"] != 0:
+                tried_vertical_lanes.add(restoration_lane(prepared))
             optimization_stats[
                 "restoration_candidates_rendered"
             ] += 1
@@ -5387,7 +5952,23 @@ def generate_tailored_resume_copy_fit_one_page(
                 or 0.0
             )
 
-            if candidate_fill > density_max_fill:
+            candidate_layout = measure_candidate_layout(rendered, prepared["skills"]) if adaptive_restoration else {}
+            horizontal_verified = False
+            if prepared.get("b231a_horizontal_pack"):
+                horizontal_verified = horizontal_layout_preserved(best_layout, candidate_layout)
+                entry["b231a_native_horizontal_lines_preserved"] = horizontal_verified
+            # A one-page incumbent may already extend past the optional density
+            # target. A proven zero-line addition can use its unused width
+            # without consuming more vertical space or worsening that density.
+            same_vertical_extent = False
+            if horizontal_verified:
+                old_page, new_page = best_layout["pages"][0], candidate_layout["pages"][0]
+                try:
+                    same_vertical_extent = (new_page["line_count"] <= old_page["line_count"]
+                                            and new_page["last_text_bottom_pt"] <= old_page["last_text_bottom_pt"] + 0.1)
+                except (KeyError, TypeError):
+                    pass
+            if candidate_fill > density_max_fill and not (same_vertical_extent and candidate_fill <= best_fill):
                 entry[
                     "restoration_accepted"
                 ] = False
@@ -5414,7 +5995,47 @@ def generate_tailored_resume_copy_fit_one_page(
                 0.0,
                 candidate_fill - best_fill,
             )
-            candidate_layout = measure_candidate_layout(rendered, prepared["skills"]) if adaptive_restoration else {}
+            if prepared.get("b231a_horizontal_pack"):
+                if not horizontal_verified or not same_vertical_extent:
+                    entry["restoration_accepted"] = False
+                    entry["rejection_reason"] = "Horizontal pack did not preserve measured native Skills line counts."
+                    permanently_rejected_restorations.add(change_key)
+                    _delete_generated_output(rendered["docx_path"], rendered["pdf_path"])
+                    entry["temporary_output_deleted"] = True
+                    continue
+            if adaptive_restoration:
+                native_projects = rendered.get("tailored_projects_used") or prepared["projects"]
+                native_skills = rendered.get("tailored_skills_used") or prepared["skills"]
+                candidate_marginal_quality = marginal_quality(native_projects, native_skills)
+                content_regressed = marginal_quality_regression(
+                    best_marginal_quality["quality"], candidate_marginal_quality["quality"],
+                )
+                entry["b254e_marginal_quality"] = {
+                    "version": B243_QUALITY_VERSION,
+                    "before_quality": best_marginal_quality["quality"],
+                    "candidate_quality": candidate_marginal_quality["quality"],
+                    "generic_capability_overlap_count": len(candidate_marginal_quality.get("generic_capability_overlap") or []),
+                    "group_covered_summary_count": candidate_marginal_quality.get("group_covered_summary_count", 0),
+                    "regression": content_regressed,
+                }
+                if content_regressed:
+                    entry["restoration_accepted"] = False
+                    entry["rejection_reason"] = (
+                        "Native candidate introduced generic Skills overlap with stronger résumé evidence."
+                    )
+                    permanently_rejected_restorations.add(change_key)
+                    marginal_quality_rejections.append({
+                        "change_key": change_key,
+                        "change_applied": deepcopy(prepared.get("change_applied") or {}),
+                        "before_quality": best_marginal_quality["quality"],
+                        "candidate_quality": candidate_marginal_quality["quality"],
+                        "reason": entry["rejection_reason"],
+                    })
+                    _delete_generated_output(rendered["docx_path"], rendered["pdf_path"])
+                    entry["temporary_output_deleted"] = True
+                    continue
+            else:
+                candidate_marginal_quality = best_marginal_quality
             before_pages = best_layout.get("pages") or []
             after_pages = candidate_layout.get("pages") or []
             if before_pages and after_pages:
@@ -5462,6 +6083,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     "space_consumed_ratio": (
                         space_consumed
                     ),
+                    "marginal_quality": candidate_marginal_quality,
                     "restoration_efficiency_score": (
                         restoration_efficiency
                     ),
@@ -5478,6 +6100,7 @@ def generate_tailored_resume_copy_fit_one_page(
         chosen = max(
             candidate_results,
             key=lambda candidate: (
+                candidate["marginal_quality"]["quality"],
                 float(
                     candidate[
                         "restoration_efficiency_score"
@@ -5538,6 +6161,7 @@ def generate_tailored_resume_copy_fit_one_page(
         )
         best_render = chosen["rendered"]
         best_layout = chosen["layout"]
+        best_marginal_quality = chosen["marginal_quality"]
         for index in sorted(chosen["change_indices"], reverse=True):
             active_changes.pop(index)
         restored_change_count += len(chosen["change_indices"])
@@ -5551,11 +6175,21 @@ def generate_tailored_resume_copy_fit_one_page(
         restoration_stop_reason = "global_render_budget_reached"
     elif optimization_stats["restoration_candidates_rendered"] >= restoration_budget and any(
         not adaptive_restoration or change.get("section") != "skills"
-        or _adaptive_skill_key(change.get("removed_skill")) in restoration_shortlist
+        or _adaptive_skill_key(change.get("removed_skill")) in (restoration_shortlist | horizontal_extra_keys)
         for change in active_changes if _change_identity(change) not in permanently_rejected_restorations
     ):
         restoration_stop_reason = "restoration_budget_reached"
 
+    from resume_builder.source_template_fidelity_b246 import inspect_source, audit_rendered_headers
+    b246_source = inspect_source(Document(str(saved_resume_docx_path)))
+    b246_format = audit_rendered_headers(
+        best_render["docx_path"], best_render["pdf_path"], active_project_header_layout,
+        check_projects=bool(best_projects),
+        source=b246_source,
+    )
+    b246_format["source_layout"] = b246_source["layout"]
+    b246_format["source_layout_detection"] = b246_source["layout_detection"]
+    b246_format["source_date_separator"] = b246_source["separator"]
     fill_metrics = best_render.get("fill_metrics", {}) or {}
     if not best_layout:
         best_layout = measure_candidate_layout(best_render, best_skills)
@@ -5595,6 +6229,10 @@ def generate_tailored_resume_copy_fit_one_page(
             "rendered space saved against deterministic evidence loss."
         )
 
+    if not lock_policy["lock_skills"]:
+        from tailoring.technology_display import skills_payload
+
+        best_skills = skills_payload(best_skills)
     remaining_quality_loss = sum(
         _skill_reduction_quality_loss(change)
         if str(change.get("section", "projects")) == "skills"
@@ -5622,8 +6260,9 @@ def generate_tailored_resume_copy_fit_one_page(
         "docx_path": best_render["docx_path"],
         "pdf_path": best_render["pdf_path"],
         "page_count": best_render["page_count"],
-        "fit_one_page": True,
-        "fit_status": "verified_one_page",
+        "fit_one_page": b246_format["status"] != "failed",
+        "fit_status": ("format_verification_failed" if b246_format["status"] == "failed" else "verified_one_page"),
+        "b246_format_fidelity": b246_format,
         "attempts": attempt_logs,
         "tailored_projects_used": best_projects,
         "tailored_skills_used": best_skills,
@@ -5647,9 +6286,43 @@ def generate_tailored_resume_copy_fit_one_page(
             "evidence loss per unit of actual rendered space saved; "
             "do not rerun analysis or project selection."
         ),
+        "quality_evaluation_context": {
+            "status": (
+                "authoritative_jd_analysis_supplied"
+                if quality_context_is_authoritative
+                else "partial_no_authoritative_jd_analysis"
+            ),
+            "fingerprint": fitting_input_snapshot.get(
+                "quality_context_fingerprint"
+            ),
+        },
+        "b254e_r3d_reduction_tournament": quality_reduction_tournament,
         "remaining_quality_loss": remaining_quality_loss,
         "restored_change_count": restored_change_count,
         "adaptive_restoration_policy_version": ADAPTIVE_RESTORATION_VERSION if adaptive_restoration else None,
+        "b231a_horizontal_packing": ({
+            **horizontal_screen, "rounds": horizontal_rounds,
+            "native_budget_unchanged": True,
+            "native_horizontal_probes_line_verified": sum(a.get("b231a_native_horizontal_lines_preserved") is True for a in attempt_logs),
+            "native_horizontal_probes_selected": sum(a.get("b231a_native_horizontal_lines_preserved") is True and a.get("restoration_accepted") is True for a in attempt_logs),
+        } if horizontal_packing else None),
+        "b254e_marginal_quality_restoration": {
+            "version": B243_QUALITY_VERSION,
+            "resume_profile_supplied": isinstance(quality_resume_profile, dict),
+            "quality_context_status": (
+                "authoritative_jd_analysis_supplied"
+                if quality_context_is_authoritative
+                else "partial_no_authoritative_jd_analysis"
+            ),
+            "quality_context_fingerprint": fitting_input_snapshot.get(
+                "quality_context_fingerprint"
+            ),
+            "initial_quality": initial_marginal_quality,
+            "final_quality": best_marginal_quality,
+            "quality_rejections": marginal_quality_rejections,
+            "selection_only": True,
+            "authoritative_job_match_modified": False,
+        } if adaptive_restoration else None,
         "skill_fit_receipt": skill_fit_receipt(
             best_skills or {}, best_projects, attempt_logs,
             lock_skills=lock_skills, stop_reason=restoration_stop_reason,
@@ -5903,6 +6576,12 @@ def _find_libreoffice_executable() -> str | None:
     return shutil.which("soffice") or shutil.which("libreoffice")
 
 
+from resume_builder.native_render_cache_b230 import (
+    cached_single_conversion, cached_batch_conversion,
+)
+
+
+@cached_single_conversion
 def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
     """
     Convert DOCX to PDF using LibreOffice if it is installed.
@@ -6022,6 +6701,7 @@ def convert_docx_to_pdf_if_possible(docx_path: str | Path) -> Path | None:
             pass
 
 
+@cached_batch_conversion
 def convert_docx_batch_to_pdf_if_possible(
     docx_paths: list[str | Path],
     *, deadline: float | None = None,

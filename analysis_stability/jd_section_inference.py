@@ -12,17 +12,18 @@ from __future__ import annotations
 import re
 from typing import Any
 
-JD_STRUCTURE_INFERENCE_VERSION = "jd-structure-inference-v1.0.3"
+JD_STRUCTURE_INFERENCE_VERSION = "jd-structure-inference-v1.0.4"
 
 _BULLET_RE = re.compile(r"^\s*(?:[-*•]+|\d+[.)])\s+")
 
 _TASK_VERB_RE = re.compile(
     r"^(?:you\s+will\s+)?"
-    r"(?:collaborate|perform|analy[sz]e|troubleshoot|generate|contribute|"
-    r"keep|design|build|maintain|implement|test|develop|create|support|"
-    r"manage|lead|write|review|deploy|monitor|coordinate|investigate|"
-    r"deliver|own|partner|drive|ensure|participate|prepare|document|"
-    r"integrate|configure|operate|research|evaluate|improve)\b",
+    r"(?:collaborat\w*|perform\w*|analy[sz]e\w*|troubleshoot\w*|generate\w*|contribut\w*|"
+    r"keep\w*|design\w*|build\w*|maintain\w*|implement\w*|test\w*|develop\w*|create\w*|support\w*|"
+    r"manage\w*|lead(?:ing|s)?|write\w*|review\w*|deploy\w*|monitor\w*|coordinate\w*|investigate\w*|"
+    r"deliver\w*|own\w*|partner(?:ed|ing)?|drive\w*|ensure\w*|participate\w*|prepare\w*|document\w*|"
+    r"integrate\w*|configure\w*|operate\w*|research\w*|evaluate\w*|improve\w*|identify\w*|"
+    r"use\w*|apply(?!\s+now\b)|collect\w*|propose\w*|solve\w*|clarify\w*|translate\w*|suggest\w*)\b",
     re.IGNORECASE,
 )
 
@@ -238,3 +239,36 @@ def infer_semantic_list_heading(
         "scores": scores,
         "items": item_debug,
     }
+
+
+def infer_responsibility_subheading(raw_lines: list[str], heading_index: int) -> dict[str, Any]:
+    """Recognise a short, unbulleted label followed by multiple action-led duties.
+
+    This applies only inside an already explicit responsibilities section. It
+    prevents title-like labels such as "Develop Applications" from becoming
+    scored duties while preserving each longer, independently action-led child.
+    """
+    if heading_index < 0 or heading_index >= len(raw_lines):
+        return {"is_subheading": False, "items": []}
+    heading, marked = _strip_bullet(raw_lines[heading_index])
+    if marked or not _heading_shape(heading) or len(_tokens(heading)) > 4:
+        return {"is_subheading": False, "items": []}
+    if _signals(heading)["requirements"] or _signals(heading)["stop"]:
+        return {"is_subheading": False, "items": []}
+    items: list[str] = []
+    started = False
+    for raw in raw_lines[heading_index + 1:]:
+        if not str(raw or "").strip():
+            if started:
+                break
+            continue
+        text, child_marked = _strip_bullet(raw)
+        if child_marked or _heading_shape(text) and not _TASK_VERB_RE.match(text):
+            break
+        if not _TASK_VERB_RE.match(text) or len(_tokens(text)) < 5:
+            break
+        started = True
+        items.append(text)
+        if len(items) >= 10:
+            break
+    return {"is_subheading": len(items) >= 2, "items": items}

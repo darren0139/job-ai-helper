@@ -13,7 +13,8 @@ def fixture(n=131, matched=2, project=5):
     rows = [{"skill": f"Tool {i}", "skill_key": f"tool{i}", "category": "Tools",
              "required_match": i < matched, "preferred_match": False,
              "selected_project_support": n-project <= i,
-             "resume_support": True, "deterministic_priority_score": n-i}
+             "resume_support": True, "deterministic_priority_score": n-i,
+             "skill_sources": ["evidence_library.tool"]}
             for i in range(n)]
     return {"deterministic_skill_ranking": rows,
             "skill_lines": [{"category": "Tools", "items": [r["skill"] for r in rows[:20]]}],
@@ -32,9 +33,18 @@ class AdaptiveRetentionTests(unittest.TestCase):
         self.assertEqual(got["deterministic_skill_ranking"], before["deterministic_skill_ranking"])
 
     def test_bound_kept_and_no_silent_truncation(self):
-        self.assertEqual(len(select(fixture(MAX_PRESERVE_SUPPORTED), mode="preserve_supported")["skill_priorities"]), MAX_PRESERVE_SUPPORTED)
-        with self.assertRaisesRegex(ValueError, str(MAX_PRESERVE_SUPPORTED)):
-            select(fixture(MAX_PRESERVE_SUPPORTED + 1), mode="preserve_supported")
+        # MAX_PRESERVE_SUPPORTED is now a compatibility constant, not a cap.
+        for count in (MAX_PRESERVE_SUPPORTED, MAX_PRESERVE_SUPPORTED + 1, 500):
+            with self.subTest(count=count):
+                source = fixture(count)
+                before = deepcopy(source)
+                got = select(source, mode="preserve_supported")
+                expected = {row["skill_key"] for row in source["deterministic_skill_ranking"]}
+                self.assertEqual(len(got["skill_priorities"]), count)
+                self.assertEqual({row["skill_key"] for row in got["skill_priorities"]}, expected)
+                self.assertEqual(sum(len(line["items"]) for line in got["skill_lines"]), count)
+                self.assertEqual(got["adaptive_fit_selection"]["not_selected_skill_keys"], [])
+                self.assertEqual(source, before)
         with self.assertRaisesRegex(ValueError, "Too many manually"):
             normalise_adaptive_fit_settings("manual", [f"tool{i}" for i in range(101)])
 
@@ -62,8 +72,22 @@ class AdaptiveRetentionTests(unittest.TestCase):
                 self.assertEqual(sum(bool(r["required_match"]) for r in got["skill_priorities"]), min(matched, expected))
 
     def test_legacy_balanced_manual_and_rejection(self):
+        from tailoring.technology_display import skill_identity, skills_payload
+
         source = fixture()
-        self.assertEqual(select(source, mode="legacy"), source)
+        before = deepcopy(source)
+        legacy = select(source, mode="legacy")
+        normalized = skills_payload(source)
+        self.assertEqual(legacy["skill_lines"], normalized["skill_lines"])
+        self.assertEqual(legacy["deterministic_skill_ranking"], normalized["deterministic_skill_ranking"])
+        self.assertEqual(legacy["skill_priorities"], normalized["skill_priorities"])
+        self.assertIn("visible_skill_admission_receipt", legacy)
+        self.assertEqual(source, before)
+        self.assertEqual(legacy["deterministic_skill_ranking"], before["deterministic_skill_ranking"])
+        self.assertEqual(legacy["skill_priorities"], before["skill_priorities"])
+        source_ids = [skill_identity(item) for line in before["skill_lines"] for item in line["items"]]
+        legacy_ids = [skill_identity(item) for line in legacy["skill_lines"] for item in line["items"]]
+        self.assertEqual(legacy_ids, source_ids)
         self.assertEqual(len(select(source, mode="balanced")["skill_priorities"]), 30)
         self.assertEqual([r["skill_key"] for r in select(source, mode="manual", selected_keys=["tool130"])["skill_priorities"]], ["tool130"])
         with self.assertRaises(ValueError):

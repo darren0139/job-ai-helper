@@ -26,8 +26,56 @@ def _progress(callback, message):
             pass  # UI feedback is not document authority.
 
 
+def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify, bonus, settings, progress=None):
+    """Reuse the native campaign for a bounded additive pass on an exact winner."""
+    mode = settings.get("page_density_mode") or "none"
+    receipt = {"version": "b250ef2-final-density-v1", "requested_mode": mode,
+               "effective_render_mode": incumbent_fit.get("page_density_mode"), "adopted": False}
+    if mode == "none":
+        return incumbent_fit, {**receipt, "reason": "density_disabled", "render_requests": 0}
+    if not settings.get("joint_source_pool"):
+        return incumbent_fit, {**receipt, "reason": "authenticated_source_pool_unavailable", "render_requests": 0}
+    from resume_builder.adaptive_skill_restoration import INITIAL_PROBES
+
+    limit = settings.get("final_density_render_limit", INITIAL_PROBES * (2 if mode == "maximize" else 1))
+    if type(limit) is not int or not 1 <= limit <= 24:
+        return incumbent_fit, {**receipt, "reason": "invalid_final_restoration_budget", "render_requests": 0}
+    final_settings = {**settings, "joint_screening_mode": "complete", "joint_checkpoint": None,
+                      "joint_initial_render_limit": min(INITIAL_PROBES, limit), "joint_max_render_limit": limit,
+                      "joint_elapsed_limit_seconds": max(180, limit * 30), "final_density_restoration": True}
+    winner, review = run_live_joint(
+        source_projects=source_projects, incumbent_fit=incumbent_fit,
+        render=lambda projects, skills, header, **kwargs: render(projects, skills, header, mode, **kwargs),
+        verify=verify, bonus=bonus, settings=final_settings, effort="custom", progress=progress,
+    )
+    receipt = {**review, **receipt, "adopted": review["adopted"], "render_requests": review.get("render_requests", 0),
+               "effective_render_mode": winner.get("page_density_mode"),
+               "pre_restoration_docx_sha256": _digest(incumbent_fit["docx_path"]),
+               "final_docx_sha256": _digest(winner["docx_path"])}
+    if not review["adopted"]:
+        return incumbent_fit, receipt
+    return winner, receipt
+
+
+def restore_unique_fit_density(**kwargs):
+    """Keep a post-repair restoration only if its exact document is still unique."""
+    from tailoring.final_uniqueness_b249d import audit_fit
+
+    incumbent = kwargs["incumbent_fit"]
+    restored, receipt = restore_live_joint_winner(**kwargs)
+    if not receipt.get("adopted"):
+        return incumbent, receipt
+    if (restored.get("generation_id") == incumbent.get("generation_id")
+            and restored.get("fit_one_page") is True
+            and restored.get("page_count") == 1
+            and audit_fit(restored)["status"] == "checked"):
+        return restored, receipt
+    return incumbent, {**receipt, "adopted": False,
+                       "reason": "post_repair_uniqueness_or_identity_failed"}
+
+
 def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
-                   settings, effort, progress=None, campaign=None):
+                   settings, effort, progress=None, campaign=None, restore_render=None):
     """Return an exact verified fit result or the untouched incumbent plus a receipt.
 
     The normal-generation caller owns persistence; this adapter never approves,
@@ -60,13 +108,20 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
     base_id = None
     try:
         base_id = _identity(incumbent)
-        def render_trial(projects, skills, header):
+        def render_trial(projects, skills, header, *, control=None):
             nonlocal count
             if count >= limit:
                 raise ValueError('live_joint_request_limit')
             count += 1
             _progress(progress, f'Joint optimization: rendering candidate {count} of at most {limit}')
-            fit = deepcopy(render(projects, skills, header))
+            if control is not None:
+                control.check()
+            kwargs = {"control": control} if settings.get("joint_controlled_render") else {}
+            fit = deepcopy(render(projects, skills, header, **kwargs))
+            if control is not None:
+                control.check()
+            if fit.get("fit_status") == "verification_failed":
+                raise ValueError("renderer_timeout" if fit.get("libreoffice_timeout_count") else "renderer_failure")
             identity = _identity(fit)
             if set(identity[:2]) & set(base_id[:2]):
                 raise ValueError('candidate_reused_incumbent_path')
@@ -77,7 +132,9 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             rendered[identity] = fit
             return deepcopy(fit)
         _progress(progress, 'Joint optimization: verifying the exact fitted incumbent')
-        search_settings = deepcopy(settings)
+        shared = {"cancel_requested", "relationship_cache", "requirement_screening_cache"}
+        search_settings = deepcopy({key: value for key, value in settings.items() if key not in shared})
+        search_settings.update({key: settings[key] for key in shared if key in settings})
         if complete:
             search_settings["joint_search_progress"] = lambda message: _progress(progress, message)
         result = campaign(source_projects=deepcopy(source_projects),
@@ -88,14 +145,37 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         receipt['adopted_candidates'] = 0
         if _identity(incumbent) != base_id:
             raise RuntimeError('incumbent_artifact_changed')
+        interrupted = result.get("stop_reason") in {"elapsed_time_budget_exhausted", "cancelled"}
         best = result.get('best_feasible') or {}
         if result.get('status') != 'review_available' or not best:
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
+            # A reverified historical winner can be the incumbent without
+            # having received the current requested density pass.
+            requested = settings.get("page_density_mode")
+            if not interrupted and restore_render is not None and requested not in (None, "none", incumbent.get("page_density_mode")):
+                retained, restoration = restore_live_joint_winner(
+                    source_projects=source_projects, incumbent_fit=incumbent, render=restore_render,
+                    verify=verify, bonus=bonus, settings=settings, progress=progress,
+                )
+                receipt["final_restoration"] = restoration
+                if restoration["adopted"]:
+                    receipt.update(status="adopted_verified_density_restoration", adopted=True,
+                                   adopted_candidates=1, reason=restoration["reason"],
+                                   incumbent_docx_sha256=base_id[2],
+                                   adopted_docx_sha256=restoration["adopted_docx_sha256"],
+                                   adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
+                    return deepcopy(retained), receipt
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
+        normal_comparison = (best.get('normal_fit_comparison') or {}).get('status')
+        equivalent_quality = (
+            complete and (settings.get('adaptive_skills_mode') == 'full_pool_optimized'
+                          or settings.get("final_density_restoration") is True)
+            and normal_comparison == 'equivalent' and best.get('score_neutral_quality_improvement') is True
+        )
         if (best.get('status') != 'verified_feasible'
                 or tuple(best.get('rank') or ()) <= tuple(result.get('incumbent_rank') or ())
-                or (best.get('normal_fit_comparison') or {}).get('status') != 'improved'
+                or (normal_comparison != 'improved' and not equivalent_quality)
                 or (best.get('selected_base_comparison') or {}).get('status') != 'improved'
                 or (best.get('final_approval_floor') or {}).get('ready') is not True):
             raise ValueError('winner_not_strictly_verified_improvement')
@@ -108,9 +188,25 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         if not winner.get('fitting_input_fingerprint') or snap.get('fitting_input_fingerprint') != winner['fitting_input_fingerprint']:
             raise ValueError('winner_snapshot_identity_missing')
         receipt.update(status='adopted_verified_challenger', adopted=True, adopted_candidates=1,
-                       reason='native_campaign_verified_strict_improvement',
+                       reason=('native_campaign_verified_score_neutral_quality' if equivalent_quality
+                               else 'native_campaign_verified_strict_improvement'),
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
+        if restore_render is not None and not interrupted:
+            winner, restoration = restore_live_joint_winner(
+                source_projects=source_projects, incumbent_fit=winner, render=restore_render,
+                verify=verify, bonus=bonus, settings=settings, progress=progress,
+            )
+            receipt["final_restoration"] = restoration
+            if restoration["adopted"]:
+                receipt.update(adopted_docx_sha256=restoration["adopted_docx_sha256"],
+                               adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
+            skill_fit = winner.get("skill_fit_receipt")
+            if isinstance(skill_fit, dict):
+                skill_fit["post_joint_restoration"] = {
+                    key: restoration.get(key) for key in ("requested_mode", "effective_render_mode", "reason",
+                                                          "render_requests", "adopted", "final_docx_sha256")
+                }
         _progress(progress, 'Joint optimization: verified challenger selected for the saved draft')
         return deepcopy(winner), receipt
     except Exception as exc:

@@ -70,6 +70,62 @@ class ResumeFormatStylePolicyTests(unittest.TestCase):
             "React, TypeScript, FastAPI | Individual Project",
         )
 
+    def test_source_title_with_separately_filled_subtitle_is_not_duplicated(self):
+        project = {
+            "title": "Job AI Helper — AI-Powered Resume Tailoring System",
+            "subtitle": "AI-Powered Resume Tailoring System",
+        }
+        self.assertEqual(
+            build_project_title(project),
+            "Job AI Helper — AI-Powered Resume Tailoring System",
+        )
+
+    def test_source_fallback_does_not_duplicate_full_title_subtitle(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source_path = Path(temporary) / "base.docx"
+            document = Document()
+            document.add_paragraph("PROJECTS")
+            heading = document.add_paragraph()
+            heading.add_run("Job AI Helper — AI-Powered Resume Tailoring System")
+            heading.add_run("\tMay 2026 - Dec 2026")
+            document.add_paragraph("Python, Streamlit | Team of 2")
+            document.add_paragraph("• Built the source workflow.")
+            document.add_paragraph("SKILLS")
+            document.add_paragraph("Programming: Python")
+            document.save(source_path)
+            incoming = {"recommended_projects": [{
+                "title":"Job AI Helper — AI-Powered Resume Tailoring System",
+                "draft_bullets":["Built the tailored workflow."],
+            }]}
+            enriched = apply_source_project_display_fallbacks(source_path, incoming)
+        project = enriched["recommended_projects"][0]
+        self.assertEqual(project["subtitle"], "AI-Powered Resume Tailoring System")
+        self.assertEqual(project["display_title"], "Job AI Helper — AI-Powered Resume Tailoring System")
+
+    def test_project_header_policy_is_part_of_fit_cache_identity(self):
+        from resume_builder.project_header_format import VERSION
+        from tailoring.quality_cache_inspector_b2550f import (
+            fit_policy_identity, inspect_saved_quality_cache,
+        )
+        from tailoring.resume_quality_inspector_b254e import VERSION as inspector_version
+
+        current = fit_policy_identity()
+        self.assertEqual(current["project_header_format"], VERSION)
+        self.assertEqual(current["resume_quality_inspector"], inspector_version)
+        old = {key:value for key, value in current.items()
+               if key not in {"project_header_format", "resume_quality_inspector"}}
+        report = inspect_saved_quality_cache({"generation_settings": {
+            "phase9f_f_normal_lifecycle": {"fit": {"quality_policy_identity": old}}
+        }})
+        self.assertEqual(report["fit_cache"]["compatibility"], "stale")
+        old_portfolio = dict(current)
+        old_portfolio["portfolio_quality_selection"] = "portfolio-quality-selection-v312b54e-whole-resume-marginal-v2"
+        old_portfolio["adaptive_project_selection"] = "adaptive-project-selection-v3-b254e-whole-resume-marginal-v2"
+        stale_portfolio = inspect_saved_quality_cache({"generation_settings": {
+            "phase9f_f_normal_lifecycle": {"fit": {"quality_policy_identity": old_portfolio}}
+        }})
+        self.assertEqual(stale_portfolio["fit_cache"]["compatibility"], "stale")
+
     def test_legacy_title_parser(self):
         parsed = split_legacy_project_title(
             "CyberSphere (Unity Engine, Team of 2, Published on Google Play)"
@@ -372,6 +428,153 @@ class ResumeFormatStylePolicyTests(unittest.TestCase):
                 )
             finally:
                 profile_manager.DB_PATH = original_db
+
+    def test_project_header_deduplicates_comma_separated_tool_context(self):
+        from resume_builder.project_header_format import format_project_metadata
+
+        metadata = format_project_metadata({
+            "title": "Job AI Helper — AI-Powered Resume Tailoring System",
+            "resume_header_tools": ["Python", "Streamlit", "OpenAI/LiteLLM", "SQLite", "ChromaDB", "GitHub Actions"],
+            "resume_header_context": ["Python, Streamlit, OpenAI/LiteLLM, SQLite, ChromaDB", "GitHub Actions", "Team of 2"],
+        }, style="pipes")
+        self.assertEqual(
+            metadata,
+            "Python, Streamlit, OpenAI/LiteLLM, SQLite, ChromaDB, GitHub Actions | Team of 2",
+        )
+
+    def test_compound_skill_alias_dedupes_without_merging_github_actions(self):
+        import hashlib
+        from docx import Document
+        from tailoring.technology_display import audit_docx_display, skills_payload
+
+        raw_payload = {
+            "skill_lines": [
+                {"category": "Tools & Platforms", "items": ["Git/GitHub", "GitHub Actions"]},
+                {"category": "Tools", "items": ["GitHub", "Git"]},
+            ]
+        }
+        normalized = skills_payload(raw_payload)
+        self.assertEqual(skills_payload(normalized), normalized)
+        self.assertEqual(
+            normalized["skill_lines"],
+            [{"category": "Tools & Platforms", "items": ["Git/GitHub", "GitHub Actions"]}],
+        )
+
+        # Verify audit_docx_display flags compound alias duplicates if present in a DOCX
+        with tempfile.TemporaryDirectory() as directory:
+            docx_path = Path(directory) / "alias_dup.docx"
+            doc = Document()
+            doc.add_paragraph("SKILLS")
+            doc.add_paragraph("Tools & Platforms: Git/GitHub, GitHub Actions")
+            doc.add_paragraph("Tools: GitHub")
+            doc.save(docx_path)
+            digest = hashlib.sha256(docx_path.read_bytes()).hexdigest()
+            audit = audit_docx_display(
+                docx_path,
+                {"tailored_projects_used": {}, "tailored_skills_used": raw_payload},
+                expected_sha256=digest,
+            )
+        self.assertIn("GitHub", audit["duplicates"])
+        self.assertNotIn("GitHub Actions", audit["duplicates"])
+
+    def test_source_template_spacing_preserves_compacted_layout_and_five_cat_skills(self):
+        from docx import Document
+        from docx.shared import Pt
+        from resume_builder.docx_projects_skills_replacer import replace_projects_section, replace_skills_section
+        from tailoring.technology_display import skills_payload
+
+        doc = Document()
+        p_sec = doc.add_paragraph()
+        p_sec.add_run("PROJECTS").bold = True
+        p_t1 = doc.add_paragraph()
+        p_t1.paragraph_format.space_before = Pt(1.8)
+        p_t1.add_run("Alpha\tJan 2025 - Feb 2025").bold = True
+        p_ctx = doc.add_paragraph("Python | Team of 2")
+        p_b1 = doc.add_paragraph("• Built Alpha.")
+        p_b1.paragraph_format.space_after = Pt(0.7)
+        p_skills = doc.add_paragraph()
+        p_skills.add_run("SKILLS").bold = True
+        doc.add_paragraph("Programming: Python")
+
+        projects = {
+            "recommended_projects": [
+                {
+                    "title": "Alpha",
+                    "date": "Jan 2025 - Feb 2025",
+                    "resume_header_tools": ["Python", "Streamlit"],
+                    "resume_header_context": ["Python, Streamlit", "Team of 2"],
+                    "draft_bullets": ["Built Alpha with Python.", "Tested Alpha workflows."],
+                },
+                {
+                    "title": "Beta",
+                    "date": "Mar 2025 - Apr 2025",
+                    "resume_header_tools": ["SQL"],
+                    "resume_header_context": ["Team of 3"],
+                    "draft_bullets": ["Built Beta with SQL."],
+                },
+            ]
+        }
+        skills = skills_payload({
+            "skill_lines": [
+                {"category": "Programming", "items": ["Python"]},
+                {"category": "Backend & Database", "items": ["SQL", "PostgreSQL"]},
+                {"category": "Tools", "items": ["Git/GitHub", "GitHub", "GitHub Actions"]},
+            ]
+        })
+        replace_skills_section(doc, skills)
+        replace_projects_section(
+            doc, projects,
+            max_projects=len(projects["recommended_projects"]),
+            max_bullets_per_project=max(len(p["draft_bullets"]) for p in projects["recommended_projects"]),
+            spacing_mode="source_template",
+            project_header_layout="stacked",
+            project_metadata_style="pipes",
+        )
+        beta_heading = next(p for p in doc.paragraphs if p.text.startswith("Beta"))
+        self.assertAlmostEqual(beta_heading.paragraph_format.space_before.pt, 1.8, places=1)
+        alpha_ctx = next(p for p in doc.paragraphs if "Streamlit" in p.text)
+        self.assertEqual(alpha_ctx.text, "Python, Streamlit | Team of 2")
+        skill_lines = [p.text for p in doc.paragraphs if ":" in p.text and not p.text.startswith("•")]
+        self.assertEqual(
+            [line.split(":", 1)[0].strip() for line in skill_lines],
+            ["Programming", "Databases & Data", "Tools & Platforms"],
+        )
+
+    def test_exact_reconstruction_retains_all_four_selected_achievements(self):
+        from io import BytesIO
+        from docx import Document
+        from resume_builder.docx_projects_skills_replacer import replace_projects_section
+        from tailoring.final_uniqueness_b249d import audit_bytes
+
+        four_bullets = [f"Delivered milestone {i} for Project Four." for i in range(1, 5)]
+        payload = {
+            "recommended_projects": [
+                {"title": "Project Four", "date": "Jan 2026 - Apr 2026", "draft_bullets": four_bullets}
+            ]
+        }
+
+        def build(max_bullets):
+            doc = Document()
+            doc.add_paragraph().add_run("PROJECTS").bold = True
+            doc.add_paragraph().add_run("Project Four\tJan 2026 - Apr 2026").bold = True
+            doc.add_paragraph("• Placeholder.")
+            doc.add_paragraph().add_run("SKILLS").bold = True
+            replace_projects_section(
+                doc, payload, max_projects=1, max_bullets_per_project=max_bullets,
+                spacing_mode="source_template", project_header_layout="stacked",
+            )
+            buf = BytesIO()
+            doc.save(buf)
+            return buf.getvalue()
+
+        full_audit = audit_bytes(build(max_bullets=4), expected_projects=payload["recommended_projects"])
+        self.assertEqual(full_audit["status"], "checked")
+        self.assertEqual(full_audit["bullet_count"], 4)
+
+        trunc_audit = audit_bytes(build(max_bullets=3), expected_projects=payload["recommended_projects"])
+        self.assertEqual(trunc_audit["status"], "incomplete_project_readback")
+        self.assertEqual(trunc_audit["bullet_count"], 3)
+        self.assertEqual(trunc_audit["expected_bullet_count"], 4)
 
 
 if __name__ == "__main__":

@@ -72,7 +72,10 @@ class RecoveryTests(unittest.TestCase):
 class SourceWiringTests(unittest.TestCase):
     def test_app_restores_before_projection_and_exposes_drafts(self):
         from pathlib import Path
-        app=Path('app.py').read_text(encoding='utf-8'); self.assertLess(app.index('score_workspace = restore_accepted_workspace'),app.index('active_score_projection = load_active_score'))
+        app = Path('app.py').read_text(encoding='utf-8')
+        restore = 'score_workspace = timed_ui_call("sidebar_workspace_restore", restore_accepted_workspace,'
+        project = 'active_score_projection = timed_ui_call("saved_score_projection", load_active_score,'
+        self.assertLess(app.index(restore), app.index(project))
         self.assertIn('if not has_current_legacy_result:',app);self.assertIn('if show_unapproved_workspace(',app);self.assertIn('if retained_draft is not None:',app)
         transition=Path('tailoring/phase9f_policy_transition_v312b215c.py').read_text(encoding='utf-8');self.assertLess(transition.index('accepted = accept_policy_transition'),transition.index('queue_accepted_restore(st.session_state'))
 

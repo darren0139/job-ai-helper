@@ -85,6 +85,17 @@ class InterpersonalEvidenceTests(unittest.TestCase):
         self.assertEqual(self.label('Take ownership', 'Led four engineers during delivery.'), 'none')
         self.assertEqual(self.label('Teamwork skills', 'Did not collaborate with the engineering team.'), 'none')
 
+    def test_compound_innovation_initiative_and_teamwork_need_distinct_evidence(self):
+        compound = 'Innovative, proactive and a strong team player'
+        self.assertEqual(
+            self.label(compound, 'Collaborated with a custom-engine team to integrate systems.'),
+            'transferable',
+        )
+        self.assertEqual(
+            self.label(compound, 'Proactively introduced a novel workflow and collaborated with the engine team.'),
+            'direct',
+        )
+
     def test_native_reselects_authoritative_witness_and_rejects_injected_proposals(self):
         injected = {'present': [{'keyword': TEAM, 'match_type': 'direct', 'evidence_type': 'direct',
                                  'matched_resume_term': TECHNICAL[0], 'found_in': 'projects'}], 'missing': []}

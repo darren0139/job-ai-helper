@@ -163,7 +163,7 @@ class RenderTests(unittest.TestCase):
         advanced = source.index("Advanced fitting and optimizer receipt', expanded=False")
         self.assertNotIn('st.dataframe', source[:advanced])
         self.assertEqual(source.count('st.dataframe('), 1)
-        self.assertIn('st.dataframe(history,hide_index=True,use_container_width=True)', source[advanced:])
+        self.assertIn('st.dataframe(history,hide_index=True,width="stretch")', source[advanced:])
         self.assertIn('baseline_report=baseline_report, raw_jd_text=raw_jd_text',source)
         self.assertNotIn("alternatives', expanded=True",source)
 

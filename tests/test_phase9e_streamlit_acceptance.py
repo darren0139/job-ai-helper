@@ -373,6 +373,8 @@ class Phase9EStreamlitAcceptanceTests(unittest.TestCase):
     def test_stale_binding_remains_visible_and_blocks_generation(self):
         app = AppTest.from_file(str(HARNESS), default_timeout=60).run()
         app = self.confirm_and_bind(app)
+        bound_before_stale = get_current_application_blueprint_decision(94)
+        decisions_before_stale = list_application_blueprint_decisions(94)
         connection = sqlite3.connect(self.database_path)
         try:
             connection.execute(
@@ -384,11 +386,20 @@ class Phase9EStreamlitAcceptanceTests(unittest.TestCase):
         app.run()
         self.assertEqual(list(app.exception), [])
         self.assertTrue(
-            any("historical/stale" in item.value for item in app.error)
+            any("historical/stale" in item.value for item in app.warning),
+            [item.value for item in app.warning],
         )
         self.assertTrue(
             any("GENERATION_CONTEXT=stale" in item.value for item in app.markdown)
         )
+        stale_context = resolve_current_phase9e_generation_context(94)
+        self.assertEqual(stale_context["status"], "stale")
+        self.assertFalse(stale_context["can_generate"])
+        self.assertEqual(
+            get_current_application_blueprint_decision(94)["decision_fingerprint"],
+            bound_before_stale["decision_fingerprint"],
+        )
+        self.assertEqual(list_application_blueprint_decisions(94), decisions_before_stale)
 
     def test_original_resume_preview_labels_profile_only_fidelity(self):
         app = AppTest.from_file(str(HARNESS), default_timeout=60).run()
@@ -523,7 +534,8 @@ class Phase9EStreamlitAcceptanceTests(unittest.TestCase):
         )
 
     def test_main_app_registers_phase9e_inside_application_sessions(self):
-        source = (HARNESS.parents[1] / "app.py").read_text(encoding="utf-8")
+        from tests.workflow_source import workflow_source
+        source = workflow_source()
         self.assertIn("render_phase9e_blueprint_selection(", source)
         self.assertIn("phase9e_ready", source)
         self.assertIn("phase9e_binding=phase9e_binding", source)

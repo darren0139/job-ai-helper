@@ -69,3 +69,11 @@ the environment secret.
 
 A workflow run uses the API credential stored in that environment. The provider
 account/project that owns that credential is charged for the calls.
+
+
+## Offline achievement uniqueness regression
+
+The [achievement fixture guide](b250c6_achievement_regressions.md) describes the
+offline recognition, pipeline, and independently selectable native DOCX tests.
+These tests use public synthetic fixtures and require no credentials or original
+application database.

@@ -278,7 +278,13 @@ def _bound_candidate_sources(
         return None, "Immutable starting résumé or Evidence Library rows are missing."
     try:
         from tailoring.project_section_tailor import build_project_candidate_pool
-        candidate_pool = build_project_candidate_pool(resume_profile=resume_profile, evidence_items=rows)
+        from tailoring.ui_timing import timed_ui_call
+        import sys
+
+        candidate_pool = timed_ui_call(
+            f"frozen_evidence_rebuild.{sys._getframe(1).f_code.co_name}", build_project_candidate_pool,
+            resume_profile=resume_profile, evidence_items=rows,
+        )
     except (ValueError, TypeError, KeyError) as exc:
         return None, "Saved evidence candidates could not be rebuilt: " + str(exc)
     return candidate_pool, "Frozen selected-source résumé + immutable Phase 9F Evidence Library snapshot"
