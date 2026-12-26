@@ -10,7 +10,7 @@ from time import perf_counter
 
 from tailoring.fit_execution_control import FitExecutionControl, FitInterrupted
 
-VERSION = 'b228d5-native-gap-layout-campaign-v1.5-b254d-r1'
+VERSION = 'b228d5-native-gap-layout-campaign-v1.7-directional-restoration'
 INITIAL_REQUESTS = 9
 MAX_REQUESTS = 15
 SPACE_REINVEST_THRESHOLD_PT = 27.0
@@ -103,7 +103,7 @@ def _remap(row, texts, metadata):
 
 def propose(source, fit, requirements, settings, *, extended=False):
     """Bounded candidate retrieval, exact saved wording only; no native credit assigned."""
-    from tailoring.phase9f_bullet_redundancy import same_achievement
+    from tailoring.phase9f_bullet_redundancy import restoration_coverage
 
     projects=fit.get('tailored_projects_used') or {}; skills=fit.get('tailored_skills_used') or {}
     rows=projects.get('recommended_projects') or []; originals=source.get('recommended_projects') or []
@@ -148,9 +148,13 @@ def propose(source, fit, requirements, settings, *, extended=False):
         new=deepcopy(projects); out=new['recommended_projects']; m=deepcopy(current_meta[i]); m[t]=deepcopy(_meta(source_map[_id(rows[i])])[t]); texts=list(rows[i]['draft_bullets'])
         if donor:
             _,_,di,dt=donor
-            if di==i: texts.remove(dt)
+            if di==i:
+                if restoration_coverage(t, texts) == "collectively_covered": return None
+                texts.remove(dt)
             else: out[di]=_remap(rows[di],[x for x in rows[di]['draft_bullets'] if x!=dt],current_meta[di])
-        if len(texts)>=ceiling or any(same_achievement(t, text) for text in texts): return None
+        if len(texts)>=ceiling: return None
+        if restoration_coverage(t, texts):
+            return None
         out[i]=_remap(rows[i],[*texts,t],m); return new
     # Diverse top additions: do not spend the entire budget on the same exact bullet.
     for *_,i,t,hits in additions[:12]:

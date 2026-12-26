@@ -8,7 +8,7 @@ from functools import lru_cache
 import re
 from tailoring.technical_evidence_linking_p3c2c1 import facets as testing_facets, NEG, kind
 
-VERSION = "b239g1-b241b1-space-aware-marginal-v1"
+VERSION = "b239g1-b241b1-space-aware-marginal-v2"
 _WEIGHTS = {
     "test_automation": 2, "test_authorship": 4, "ci_workflow": 2,
     "application_implementation": 2, "authentication": 3, "authorization": 3,
@@ -174,7 +174,6 @@ def variants(*, projects, skills, header, admission, allowed_donors, active, wit
         positions=[i for i,r in enumerate(rows) if title(r)==item.get("current_project")]
         if len(positions)!=1: continue
         pos=positions[0]
-        if any(same_achievement(t,other) for other in rows[pos].get("draft_bullets",[])): continue
         incoming.append((sum(_WEIGHTS[f] for f in gain),t,pos,item,gain))
     incoming.sort(key=lambda x:(-x[0],len(x[1]),x[1]))
     # Every individual row is screened above; bound combinatorial proposals.
@@ -197,6 +196,8 @@ def variants(*, projects, skills, header, admission, allowed_donors, active, wit
             moved=_rows(p)
             target=moved[pos]; m=meta_reader(target)
             if not m or len(target["draft_bullets"])>=max_bullets: continue
+            from tailoring.phase9f_bullet_redundancy import restoration_coverage
+            if restoration_coverage(t, target["draft_bullets"]): continue
             p=project_variant(p,moved,pos,{**m,t:item["metadata"]},[*target["draft_bullets"],t],[item])
             new=quality(p,active)
             if new[0]<=before[0]: continue

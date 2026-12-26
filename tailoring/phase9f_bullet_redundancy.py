@@ -10,7 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 import re
 
-VERSION = "project-achievement-relationships-v7"
+VERSION = "project-achievement-relationships-v8"
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -339,6 +339,45 @@ def group_coverage_relationship(summary: str, specifics: list[str], *, context: 
         "context_covered_facets": sorted(summary_facets & context_facets),
         "deletion_authority": False,
     }
+
+
+
+
+def restoration_coverage(candidate: str, survivors: list[str]) -> str:
+    """Same-project, post-exchange survivors only. Broad facets are review cues.
+
+    Collective proof uses bounded gameplay and CI/testing summary grammars;
+    every feature and explicit context must survive. Unknown prose is not proof.
+    """
+    if any(_norm(candidate) == _norm(text) for text in survivors):
+        return 'exact'
+    claim = _gameplay_feature_claim(candidate)
+    if claim:
+        action, features = claim
+        context = _gameplay_context(candidate)
+        covered = set()
+        for text in survivors:
+            other = _gameplay_feature_claim(text)
+            if not other or other[0] != action:
+                continue
+            other_context = _gameplay_context(text)
+            if any(required and required != actual for required, actual in zip(context, other_context)):
+                continue
+            covered.update(other[1])
+            if features <= other[1]:
+                return 'subsumed'
+        if features <= covered:
+            return 'collectively_covered'
+        return ''
+    # Closed summary grammar: no unaccounted platform, metric, method or outcome.
+    if re.fullmatch(r"(?:built|implemented|developed|created) github actions (?:ci )?regression testing and validation(?: for (?:the )?project)?", _norm(candidate)):
+        testing = any(re.fullmatch(r"(?:created|built|implemented|developed) (?:an? )?(?:automated )?regression testing suite(?: for (?:the )?project)?", _norm(text)) for text in survivors)
+        validation = any(re.fullmatch(r"(?:integrated|implemented|configured|set up) github actions ci to validate (?:the )?project changes", _norm(text)) for text in survivors)
+        if testing and validation:
+            return 'collectively_covered'
+    if any(preserves_achievement(text, candidate) for text in survivors):
+        return 'subsumed'
+    return ''
 
 
 def compare_project_bullets(

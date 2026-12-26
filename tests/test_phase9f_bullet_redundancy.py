@@ -33,3 +33,16 @@ class BulletRedundancyTests(unittest.TestCase):
 
 
 if __name__ == '__main__':unittest.main()
+
+
+class CollectiveCIRestorationTests(unittest.TestCase):
+    def test_ci_summary_requires_both_witnesses_and_no_extra_detail(self):
+        from tailoring.phase9f_bullet_redundancy import restoration_coverage
+        summary = 'Built GitHub Actions regression testing and validation for the project.'
+        first = 'Created an automated regression testing suite for the project.'
+        second = 'Integrated GitHub Actions CI to validate the project changes.'
+        self.assertEqual(restoration_coverage(summary, [first, second]), 'collectively_covered')
+        self.assertFalse(restoration_coverage(summary, [first]))
+        self.assertFalse(restoration_coverage(summary, [second]))
+        self.assertFalse(restoration_coverage(summary, [first, second.replace('GitHub Actions', 'GitLab')]))
+        self.assertFalse(restoration_coverage(summary.rstrip('.') + ' across Windows and Ubuntu.', [first, second]))

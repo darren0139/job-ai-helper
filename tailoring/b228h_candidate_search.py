@@ -7,10 +7,10 @@ from itertools import combinations, product
 import json
 
 from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _remap, _skill_lines
-from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap
+from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v19-b254d-r1"
+VERSION = "b228h-complete-pool-search-v22-directional-restoration"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -155,7 +155,7 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
             text = item["text"]
             if (item["admission"] != "eligible" or item.get("current_project") != full_title(row)
                     or not item.get("sources") or text in protected
-                    or any(same_achievement(text, old) for old in texts)):
+                    or restoration_coverage(text, texts)):
                 continue
             facets = activity(text) & active - visible_facets
             if not item["hits"] and not facets:
@@ -392,7 +392,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
             items = [item for item in admission['bullets'] if item.get('current_project') == move['project']]
             for item, facets in reinvest_items(items, visible, removed, normal['canonical_requirements']):
                 text = item['text']
-                if any(same_achievement(text, existing) for existing in visible):
+                if restoration_coverage(text, visible):
                     continue
                 p = _project_variant(move['projects'], changed_rows, pos,
                                      {**metadata, text: item['metadata']}, [*visible, text], [item])
@@ -499,7 +499,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
             text = item["text"]
             for donor in [None, *bullet_donors[pos]]:
                 texts = [t for t in row["draft_bullets"] if t != donor] + [text]
-                if len(texts) > max_bullets or any(same_achievement(text, other) for other in texts[:-1]):
+                if len(texts) > max_bullets or restoration_coverage(text, texts[:-1]):
                     continue
                 p = _project_variant(projects, rows, pos, {**metadata, text: item["metadata"]}, texts, [item])
                 project_moves.append(trial("exchange_bullet" if donor else "restore_bullet", p=p, hits=item["hits"],
@@ -528,9 +528,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                 continue
             texts = [*row["draft_bullets"], left["text"], right["text"]]
             if (len(texts) > max_bullets
-                    or any(same_achievement(texts[index], prior)
-                           for index in (len(texts) - 2, len(texts) - 1)
-                           for prior in texts[:index])):
+                    or any(restoration_coverage(texts[index], texts[:index] + texts[index+1:])
+                           for index in (len(texts) - 2, len(texts) - 1))):
                 continue
             p = _project_variant(projects, rows, pos, {**metadata, **{x["text"]: x["metadata"] for x in (left, right)}},
                                  texts, [left, right])

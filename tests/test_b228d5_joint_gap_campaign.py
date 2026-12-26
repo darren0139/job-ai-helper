@@ -39,6 +39,31 @@ class JointCampaign(unittest.TestCase):
     def test_current_native_witness_not_donor(self):
         s,f,r,c=fixture();r[2]['evidence'].append({'text':'Implemented repeated navigation.'});p,_=propose(s,f,r,c);self.assertFalse(any(x.get('bullet_removed')=='Implemented repeated navigation.' for x in p))
 
+    def test_joint_reinvestment_rejects_collectively_covered_summary(self):
+        s,f,r,c=fixture()
+        summary='Built GitHub Actions regression testing and validation for the project.'
+        first='Created an automated regression testing suite for the project.'
+        second='Integrated GitHub Actions CI to validate the project changes.'
+        source=s['recommended_projects'][0]
+        source['draft_bullets']=[*source['draft_bullets'],summary]
+        source['bullet_evidence_priorities'].append({
+            'bullet_index':len(source['draft_bullets'])-1,'bullet_text':summary,
+            'evidence_value':1,'supported_requirement_ids':['test'],
+        })
+        current=f['tailored_projects_used']['recommended_projects'][0]
+        current['draft_bullets']=[current['draft_bullets'][0],first,second]
+        current['bullet_evidence_priorities']=[
+            {**current['bullet_evidence_priorities'][0],'bullet_index':0,
+             'bullet_text':current['draft_bullets'][0]},
+            {'bullet_index':1,'bullet_text':first,'evidence_value':1,'supported_requirement_ids':['already']},
+            {'bullet_index':2,'bullet_text':second,'evidence_value':1,'supported_requirement_ids':['already']},
+        ]
+        candidates, diagnostics=propose(s,f,r,c)
+        self.assertTrue(diagnostics['shortlisted_additions'])
+        self.assertTrue(any(row['bullet']==summary and row['status']=='shortlisted'
+                            for row in diagnostics['missed_bullets']))
+        self.assertFalse(any(item.get('bullet_added')==summary for item in candidates))
+
     def test_equally_ranked_restoration_preserves_existing_project_claims(self):
         session = "Implemented offline SQLite sessions with a persistent activity history."
         roles = "Implemented access policies for inventory roles."
