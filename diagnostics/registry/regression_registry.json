@@ -1,0 +1,209 @@
+{
+  "schema_version": "b2550-regression-registry-v1",
+  "registry_head": "f41cfcae9bdbf77972b7cc7936e7c0dce39ea6a1",
+  "branch": "feat/resume-optimizer-cache",
+  "entries": [
+    {
+      "protection_id": "REG-R3D-001",
+      "defect_ids": [
+        "B2.54e-R3d"
+      ],
+      "description": "R3d bounded quality-aware reduction search preserves quality-aware alternatives during coarse/exact fitting reduction without unbounded search expansion.",
+      "source_paths": [
+        "resume_builder/docx_projects_skills_replacer.py",
+        "resume_builder/fitting_provenance.py"
+      ],
+      "test_paths": [
+        "tests/test_phase6c_bounded_fitting.py",
+        "tests/test_b254e_r3_quality_reduction.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "The a0342c9 CI frozen-source smoke failure is superseded by f41cfca (Stabilize frozen Phase 8 source reuse), which reuses compatible authenticated starting context in memory and updates the smoke test to verify parsed bytes against the authenticated source hash; CI on f41cfca is not yet recorded here.",
+        "Bounded search coverage in focused tests does not constitute native fitting campaign acceptance."
+      ]
+    },
+    {
+      "protection_id": "REG-BASE-PHASE8-002",
+      "defect_ids": [
+        "B2.54e-R3d",
+        "PHASE8-LIFECYCLE"
+      ],
+      "description": "Frozen selected Base lifecycle remains readable through verification completion and automatic Phase 8 verification reuses only current, authenticated artifacts.",
+      "source_paths": [
+        "database/phase9f_tailoring_execution_manager.py",
+        "tailoring/phase9f_tailoring_execution.py",
+        "tailoring/phase8_auto_verification.py",
+        "tailoring/phase8_verification.py",
+        "tailoring/b228_base_preservation.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_frozen_source_smoke.py",
+        "tests/test_phase9f_tailoring_execution.py",
+        "tests/test_phase8_auto_verification.py"
+      ],
+      "depends_on": [
+        "REG-UNIQUENESS-003",
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "f41cfca implements compatible in-memory reuse of the authenticated starting document context between normal fitting and automatic Phase 8; the frozen-source smoke test now checks parsed bytes against the authenticated source hash. CI on f41cfca and manual native/browser acceptance remain pending.",
+        "The Phase 9E stale Reuse Unchanged recovery routing defect reported by Codex is distinct from this frozen-source correction; its implemented correction is uncommitted in the worktree, while committed caller-level regression coverage and manual acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-UNIQUENESS-003",
+      "defect_ids": [
+        "B2.49d",
+        "FINAL-READBACK"
+      ],
+      "description": "Exact final document uniqueness verification and readback fail closed when readback is incomplete or unauthenticated.",
+      "source_paths": [
+        "tailoring/final_uniqueness_b249d.py",
+        "tailoring/phase9f_v364_document_reverify.py",
+        "database/phase9f_tailoring_execution_manager.py"
+      ],
+      "test_paths": [
+        "tests/test_resume_quality_inspector_b254e.py",
+        "tests/test_b250c6_achievement_regressions.py",
+        "tests/test_phase9f_tailoring_execution.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Unit and inspector tests exercise readback helpers and receipts but do not replace native document acceptance runs."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-ADMISSION-004",
+      "defect_ids": [
+        "B2.28a",
+        "B2.49a",
+        "SKILLS-ADMISSION"
+      ],
+      "description": "Authenticated retained-project Skills admission and restoration retain only evidence-supported declared skills and preserve consistent skill/project support.",
+      "source_paths": [
+        "tailoring/adaptive_skill_selection_v2.py",
+        "tailoring/skill_project_support.py",
+        "tailoring/skills_section_tailor.py",
+        "tailoring/b228h_evidence_pool.py",
+        "resume_builder/adaptive_skill_restoration.py"
+      ],
+      "test_paths": [
+        "tests/test_b228a_adaptive_skills_retention.py",
+        "tests/test_b254d_skill_generation_categories.py",
+        "tests/test_adaptive_skills_v2.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L1",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Deterministic fixture tests do not exercise paid writer output or native layout geometry."
+      ]
+    },
+    {
+      "protection_id": "REG-SNAPSHOT-005",
+      "defect_ids": [
+        "B2.54e-R3c",
+        "FITTING-IDENTITY"
+      ],
+      "description": "Fitting input snapshot and quality-context identity bind the selected base, frozen inputs, policy versions, and resume profile so incompatible reuse is rejected.",
+      "source_paths": [
+        "resume_builder/fitting_provenance.py",
+        "resume_builder/docx_projects_skills_replacer.py",
+        "database/phase9f_tailoring_execution_manager.py",
+        "resume_builder/immutable_snapshot_docx.py"
+      ],
+      "test_paths": [
+        "tests/test_fitting_input_snapshot.py",
+        "tests/test_phase6c_bounded_fitting.py",
+        "tests/test_phase9f_tailoring_execution.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L1",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "R3d fitting identity and snapshot changes are committed at a0342c9; the uncommitted worktree changes at review HEAD f41cfca are Phase 9E/9F recovery routing UI/test and validation-document edits, not fitting identity changes.",
+        "Identity tests do not prove absence of stale cache reuse across every production artifact type."
+      ]
+    },
+    {
+      "protection_id": "REG-APP-LIFECYCLE-MIGRATION-006",
+      "provisional": true,
+      "defect_ids": [
+        "B2.54f",
+        "B2.54f-CANONICAL-SCOPE-POLICY-MIGRATION",
+        "B2.29e-STALE-REUSE-RECOVERY-ROUTING"
+      ],
+      "description": "Provisional application lifecycle and policy migration protection: historical applications with unchanged raw JD text but changed canonical requirement scope remain recoverable through source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility.",
+      "source_paths": [
+        "tailoring/phase9f_scoring_policy_registry_v312b2190.py",
+        "tailoring/phase9f_policy_transition_v312b215c.py",
+        "tailoring/phase9f_application_confirmation.py",
+        "database/phase9f_application_confirmation_manager.py",
+        "database/source_synchronization_b251.py",
+        "tailoring/phase9e_blueprint_selection_ui.py",
+        "database/phase9f_tailoring_execution_manager.py",
+        "tailoring/phase9f_jd_intake.py",
+        "analysis_stability/jd_section_inference.py",
+        "tailoring/phase9f_starting_source_ranking.py"
+      ],
+      "test_paths": [
+        "tests/test_b229e_same_base_reconfirmation.py",
+        "tests/test_v312b215c_policy_transition.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005",
+        "REG-BASE-PHASE8-002"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "under_investigation",
+      "coverage_status": "incomplete",
+      "acceptance_status": "not_accepted",
+      "known_limitations": [
+        "Provisional registration only: the B2.55.0h Application Lifecycle and Policy Migration Regression Harness is not implemented. Existing focused tests cover transition classification and selected same-Base reconfirmation paths, not the complete lifecycle matrix.",
+        "Production coverage is incomplete: historical applications, unchanged raw JD with changed canonical scope, source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility lack an integrated executable regression harness.",
+        "No production database, browser/native fitting campaign, or manual acceptance has validated this lifecycle area. The correlated B2.54f canonical-scope migration correction is uncommitted in the worktree at review HEAD f41cfca; CI and acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B2A-007",
+      "defect_ids": [
+        "B2.54e-R3e-B2a"
+      ],
+      "description": "Directional restoration and collective redundancy screening across candidate search and reinvestment.",
+      "source_paths": [
+        "tailoring/phase9f_bullet_redundancy.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/space_aware_marginal_b239g1.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_bullet_redundancy.py",
+        "tests/test_b254e_conceptual_redundancy.py",
+        "tests/test_evidence_redundancy_audit_b239a.py",
+        "tests/test_b228d5_joint_gap_campaign.py",
+        "tests/test_b228d5_space_reinvestment.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_space_aware_marginal_b239g1.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Focused regression coverage only; native fitting acceptance and full conceptual redundancy coverage pending."
+      ]
+    }
+  ]
+}
