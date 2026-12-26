@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
-VERSION = "technology-first-visible-skills-v2-concrete-identity"
+VERSION = "technology-first-visible-skills-v3-visible-coverage"
 PRIMARY_TECHNOLOGY_CATEGORIES = frozenset({
     "Programming",
     "Frameworks & Libraries",
@@ -41,11 +41,24 @@ def _matched_requirement_ids(row: dict[str, Any]) -> set[str]:
     return ids
 
 
+def _eligible_requirement_ids(stable_analysis: dict[str, Any] | None) -> set[str]:
+    analysis = stable_analysis if isinstance(stable_analysis, dict) else {}
+    return {
+        str(row.get("requirement_id") or row.get("id") or "").strip()
+        for row in analysis.get("canonical_requirements", []) or []
+        if isinstance(row, dict)
+        and str(row.get("requirement_id") or row.get("id") or "").strip()
+        and not any(row.get(flag) is False for flag in
+                    ("score_eligible", "evidence_eligible", "tailoring_eligible"))
+    }
+
+
 def _already_communicated_requirement_ids(
     stable_analysis: dict[str, Any] | None,
     rows: list[dict[str, Any]],
     *,
     current_key: str,
+    currently_visible_skill_keys: set[str] | None = None,
 ) -> set[str]:
     """Return requirements already conveyed by non-Skills evidence or tech."""
     communicated: set[str] = set()
@@ -67,9 +80,11 @@ def _already_communicated_requirement_ids(
             if req_id:
                 communicated.add(req_id)
 
-    current_index = next((index for index, other in enumerate(rows) if isinstance(other, dict) and _key(other) == current_key), len(rows))
-    for other in rows[:current_index]:
+    visible_keys = currently_visible_skill_keys or set()
+    for other in rows:
         if not isinstance(other, dict) or _key(other) == current_key:
+            continue
+        if _key(other) not in visible_keys:
             continue
         communicated.update(_matched_requirement_ids(other))
     return communicated
@@ -87,6 +102,7 @@ def assess_visible_skill_admission(
     *,
     stable_analysis: dict[str, Any] | None = None,
     candidate_rows: list[dict[str, Any]] | None = None,
+    currently_visible_skill_keys: set[str] | None = None,
 ) -> dict[str, Any]:
     """Classify visible eligibility without altering ranking or JD scoring."""
     skill = str(row.get("skill") or "").strip()
@@ -118,13 +134,14 @@ def assess_visible_skill_admission(
             or explicit_technology_field
         )
     )
+    valid_requirement_ids = _eligible_requirement_ids(stable_analysis)
     if concrete:
         return {
             "policy_version": VERSION,
             "eligible": True,
             "reason": "authenticated_concrete_technology",
             "source_fields": sources,
-            "matched_requirement_ids": sorted(_matched_requirement_ids(row)),
+            "matched_requirement_ids": sorted(_matched_requirement_ids(row) & valid_requirement_ids),
         }
 
     details = _requirement_details(row)
@@ -133,7 +150,11 @@ def assess_visible_skill_admission(
         stable_analysis,
         candidate_rows or [],
         current_key=_key(row),
+        currently_visible_skill_keys=currently_visible_skill_keys,
     )
+    eligible_ids = valid_requirement_ids
+    own_ids.intersection_update(eligible_ids)
+    communicated.intersection_update(eligible_ids)
     additional = sorted(own_ids - communicated) if authenticated else []
     if additional:
         return {

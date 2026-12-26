@@ -82,6 +82,31 @@ class TechnologyFirstPolicyTests(unittest.TestCase):
         self.assertFalse(decision["eligible"])
         self.assertEqual(decision["reason"], "capability_is_internal_without_incremental_jd_coverage")
 
+    def test_earlier_unselected_ranked_capability_does_not_suppress_incremental_coverage(self):
+        earlier = {
+            "skill": "game systems", "category": "Technical Skills",
+            "skill_sources": ["evidence_library.skill"],
+            "requirement_match_details": [{"requirement_id": "req-systems", "match_label": "direct"}],
+        }
+        candidate = {
+            "skill": "audio systems", "category": "Technical Skills",
+            "skill_sources": ["evidence_library.skill"],
+            "requirement_match_details": [{"requirement_id": "req-systems", "match_label": "transferable"}],
+        }
+        analysis = _analysis({
+            "requirement_id": "req-systems", "text": "audio systems", "match_label": "direct",
+            "evidence": [],
+        })
+        unselected = assess_visible_skill_admission(
+            candidate, stable_analysis=analysis, candidate_rows=[earlier, candidate],
+        )
+        visible = assess_visible_skill_admission(
+            candidate, stable_analysis=analysis, candidate_rows=[earlier, candidate],
+            currently_visible_skill_keys={"gamesystems"},
+        )
+        self.assertTrue(unselected["eligible"])
+        self.assertFalse(visible["eligible"])
+
     def test_primary_category_membership_does_not_make_generic_capability_concrete(self):
         generic = {
             "skill": "UI implementation", "category": "Tools & Platforms",

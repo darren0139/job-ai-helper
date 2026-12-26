@@ -113,7 +113,11 @@ class SkillGenerationCategoryTests(unittest.TestCase):
                 {"category": "DevOps & Tools", "items": ["Kubernetes", "K8s", "Docker"]},
             ],
             "deterministic_skill_ranking": [
-                {"skill": "SQL", "skill_key": "sql", "category": "Programming"}
+                {"skill": "C#", "skill_key": "c#", "category": "Programming", "skill_sources": ["resume.languages"]},
+                {"skill": "SQL", "skill_key": "sql", "category": "Programming", "skill_sources": ["resume.languages"]},
+                {"skill": "Kubernetes", "skill_key": "kubernetes", "category": "Tools & Platforms", "skill_sources": ["resume.platforms"]},
+                {"skill": "K8s", "skill_key": "k8s", "category": "Tools & Platforms", "skill_sources": ["resume.platforms"]},
+                {"skill": "Docker", "skill_key": "docker", "category": "Tools & Platforms", "skill_sources": ["resume.tools"]},
             ],
         }
         original = deepcopy(source)

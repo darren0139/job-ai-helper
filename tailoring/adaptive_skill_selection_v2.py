@@ -179,36 +179,89 @@ def apply_adaptive_skill_selection(
         known = {_key(row.get("skill_key") or row.get("skill")) for row in ranking}
         ranking.extend(
             {"skill": item, "category": line.get("category", ""),
-             "skill_sources": ["authenticated_saved_resume"], "authenticated_source": True}
+             "provenance_status": "unavailable"}
             for line in out.get("skill_lines", []) or [] if isinstance(line, dict)
             for item in line.get("items", []) or [] if _key(item) not in known
         )
-        evaluation_rows = [
-            row if (row.get("skill_sources") or row.get("source_provenance")) else {
-                **row, "skill_sources": ["authenticated_saved_ranking"], "authenticated_source": True
-            } for row in ranking
-        ]
+        evaluation_rows = ranking
+        current_keys = {_key(item) for line in out.get("skill_lines", []) or []
+                        if isinstance(line, dict) for item in line.get("items", []) or []}
         outcomes = {
             _key(row.get("skill_key") or row.get("skill")): assess_visible_skill_admission(
-                row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows
+                row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows,
+                currently_visible_skill_keys=current_keys,
             ) for row in evaluation_rows
         }
         allowed = {key for key, receipt in outcomes.items() if receipt["eligible"]}
+        unavailable_keys = current_keys - known
         out["skill_lines"] = [
-            {**line, "items": [item for item in line.get("items", []) or [] if _key(item) in allowed]}
+            {**line, "items": [item for item in line.get("items", []) or []
+                                if _key(item) in allowed or _key(item) in unavailable_keys]}
             for line in out.get("skill_lines", []) or [] if isinstance(line, dict)
-            if any(_key(item) in allowed for item in line.get("items", []) or [])
+            if any(_key(item) in allowed or _key(item) in unavailable_keys
+                   for item in line.get("items", []) or [])
         ]
         out["visible_skill_admission_policy_version"] = visible_admission_version
         out["visible_skill_admission_receipt"] = {
             "policy_version": visible_admission_version,
             "eligible_skill_keys": sorted(allowed),
-            "initially_selected_skill_keys": sorted(allowed),
-            "deferred_eligible_skill_keys": [],
+            "initially_selected_skill_keys": sorted(current_keys & (allowed | unavailable_keys)),
+            "deferred_eligible_skill_keys": sorted(allowed - current_keys),
             "internal_only_skill_keys": sorted(set(outcomes) - allowed),
+            "unavailable_provenance_skill_keys": sorted(unavailable_keys | {
+                key for key, row in ((_key(r.get("skill_key") or r.get("skill")), r) for r in evaluation_rows)
+                if not (row.get("skill_sources") or row.get("source_provenance") or row.get("supporting_project_evidence"))
+            }),
+            "unsupported_skill_keys": sorted({key for key, receipt in outcomes.items()
+                                                if receipt.get("reason") == "capability_is_internal_without_incremental_jd_coverage"}),
+            "explicitly_user_selected_skill_keys": [],
             "actual_rendered_inclusion": "pending_exact_document_readback",
         }
-        return skills_payload(out)
+        # Legacy keeps its already visible, authenticated selection.  It must
+        # still replace any stale pre-policy restoration pool: downstream
+        # horizontal/vertical fitting reads adaptive_fit_selection, not the
+        # diagnostic visible_skill_admission_receipt above.
+        selected_keys = current_keys & (allowed | unavailable_keys)
+        outcomes_by_key = {
+            _key(row.get("skill_key") or row.get("skill")): outcomes.get(
+                _key(row.get("skill_key") or row.get("skill")),
+                {"eligible": False, "reason": "unavailable"},
+            )
+            for row in evaluation_rows
+        }
+        out["adaptive_fit_selection"] = {
+            **(out.get("adaptive_fit_selection") or {}),
+            "policy_version": POLICY_VERSION,
+            "mode": "legacy",
+            "selected_skill_keys": sorted(selected_keys),
+            "eligible_skill_keys": sorted(allowed),
+            "restoration_eligible_skill_keys": sorted(allowed),
+            "initially_deferred_skill_keys": sorted(allowed - selected_keys),
+            "deferred_admission_skill_keys": sorted(allowed - selected_keys),
+            "internal_only_skill_keys": sorted(set(outcomes) - allowed),
+            "unavailable_provenance_skill_keys": sorted(unavailable_keys),
+            "explicitly_user_selected_skill_keys": [],
+            "visible_skill_admission_policy_version": visible_admission_version,
+            "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+            "initial_rendered_skill_count": len(selected_keys),
+            "actual_rendered_inclusion": "pending_exact_document_readback",
+            "candidate_outcomes": [
+                {
+                    "skill_key": key,
+                    "eligible": bool((outcomes_by_key.get(key) or {}).get("eligible"))
+                        or key in unavailable_keys,
+                    "reason": (outcomes_by_key.get(key) or {}).get("reason", "unavailable"),
+                    "selection_state": (
+                        "initially_selected" if key in selected_keys
+                        else "deferred_admission" if key in allowed
+                        else "unavailable" if key in unavailable_keys
+                        else "internal_only"
+                    ),
+                }
+                for key in sorted(set(outcomes) | unavailable_keys)
+            ],
+        }
+        return out
     frozen_ranking = skills.get("adaptive_fit_original_skill_ranking", skills.get("deterministic_skill_ranking"))
     source = {**skills, "deterministic_skill_ranking": frozen_ranking}
     full_pool = mode == "full_pool_optimized"
@@ -226,19 +279,17 @@ def apply_adaptive_skill_selection(
         VERSION as visible_admission_version,
         assess_visible_skill_admission,
     )
-    # Saved deterministic ranking rows are authenticated source records even
-    # when an older cache predates explicit per-field provenance. Keep the
-    # persisted ranking itself unchanged and supply provenance to the policy.
-    evaluation_rows = [
-        row if (row.get("skill_sources") or row.get("source_provenance")) else {
-            **row, "skill_sources": ["authenticated_saved_ranking"], "authenticated_source": True
-        } for row in ranked
-    ]
+    evaluation_rows = ranked
+    currently_visible_keys = {
+        _key(item) for line in skills.get("skill_lines", []) or [] if isinstance(line, dict)
+        for item in line.get("items", []) or []
+    }
     admission_by_key = {}
     for row in evaluation_rows:
         candidate_key = _key(row.get("skill_key") or row.get("skill"))
         admission_by_key[candidate_key] = assess_visible_skill_admission(
-            row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows
+            row, stable_analysis=stable_analysis, candidate_rows=evaluation_rows,
+            currently_visible_skill_keys=currently_visible_keys,
         )
     eligible_ranked = [row for row in ranked if admission_by_key[
         _key(row.get("skill_key") or row.get("skill"))
@@ -253,6 +304,7 @@ def apply_adaptive_skill_selection(
                       "eligible": True, "reason": "explicit_manual_user_selection"}
             )}
             for row in ranked if _key(row.get("skill_key") or row.get("skill")) in selected_key_set
+            and bool(row.get("skill_sources") or row.get("source_provenance") or row.get("supporting_project_evidence"))
         ]
     else:
         eligible_ranked = [
