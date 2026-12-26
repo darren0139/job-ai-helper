@@ -3,11 +3,48 @@
 Only proposes additions already admitted by the existing restoration policy.
 No native scoring, rendering, provider calls or persistence here.
 """
-from math import floor, isfinite
+from math import ceil, floor, isfinite
+from resume_builder.pdf_layout_geometry import estimate_skill_addition_width
 
-VERSION = 'b231a-horizontal-packing-v1'
+VERSION = 'b231a-horizontal-packing-v4-diverse-native-probes'
 BEAM_LIMIT = 200
 MAX_PACKS = 2
+
+
+def restoration_lane(candidate):
+    change = candidate.get('change_applied') or {}
+    return change.get('category') or change.get('section') or 'projects'
+
+
+def select_restoration_probes(candidates, packs, limit, tried_vertical_lanes):
+    """Reserve independent horizontal and vertical probes within the native cap.
+
+    Equally useful vertical candidates from different categories must be able
+    to compete before a whole batch is spent on variations of one wrapped line.
+    The caller has already ranked individual candidates by marginal coverage.
+    """
+    selected = list(packs[:1])
+    singles = [c for c in candidates if c['estimated_additional_skill_lines'] == 0]
+    if singles:
+        selected.append(singles[0])
+    ordinary = [c for c in candidates if c['estimated_additional_skill_lines'] != 0]
+    lanes = set(tried_vertical_lanes)
+    def next_ordinary():
+        best_coverage = len(ordinary[0].get('quality_requirement_ids') or ())
+        candidate = next((c for c in ordinary
+                          if len(c.get('quality_requirement_ids') or ()) == best_coverage
+                          and restoration_lane(c) not in lanes), ordinary[0])
+        ordinary.remove(candidate)
+        lanes.add(restoration_lane(candidate))
+        return candidate
+    if ordinary and len(selected) < limit:
+        selected.append(next_ordinary())
+    selected.extend(packs[1:])
+    selected.extend(singles[1:])
+    while ordinary and len(selected) < limit:
+        selected.append(next_ordinary())
+    selected.extend(c for c in candidates if c not in selected)
+    return selected[:limit]
 
 
 def _category_lines(layout):
@@ -67,14 +104,19 @@ def propose_horizontal_packs(candidates, layout, restore, rejected=()):
     original category, wording and exact restore callback remain authoritative.
     """
     categories = _category_lines(layout)
-    caps = {k: _capacity(v.get('last_line') or {}) for k, v in categories.items()}
+    lines = {k: v.get('last_line') or {} for k, v in categories.items()}
+    # Use integer hundredths of a point for deterministic beam arithmetic.
+    caps = {k: floor(max(0.0, float(v['right_slack_pt']) - 2.0) * 100)
+            if estimate_skill_addition_width(v, '') is not None else 0
+            for k, v in lines.items()}
     names = tuple(sorted(caps))
     rejected = set(rejected)
     options, seen = [], set()
     diag = {'version': VERSION, 'prepared_candidates_screened': len(candidates),
             'beam_limit': BEAM_LIMIT, 'local_expansions': 0,
             'eligible_zero_line_additions': 0, 'pack_proposals': 0,
-            'category_capacity_estimate_chars': caps}
+            'category_capacity_estimate_chars': {k: _capacity(v) for k, v in lines.items()},
+            'category_capacity_pt': {k: v / 100 for k, v in caps.items()}}
     for c in sorted(candidates, key=lambda c: (-int(c['quality_gain']), str(c['change_key']))):
         change = c.get('change_applied') or {}
         label, category = change.get('restored_skill'), change.get('category')
@@ -83,7 +125,10 @@ def propose_horizontal_packs(candidates, layout, restore, rejected=()):
                 or c.get('estimated_additional_skill_lines') != 0 or c['quality_gain'] <= 0
                 or key in seen or key in rejected):
             continue
-        cost = len(label) + 2
+        width = estimate_skill_addition_width(lines[category], label)
+        if width is None:
+            continue
+        cost = ceil(width * 100)
         if cost > caps[category]:
             continue
         seen.add(key)
@@ -91,26 +136,28 @@ def propose_horizontal_packs(candidates, layout, restore, rejected=()):
     diag['eligible_zero_line_additions'] = len(options)
     if len(options) < 2:
         return [], diag
-    # State = (gain, used capacity per category, tuple of candidate positions).
-    empty = (0, (0,) * len(names), ())
+    # State includes unique additional requirement identities. Summed priority
+    # alone can prefer several declarations for the very same JD requirement.
+    empty = (0, (0,) * len(names), (), frozenset())
     beam = [empty]
     def order(s):
-        return (-s[0], -len(s[2]), sum(s[1]), s[2])
+        return (-len(s[3]), -s[0], sum(s[1]), s[2])
     for pos, (c, cat, cost) in enumerate(options):
         extra = []
-        for gain, used, chosen in beam:
+        for gain, used, chosen, requirements in beam:
             diag['local_expansions'] += 1
             if used[cat] + cost > caps[names[cat]]:
                 continue
             next_used = list(used)
             next_used[cat] += cost
-            extra.append((gain + int(c['quality_gain']), tuple(next_used), chosen + (pos,)))
+            extra.append((gain + int(c['quality_gain']), tuple(next_used), chosen + (pos,),
+                          requirements | frozenset(c.get('quality_requirement_ids') or ())))
         # Keep the empty state so late candidates can seed their own packs.
         beam = sorted([*beam, *extra], key=order)[:BEAM_LIMIT - 1]
         if empty not in beam:
             beam.append(empty)
     packs = []
-    for gain, _, indices in sorted(beam, key=order):
+    for gain, _, indices, requirements in sorted(beam, key=order):
         if len(indices) < 2:
             continue
         selected = [options[i][0] for i in indices]
@@ -132,6 +179,7 @@ def propose_horizontal_packs(candidates, layout, restore, rejected=()):
                     'restored_skills': [c['change_applied']['restored_skill'] for c in selected],
                     'horizontal_packing_policy': VERSION},
                 'quality_gain': gain, 'restoration_quality_gain': gain,
+                'quality_requirement_ids': sorted(requirements),
                 'b231a_horizontal_pack': True})
             if len(packs) == MAX_PACKS:
                 break

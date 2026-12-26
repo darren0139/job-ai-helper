@@ -84,6 +84,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         adaptive_skills: dict | None = None,
         quality_resume_profile: dict | None = None,
         quality_analysis: dict | None = None,
+        one_page_fill: float = 0.84,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -141,8 +142,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 count = candidate_counts[Path(pdf_path).stem]
                 one_page = count <= fit_threshold
                 return {
-                    "page_fill_ratio": 0.84 if one_page else None,
-                    "estimated_unused_page_ratio": 0.16 if one_page else None,
+                    "page_fill_ratio": one_page_fill if one_page else None,
+                    "estimated_unused_page_ratio": 1 - one_page_fill if one_page else None,
                     "last_page_fill_ratio": 0.6,
                     "overflow_ratio": 0.0 if one_page else 1.2,
                     "occupied_page_units": 0.84 if one_page else 2.2,
@@ -246,6 +247,32 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(set(retained), {"Python", "Rust", "Kotlin"})
         self.assertEqual(skills["skill_lines"][0]["items"], ["Python"])
         self.assertEqual(result["skill_fit_receipt"]["stop_reason"], "no_eligible_changes")
+
+    def test_horizontal_singleton_uses_width_without_worsening_incumbent_density(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": label, "category": "Programming", "selection_relevance_band": 4,
+             "jd_relevance": 5, "evidence_strength": 4}
+            for label in ("Python", "Rust")
+        ]
+        skills = {"skill_lines": [{"category": "Programming", "items": ["Python"]}],
+                  "deterministic_skill_ranking": ranked, "adaptive_fit_selection": {
+                      "mode": "balanced", "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                      "selected_skill_keys": ["python"], "initially_deferred_skill_keys": ["rust"],
+                      "restoration_eligible_skill_keys": ["python", "rust"]}}
+        layout = {"pages": [{"line_count": 60, "last_text_bottom_pt": 780.0,
+                              "unused_bottom_body_pt": 3.0, "usable_height_pt": 750.0,
+                              "skill_categories": {"Programming": {"line_count": 1, "last_line": {
+                                  "width_pt": 100.0, "characters": 20, "right_slack_pt": 100.0}}}}]}
+        with patch("resume_builder.docx_projects_skills_replacer.measure_resume_layout", return_value=layout):
+            result, _ = self._run_fit(projects=_projects(bullet_counts=(1,)),
+                                      page_density_mode="maximize", adaptive_skills=skills,
+                                      one_page_fill=0.99)
+        self.assertEqual(result["restored_change_count"], 1)
+        self.assertIn("Rust", result["tailored_skills_used"]["skill_lines"][0]["items"])
+        restored = [a for a in result["attempts"] if a.get("restoration_accepted")]
+        self.assertTrue(restored[0]["b231a_native_horizontal_lines_preserved"])
 
     def test_authenticated_full_pool_skill_can_reinvest_vertical_space(self):
         from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION

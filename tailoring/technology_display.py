@@ -171,8 +171,8 @@ def _compound_parts(label: str) -> list[str]:
     return [part.strip() for part in label.split("/") if part.strip()]
 
 
-def skill_lines(lines, *, authenticated_tool_keys=None):
-    entries = _registry_entries()
+def skill_lines(lines, *, authenticated_tool_keys=None, entries=None):
+    entries = _registry_entries() if entries is None else entries
     authenticated_tool_keys = authenticated_tool_keys or set()
     groups = [(str(row.get("category") or "").strip(),
                [str(item).strip() for item in row.get("items") or [] if str(item).strip()])
@@ -212,11 +212,9 @@ def skill_lines(lines, *, authenticated_tool_keys=None):
     return [{"category": category, "items": categories[category]} for category in ALL_DISPLAY_CATEGORIES if categories[category]]
 
 
-def skills_payload(payload):
-    if not payload or "skill_lines" not in payload:
-        return payload
+def _authenticated_tool_keys(rows, entries):
     authenticated_tools = set()
-    for row in payload.get("deterministic_skill_ranking", []) or []:
+    for row in rows or []:
         if not isinstance(row, dict):
             continue
         sources = {str(value).casefold() for value in row.get("skill_sources", []) or []}
@@ -225,9 +223,28 @@ def skills_payload(payload):
             isinstance(item, dict) and str(item.get("source_field") or "").casefold() == "tools"
             for item in provenance
         ):
-            authenticated_tools.add(_identity(str(row.get("skill") or ""), _registry_entries()))
+            authenticated_tools.add(_identity(str(row.get("skill") or ""), entries))
+    return authenticated_tools
+
+
+def skill_seed_footprints(rows, seed_lines, *, source_ranking=None):
+    """Use the same identities, labels and categories as visible rendering."""
+    entries = _registry_entries()
+    tools = _authenticated_tool_keys(rows if source_ranking is None else source_ranking, entries)
+    seed = skill_lines(seed_lines, authenticated_tool_keys=tools, entries=entries)
+    footprints = [skill_lines([{"category": row["category"], "items": [row["skill"]]}],
+                              authenticated_tool_keys=tools, entries=entries)[0]
+                  for row in rows]
+    return seed, footprints
+
+
+def skills_payload(payload):
+    if not payload or "skill_lines" not in payload:
+        return payload
+    entries = _registry_entries()
+    authenticated_tools = _authenticated_tool_keys(payload.get("deterministic_skill_ranking"), entries)
     return {**payload, "skill_lines": skill_lines(
-        payload["skill_lines"], authenticated_tool_keys=authenticated_tools
+        payload["skill_lines"], authenticated_tool_keys=authenticated_tools, entries=entries
     )}
 
 

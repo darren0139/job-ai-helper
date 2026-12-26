@@ -1,24 +1,27 @@
 """Full-pool seed and conservative historical draft preference (no model calls)."""
 from collections import defaultdict
 
-VERSION = "b231a1-full-pool-protection-v3-b254e-vertical-reinvestment"
+VERSION = "b231a1-full-pool-protection-v4-canonical-seed-budget"
 
 
-def seed_supported_rows(rows, skill_lines):
+def seed_supported_rows(rows, skill_lines, *, source_ranking=None):
     """Use the existing Skills text footprint as a soft seed estimate, not a cap.
 
     Screen all rows. Protect high-relevance candidates, then fill existing
     category budgets in ranked order. Native rendering remains authoritative.
     """
+    from tailoring.technology_display import skill_seed_footprints
+
+    seed, footprints = skill_seed_footprints(rows, skill_lines or [], source_ranking=source_ranking)
     budgets = defaultdict(int)
-    for line in skill_lines or []:
+    for line in seed:
         if isinstance(line, dict) and isinstance(line.get('category'), str):
             items = line.get('items') or []
             budgets[line['category']] += sum(len(str(item)) + 2 for item in items)
     chosen, used = [], defaultdict(int)
-    for row in rows:
-        cat = row['category']
-        cost = len(row['skill']) + 2
+    for row, footprint in zip(rows, footprints):
+        cat = footprint['category']
+        cost = sum(len(item) + 2 for item in footprint['items'])
         relevant = int(row.get('selection_relevance_band') or 0) >= 2
         if relevant or used[cat] + cost <= budgets[cat]:
             chosen.append(row)

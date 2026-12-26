@@ -36,8 +36,8 @@ def real_skill_match(row):
                 or row.get("requirement_match_details") or row.get("required_match")
                 or row.get("preferred_match") or raw>0)
 
-def _unique_visible_skill_coverage(visible, ranked, analysis):
-    """Count distinct JD requirements covered, never declarations per item."""
+def _visible_skill_coverage_ids(visible, ranked, analysis):
+    """Return distinct JD requirements covered, never declarations per item."""
     from tailoring.technology_display import display_key
     covered = set()
     for term in visible.values():
@@ -81,7 +81,18 @@ def _unique_visible_skill_coverage(visible, ranked, analysis):
                 if any(requirement.get(flag) is False for flag in ("score_eligible", "evidence_eligible", "tailoring_eligible")):
                     continue
                 covered.add(str(requirement.get("requirement_id") or requirement.get("id") or f"requirement-{index}"))
-    return len(covered)
+    return covered
+
+
+def visible_skill_requirement_ids(skills, analysis):
+    """Shared coverage identities used by quality comparison and packing."""
+    from tailoring.technology_display import display_key
+
+    ranked = {display_key(row.get("skill")): row
+              for row in (skills or {}).get("deterministic_skill_ranking", []) if isinstance(row, dict)}
+    visible = {key(text): text for group in (skills or {}).get("skill_lines", [])
+               for text in group.get("items", []) if isinstance(text, str)}
+    return _visible_skill_coverage_ids(visible, ranked, analysis or {})
 
 def header_keys(projects):
     return {key(t) for p in projects.get("recommended_projects",[]) for t in (p.get("resume_header_tools") or p.get("header_tools") or []) if isinstance(t,str)}
@@ -215,7 +226,7 @@ def audit(projects,skills,analysis,*,resume_profile=None):
 
     ranked={display_key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
     visible={key(t):t for g in skills.get("skill_lines",[]) for t in g.get("items",[]) if isinstance(t,str)}
-    good=_unique_visible_skill_coverage(visible, ranked, analysis)
+    good=len(_visible_skill_coverage_ids(visible, ranked, analysis))
     redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t))))
     capability_overlap=[]
     for term in visible.values():

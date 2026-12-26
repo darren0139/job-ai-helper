@@ -21,6 +21,20 @@ class FullPoolTests(unittest.TestCase):
         rows[-1]['selection_relevance_band'] = 4
         self.assertIn(rows[-1], seed_supported_rows(rows, []))
 
+    def test_legacy_seed_budget_is_accounted_in_rendered_categories(self):
+        rows = [
+            {'skill': 'Database design', 'category': 'Backend & Database', 'selection_relevance_band': 1},
+            {'skill': 'FastAPI', 'category': 'Backend & Database', 'selection_relevance_band': 4},
+            {'skill': 'PostgreSQL', 'category': 'Backend & Database', 'selection_relevance_band': 1},
+            *[{'skill': label, 'category': 'Programming', 'selection_relevance_band': 4}
+              for label in ('Python', 'Java', 'C++', 'C#', 'Rust', 'Kotlin', 'Lua', 'TypeScript')],
+        ]
+        seed = [{'category': 'Backend & Database', 'items': ['FastAPI', 'PostgreSQL']}]
+        selected = seed_supported_rows(rows, seed)
+        self.assertIn(rows[2], selected)
+        self.assertNotIn(rows[0], selected)
+        self.assertIn(rows[1], selected)
+
     def test_support_and_admission(self):
         rows = self.rows(4)
         rows[0]['resume_support'] = False

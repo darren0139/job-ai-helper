@@ -13,8 +13,8 @@ from tailoring.skill_project_support import reconcile_skill_project_support
 from tailoring.skill_selection_relevance import recognize_skill_relevance
 from tailoring.full_pool_guard_b231a1 import seed_supported_rows
 
-POLICY_VERSION = "adaptive-skill-fit-selection-v2.4-technology-first"
-RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v2-technology-first"
+POLICY_VERSION = "adaptive-skill-fit-selection-v2.5-canonical-seed-budget"
+RENDERED_SELECTION_POLICY_VERSION = "b228-adaptive-skill-pool-v3-canonical-seed-budget"
 MODES = ("legacy", "balanced", "preserve_supported", "jd_focused", "manual", "full_pool_optimized")
 MAX_SUPPORTED = 100  # existing manual-selection safety bound
 MAX_PRESERVE_SUPPORTED = 256  # legacy compatibility constant; Preserve no longer caps the pool
@@ -328,7 +328,10 @@ def apply_adaptive_skill_selection(
         eligible = list(unique.values())
     chosen = eligible
     if adaptive and mode in {"preserve_supported", "full_pool_optimized"} and allow_skills_compaction:
-        chosen = seed_supported_rows(eligible, skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []))
+        chosen = seed_supported_rows(
+            eligible, skills.get("adaptive_fit_full_pool_seed_lines", skills.get("skill_lines") or []),
+            source_ranking=ranked,
+        )
     if not chosen and mode == "manual":
         raise ValueError("Adaptive Skills mode selected no supported skills")
     out = deepcopy(skills)

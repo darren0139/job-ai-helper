@@ -5,11 +5,31 @@ from resume_builder.skills_section_compactor import skill_priority_score
 from tailoring.adaptive_skill_selection_v2 import _key
 from tailoring.skill_project_support import reconcile_skill_project_support
 
-VERSION = "b228-adaptive-restoration-v2.2-consistent-shortlist+b231a-horizontal-packing-v1+b231a1-full-pool+b254e-marginal-quality"
+VERSION = "b228-adaptive-restoration-v2.5-display-and-diverse-native-horizontal+b231a-horizontal-packing-v4+b231a1-full-pool+b254e-marginal-quality"
 ROUND_WIDTH = 3
 INITIAL_PROBES = 6
 MAX_PROBES = 12
 MAX_RESTORATION_SECONDS = 45
+
+
+def normalized_skill_addition(before, restored):
+    """Return the exact display addition the renderer will receive.
+
+    Saved rankings can retain older category names and display aliases.
+    Normalization must not silently remove an incumbent skill or make a
+    restoration appear to add a skill which is already displayed.
+    """
+    from tailoring.technology_display import skills_payload
+
+    normalized = skills_payload(restored)
+    previous = {(row["category"], item) for row in before.get("skill_lines") or []
+                for item in row.get("items") or []}
+    current = {(row["category"], item) for row in normalized.get("skill_lines") or []
+               for item in row.get("items") or []}
+    additions = current - previous
+    if previous - current or len(additions) != 1:
+        return normalized, None
+    return normalized, next(iter(additions))
 
 
 def pack_restoration_candidates(candidates, layout, restore):

@@ -1,6 +1,6 @@
 # B2.54e achievement and Phase 8 validation
 
-## Current milestone status (WSL `JobAIHelper-Py313`, Python 3.13.18)
+## Milestone status (historical WSL baseline and current Windows checkpoint)
 
 | Milestone | Status | Notes / Superseded blockers |
 | --- | --- | --- |
@@ -8,8 +8,8 @@
 | `B2.54f` (policy transition & explainability) | **Bounded component accepted** | `P3C2D4` (`+interpersonal-evidence-v2`) registered; historical `v1` receipts stay non-current; `jd-structure-inference-v1.0.4` & `AppTest` `JD_HASH` repaired; standalone populated/stale/unavailable Streamlit UI verified. |
 | `B2.54e-R1` (exact-document validation) | **Bounded component accepted** | Tabless bold project headings recognized; `incomplete_project_readback` fail-closed; `acceptance_eligible` requires `uniqueness.status == "checked"`; header tool dedupe & compound alias dedupe (`Git/GitHub` + `GitHub`) verified. |
 | `B2.54d-R1` (five standardized Skills categories) | **Bounded component accepted** | `resume-technology-display-v4-five-categories`, `phase6b1-skill-ranking-v6-five-categories`, ad-hoc `Languages & Frontend` merge removed. |
-| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (R3d focused integration and bounded App 163 native replay passed)** | `_choose_layout_aware_reduction()` compares bounded coarse branches and exact-boundary alternatives through shared B2.43 assessments; App 163 current-policy native replay reached one page with exact readback. CI recheck and App 26 automatic Phase 8 browser acceptance are pending. See the R3d defect and CI stabilization records below. |
-| Integrated acceptance (`app.py` route, `b247a` benchmark, App 26) | **Pending** | Production `app.py` Generate & Fit route replay and current-policy App 26 native acceptance remain pending. The exact Keith reference DB and fitted DOCX were recovered; its paired historical PDF is missing and its saved Phase 8 receipt is not current. |
+| `B2.54e-R3` (quality-aware fitting & layout preservation) | **In progress (R3e-B2b implementation and native geometry bounded pass; quality acceptance partial)** | B2a direct restoration now screens collective coverage. B2b corrected display-category budgeting, glyph-width packing, candidate diversity and native timeout allocation. Comparable App 26 renders recover 13.2 pt and preserve nine exact achievements; B2.43 and fresh read-only Phase 8 metrics remain equivalent. The CI receipt correction passed scoped local regression separately. See the R3e-B2b checkpoint below. |
+| Integrated acceptance (`app.py` route, `b247a` benchmark, App 26) | **Partial / blocked** | Latest exact saved App 26 fitter replay and current adaptive controlled replay verified one page with fresh read-only Phase 8. Manager replay was blocked because the frozen generation does not match the active execution context. Automatic Phase 8 representative browser acceptance and comparative App 163/App 162 quality acceptance remain outstanding. |
 
 ## Scope
 
@@ -793,3 +793,228 @@ The existing deterministic relationship and claim-facet authorities remain the o
 **Follow-up boundary.** Existing `B2.43` whole-résumé comparison already protects marginal activity facets and technical depth during Phase 6C reduction; `b228h_candidate_search` and the native fitter already measure candidates against exact layout/quality receipts. The next bounded work should connect the existing relation evidence to those actual selection decisions and test horizontal/vertical reinvestment on synthetic controlled pairs. This comparison does not justify replacing the deterministic mechanism with a new semantic engine. Full Base-versus-Library portfolio alternatives, exact cross-section collective coverage, and a production Generate & Fit / historical-best gate remain outstanding; overall optimizer acceptance remains failed.
 
 **Validation:** the corrected App 163 bounded native replay passed exact readback and B2.43 Base comparison. After the final source correction, this focused command passed **150 tests** in 48.086 seconds: `python -m unittest tests.test_b254d_technology_first_policy tests.test_b254d_quality_count_incentives tests.test_b254d_skill_generation_categories tests.test_adaptive_skills_v2 tests.test_adaptive_skills_symbol_identity_v201 tests.test_b228_skill_selection_relevance tests.test_b228a_adaptive_skills_retention tests.test_phase7_final_fitted_locks tests.test_unified_content_quality_b243 tests.test_b2431_marginal_utility tests.test_b254e_conceptual_redundancy tests.test_b228d5_joint_gap_campaign tests.test_b228h_complete_search tests.test_b228d4_restoration_shortlist tests.test_b254e_r3_quality_reduction tests.test_b228g_base_preservation tests.test_resume_quality_inspector_b254e tests.test_resume_format_style_policy`. The final affected-module rerun passed **36 tests** across `test_b254d_skill_generation_categories`, `test_adaptive_skills_symbol_identity_v201`, `test_b228a_adaptive_skills_retention`, `test_adaptive_skills_v2`, and `test_b228d5_joint_gap_campaign`. An earlier wider 212-test command exposed three tests that correctly require the deterministic saved ranking to remain unchanged; the follow-up removed admission annotations from ranking rows and these complete affected modules now pass. The LiteLLM local model-price metadata warning used its local fallback; no provider call occurred. No full repository suite, broad native campaign, production database write, or `diagnostics/` change was made.
+
+## R3e-B2a bounded review follow-up
+
+The branch checkpoint is `25209db` (directional and collective proposal screening). Review confirmed that complete/joint search and the marginal reinvestment caller compare incoming evidence with same-project survivors after exchanges. Stronger replacements can compete in those exchange paths; adding a conflicting pair is still screened by the native fitter's existing duplicate guard. The direct Phase 6C restoration route had a reproducible gap: a CI/testing summary was restored even though two surviving exact witnesses collectively covered it. `test_restoration_rejects_collectively_covered_summary` failed before the correction (1 failure). `_restore_fitting_change()` now reuses `restoration_coverage()` for removed bullets and for the surviving set of fused-bullet reversals. It retains the existing same-work protection and allows restoration when the collective witness set is incomplete. The fit search identity is updated.
+
+Focused validation on Windows local `.venv` (Python 3.14.4; project CI requires 3.13): 44 existing redundancy/complete/joint tests and 18 fitter integration, fusion and retention tests passed (logs `.validation-work/r3e-b2a-review.log` and `.validation-work/r3e-b2a-fitter.log`). No paid calls or application DB writes. This is focused component validation; full native B2a acceptance remains pending. The next implementation milestone is B2b native horizontal restoration.
+
+## R3e-B2b native horizontal packing checkpoint
+
+**Status:** implementation and focused regression PASS. Native capacity recovery and
+candidate execution PASS in the bounded App 26 replay; meaningful whole-résumé
+quality acceptance PARTIAL. Integrated manager route BLOCKED by the exact
+generation/current-execution binding. B2c, B3 and comparative native acceptance
+remain outstanding. The intervening B2a CI priority repair is recorded separately
+in `diagnostics/docs/ENGINEERING_FAILURES_AND_LESSONS.md` and passed its 17-module
+targeted regression plan. Work then resumed from the preserved B2b checkpoint.
+
+### Production decisions corrected
+
+- `tailoring/full_pool_guard_b231a1.py`, `tailoring/technology_display.py`, and
+  `tailoring/adaptive_skill_selection_v2.py`: seed budgets now use the actual
+  canonical rendered categories and display labels, including authenticated
+  Tools-field provenance, rather than legacy ranking category labels. The
+  deterministic saved ranking, eligible pool and source evidence are retained.
+  The changed adaptive and full-pool policy identities invalidate incompatible
+  old fitting selections.
+- `resume_builder/pdf_layout_geometry.py`: native PDF category-tail estimates
+  use observed glyph advances in the rendered tail's font style, with a measured
+  mean-width fallback and a two-point packing margin. Native layout-cache
+  measurement version is updated. Actual PDF one-page/category/line geometry
+  remains the acceptance authority.
+- `resume_builder/adaptive_skill_restoration.py` and
+  `resume_builder/docx_projects_skills_replacer.py`: each deferred or previously
+  removed Skill is normalized through the same display authority before layout
+  estimation. Aliases that add no actual item and changes that remove an
+  incumbent display item are screened. Measured zero-line additions can compete
+  using existing mode eligibility; an incumbent already past the optional
+  density target can accept a horizontal addition only when exact native line
+  count, vertical extent and density are preserved. A pack no longer monopolizes
+  the independent singleton and ordinary restoration slots. Native probes
+  diversify categories when marginal requirement coverage ties. Cold-render
+  duration informs a bounded restoration deadline (45–120 seconds) and the
+  fitter leaves unsearched candidates explicit rather than dispatching a new
+  native batch with less time than the previous measured conversion required.
+- `resume_builder/horizontal_skill_packing_b231a.py` and
+  `tailoring/unified_content_quality_b243.py`: the beam measures combined point
+  capacity and ranks distinct current requirement identities using B2.43's
+  existing authenticated coverage authority. A requirement shared by multiple
+  proposed Skills is credited once; count is not a separate beam tie-break.
+  B2.43 scoring-vector semantics remain unchanged. Rendered feasible alternatives
+  compare the full B2.43 vector before existing restoration efficiency.
+- `resume_builder/skills_section_compactor.py` and
+  `resume_builder/fitting_provenance.py`: restoration priority uses recorded
+  retention value without awarding extra quality for a longer Skill label.
+  Equal-priority labels compete by measured width where available; the search
+  identity changes to reflect the revised decision path.
+- Regression files: `tests/test_evidence_aware_fitter_integration.py` (B2a direct
+  collective restoration), `tests/test_b228d4_restoration_shortlist.py`
+  (canonical display addition and alias rejection),
+  `tests/test_full_pool_guard_b231a1.py` (legacy category footprint),
+  `tests/test_horizontal_skill_packing_b231a.py` (glyph widths, distinct
+  requirement coverage, probe diversity, label-length neutrality), and
+  `tests/test_phase6c_bounded_fitting.py` (one-page horizontal singleton above
+  incumbent density target, using native-shaped measured geometry).
+
+### Native measurements and comparative boundaries
+
+The historical `frozen-cohort/keith26` generation `cea403a8...` was saved with
+both sections locked and density `none`. An exact fitter replay did not execute
+restoration and failed format verification. Two explicitly controlled replays
+of its nine-achievement payload produced one page and 17 restored Skills without
+changing its 74 lines or 2.53 pt bottom slack, but the exact B2.43 vector and
+fixed-document native scores were unchanged. Both inherited the same source-header
+format violations and reviewed-equivalent achievement pair. These are controlled
+native packing observations, not acceptance.
+
+The newer verified partial packet `.private-replay/latest-confirmed` binds App 26
+generation `0c40e56855264f9d8c0af88bf97e319f` to the same Base and JD, with saved
+unlocked `maximize` density and stacked headers. Its exact saved-input replay
+finished `verified_one_page`, six restoration probes, 15 restored changes, zero
+LibreOffice timeouts, and fresh read-only Phase 8 scores 54 Job Match / 54 Core /
+28 Preferred / 76 evidence. Exact readback preserved all nine achievements.
+Its historical adaptive receipt predates the current admission policy, so this is
+a saved-input control rather than evidence of current source-aware selection.
+The final exact DOCX SHA-256
+`ea1ddacfb336856d279e7ba0c72c25bc61a4b6b9bca2b6dfa110204ef4acc9`
+and PDF SHA-256 `60a8c2f93e384083ad2537b6cf427628dd087069196984a18358b433be5bbc67`
+have 75 lines, 767.69 pt text extent and 4.53 pt bottom slack. Exact inspection
+is stored under `.private-replay/b250g2/r3e-b2b-latest-exact/keith26/`.
+
+The current-policy controlled comparison rebuilds the natural `full_pool_optimized`
+selection from that same authenticated saved ranking, stable analysis and
+nine-achievement input, preserving the latest saved fitter settings. The old-seed
+control uses the committed seed allocator only; the rest of the fitter is the
+same revised production path. The Base SHA-256 is
+`032524b48efbbe6e77ca40c0f3df52f5d2d6c9cee5d8beeed50b2041100e26cc`, JD SHA-256
+`c5753ab510914a6883b1408081f53313a590f0315c1016d13b777b8f9c5544e5`. Both
+selected from the same 66 eligible ranking identities; a final selection identity
+recheck confirmed the latest source-ranking provenance refactor did not change
+the selected, eligible, or deferred keys from the final native replay.
+
+| Measure | Committed allocator control | Revised canonical seed |
+| --- | ---: | ---: |
+| Initial visible Skills | 21 | 19 |
+| Initial rendered lines | 75 | 74 |
+| Initial Tools & Platforms lines | 2 | 1 |
+| Initial text extent (pt) | 767.69 | 754.49 |
+| Initial bottom slack (pt) | 4.53 | 17.73 |
+| Actual initial usable space recovered (pt) | — | 13.20 |
+| Final pages / exact input achievements preserved | 1 / 9 | 1 / 9 |
+| Final rendered lines / bottom slack (pt) | 75 / 4.53 | 75 / 4.53 |
+| Final fresh read-only Phase 8 Job Match / Core / Preferred / evidence | 54 / 54 / 28 / 76 | 54 / 54 / 28 / 76 |
+| Exact B2.43 initial-to-final comparison | equivalent | equivalent |
+| Final exact uniqueness confirmed pairs | 1 | 1 |
+
+The old-seed control's PostgreSQL candidate was evaluated at attempt 9 and
+rendered two pages. The corrected seed and candidate-width priority allowed
+PostgreSQL to compete at attempt 4 in a native one-page candidate (one extra
+line, 13.65 pt bottom extent increase, 4.08 pt remaining slack). It has
+authenticated retained-project support and is eligible, but is a project-only
+ranked Skill outside the direct JD restoration shortlist. The fitter selected
+a more efficient horizontal combination in that round and later an eligible
+Prometheus restoration; PostgreSQL was not forced. A subsequent PostgreSQL
+trial exceeded one page after the available vertical space was used. The final
+replay rendered nine restoration probes, with no timeout, and stopped with
+`restoration_time_remaining_insufficient_for_native_batch`. All nine original
+achievements were exactly retained. No newly restored Skills earned a distinct
+additional B2.43 requirement credit. Current natural selection had already
+selected all ten JD/transferable shortlist members; deferred candidates were
+support-only or outside the direct shortlist. The exact whole-résumé quality
+result was equivalent, so additional source-backed technology breadth and
+better packing are not presented as a quality increase.
+
+Old-seed control final DOCX/PDF SHA-256:
+`e6f844fcd506bc2a220f7868b767c521908059d842636f1c1863e6237bd45953` /
+`ba18ab6f5cb756c99d78c319d1384ad3458e2b4116f8cf950f554d69c10f7807`.
+Revised final DOCX/PDF SHA-256:
+`d7405a4ed05057f70137d93f02ebe7659be60cb199259c6c45f3fa1ce0bfe247` /
+`85eecc93a4c34d977d8669266106c1ec47d53ddb1459f344fa3728e092bdeb41`.
+The exact candidates, category slack, full before/after geometry, qualification
+context, native receipt, uniqueness and bounded decisions are in
+`.private-replay/b250g2/r3e-b2b-old-seed-native/receipt.json` and
+`.private-replay/b250g2/r3e-b2b-width-priority-native/receipt.json` with their
+paired private DOCX/PDF artifacts. The old-seed control predates the final
+label-priority tie-break, which does not affect the initial render comparison.
+
+### Integrated and regression acceptance boundaries
+
+The existing `tools/manager_replay_v2.py` was exercised with the verified
+packet copied outside the checkout, an explicit disposable source database
+binding and a separate clone. It failed before fitting with `generation does
+not match current frozen execution`. Both available disposable Keith DBs have
+the exact historical generation owner, but the active execution differs in
+execution, confirmation, decision, evidence snapshot and section scope
+fingerprints. The only matching active generation is an eight-achievement,
+approved density-`none` draft with an unavailable saved DOCX. The source DB and
+sidecars hashes are unchanged. The manager replay must not be redirected to a
+different active scope or promoted by manually rewriting provenance. Its log is
+`.validation-work/r3e-b2b-manager-replay.log`; the receipt location is in
+`.validation-work/r3e-manager-location.txt`. Native fitter read-only Phase 8
+verification is not proof of automatic Phase 8 in this representative manager
+workflow.
+
+Final focused Windows local regression of the packing, geometry, Skills
+admission, seed, quality, and direct fitter modules passed 116 tests (exit 0;
+`.validation-work/r3e-b2b-final-focused.log`). The final affected fitting,
+snapshot, Skills retention, quality reduction and achievement regression run
+also passed 62 tests (exit 0; `.validation-work/r3e-final-integration.log`).
+B2a and all CI-repair protections
+were exercised via the independent 17-module targeted run (exit 0;
+`.validation-work/r3e-ci-targeted-execution.json`). The latter retains incomplete
+registry verification status because representative lifecycle/native acceptance
+is pending. The explicit unstaged registry plan reported unmapped B2b source and
+test paths (exit 3); the scoped tests above plus the registry's selected fitter
+and snapshot modules exercised those paths. No changes were hidden. The
+separate B2a CI registry repair was applied narrowly to its own dependency and
+historical receipt bindings; the shared B2b mapping still needs coordination.
+Registry validation and all eight strict architecture guards passed locally.
+Current local runtime was Python 3.14.4. CI requires Python 3.13. No paid calls,
+production database writes, commit or push occurred.
+
+The Windows `run_tests_quick.bat` run completed compilation, all 43 zero-cost
+smokes and 1,013 unit tests. Its sole failure was the old v6/v7 test fixture
+imported before the priority CI repair (exit 1). The corrected individual,
+complete 24-test module, 100 adjacent tests, 17-module registry plan, and final
+62-test integration rerun passed afterward. No additional full-suite execution
+was started at this incomplete optimizer checkpoint.
+
+Key reproducible Windows commands (the exact captured native commands and
+per-candidate reports remain in the private workspaces):
+
+```powershell
+.venv/Scripts/python.exe -m unittest tests.test_phase9f_bullet_redundancy tests.test_b228d5_joint_gap_campaign tests.test_b228h_complete_search tests.test_b254e_conceptual_redundancy
+.venv/Scripts/python.exe -m unittest tests.test_evidence_aware_fitter_integration tests.test_phase6c_bullet_fusion tests.test_phase6c_retention_regression
+.venv/Scripts/python.exe -m unittest tests.test_horizontal_skill_packing_b231a tests.test_b228_pdf_layout_geometry tests.test_b228d4_restoration_shortlist tests.test_full_pool_guard_b231a1 tests.test_adaptive_skills_v2 tests.test_adaptive_skills_symbol_identity_v201 tests.test_b254d_technology_first_policy tests.test_b254d_skill_generation_categories tests.test_resume_format_style_policy tests.test_b254d_quality_count_incentives tests.test_unified_content_quality_b243 tests.test_b2431_marginal_utility tests.test_evidence_aware_fitter_integration tests.test_phase6c_bounded_fitting.BoundedPhase6CFittingTests.test_horizontal_singleton_uses_width_without_worsening_incumbent_density
+.venv/Scripts/python.exe -m unittest tests.test_b228a_adaptive_skills_retention tests.test_phase6c_bounded_fitting tests.test_b254e_r3_quality_reduction tests.test_fitting_input_snapshot tests.test_b250c6_achievement_regressions
+.venv/Scripts/python.exe tools/b247a_cross_profile_benchmark.py verify --packet .private-replay/latest-confirmed --allow-additional
+.venv/Scripts/python.exe tools/b247a_cross_profile_benchmark.py preflight --packet .private-replay/latest-confirmed --case-id keith26 --mode native-fit --allow-additional
+.venv/Scripts/python.exe tools/b247a_cross_profile_benchmark.py replay --packet .private-replay/latest-confirmed --case-id keith26 --mode native-fit --allow-additional --scratch .private-replay/b250g2/r3e-b2b-latest-exact --output "$env:TEMP/job-ai-r3e-b2b-latest-exact.json"
+.venv/Scripts/python.exe diagnostics/runners/run_targeted_regression.py --unstaged --dry-run
+.venv/Scripts/python.exe diagnostics/runners/run_targeted_regression.py --unstaged
+.venv/Scripts/python.exe diagnostics/registry/validate_registry.py
+.venv/Scripts/python.exe diagnostics/guards/architecture_guards.py --strict --json
+.\run_tests_quick.bat
+```
+
+The controlled native baseline and current selection used the saved-input
+fitter through the private replay adaptations
+`.validation-work/r3e-b2b-old-seed-native.py` and
+`.validation-work/r3e-b2b-width-priority-native.py` with exact packet bytes,
+offline guards and separate output paths; the old-seed variant substitutes only
+the committed allocator for the initial comparison. They are disposable
+validation scripts rather than tracked production runners.
+
+**Remaining acceptance / next checkpoint:** PostgreSQL now has a verified
+one-page alternative, but a stronger final native quality outcome was not
+established. One directionally overlapping achievement pair in App 26 remains because
+the weaker wording owns an additional saved protected requirement association;
+neither ordinary nor native-trial prefit deduplication authorized its removal.
+No source evidence was fabricated and none of the nine input achievements was
+removed. The next B2c work must recover additional vertical capacity with
+authenticated consolidation or permitted formatting, then B3 must evaluate
+joint reinvestment against the existing B2.43/native gates. Overall App 163
+quality, App 162 unlocked non-regression, representative automatic Phase 8 and
+full CI/release acceptance have not been established at this B2b checkpoint.

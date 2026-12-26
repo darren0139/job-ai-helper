@@ -14,7 +14,7 @@ from typing import Any
 
 from tailoring.technology_display import display_key
 
-VERSION = "skills-section-compactor-v2-b254e-marginal-capability"
+VERSION = "skills-section-compactor-v3-b254e-content-priority-restoration"
 
 
 def _clean_text(value: Any) -> str:
@@ -360,6 +360,4 @@ def restore_skill_change(
 
 def skill_restoration_quality_gain(change: dict[str, Any]) -> int:
     """Return the value recovered by restoring a removed skill."""
-    return int(change.get("skill_priority_score", 0) or 0) * 10 + len(
-        _clean_text(change.get("removed_skill")).split()
-    )
+    return max(1, int(change.get("skill_priority_score", 0) or 0) * 10)

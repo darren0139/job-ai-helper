@@ -163,3 +163,84 @@ For future defects record: stable ID, symptom, exact reproduction, confirmed roo
 cause (or hypothesis), why prior tests missed it, authoritative correction,
 regression mapping, execution level, evidence and outstanding acceptance. Avoid
 copying private résumé text, raw JD, secrets or database records into this ledger.
+
+## B2.54e-R3e-B2a — stale uniqueness fixture and historical receipt registration
+
+At checkpoint `25209db`, the achievement relationship policy advanced from v7
+to v8. The prior CI run failed on Windows and Ubuntu in
+`RecognitionTests.test_v6_receipt_is_not_current_under_v7`. The single test was
+reproduced locally (exit 1). Its fixture derived the purported stale version by
+replacing `relationships-v7` in the active uniqueness version string. On v8 the
+replacement had no effect, so the fixture supplied a current receipt for the
+same exact document bytes. `receipt_policy_is_current()` correctly returned
+true for that input. The production currentness equality and document hash
+checks require no relaxation.
+
+The same version transition exposed a separate historical inspection gap.
+`SUPPORTED_RECEIPT_VERSIONS` in `phase9f_prefit_dedupe_v39.py` retained v1-v6
+and the active v8 pre-fit receipt, omitting historical v7. An exact DOCX
+readback of a v7 removal receipt reproduced `unavailable` before the fix.
+Historical pre-fit inspection now explicitly recognizes v7 and still checks
+the actual DOCX for the removed wording. It does not change the uniqueness
+receipt's active policy identity or make stale Phase 8 receipts current.
+
+The regression now supplies literal historical v6 and v7 uniqueness identities,
+asserts each fixture differs from the production version, rejects both with the
+same digest, and accepts the active identity. The historical pre-fit readback
+test separately verifies a v7 removal and detects its reappearance in the DOCX.
+Existing cache identity tests continue to bind the current production constants.
+
+`REG-B2A-007` originally selected seven redundancy modules
+but had no dependency on `REG-UNIQUENESS-003` or `REG-BASE-PHASE8-002`, leaving
+the failing receipt test outside the change-based plan. These dependency edges
+now include the uniqueness, automatic Phase 8, and snapshot protections. The
+prefit receipt source and historical readback, exact-document, and relationship
+cache tests are mapped to `REG-UNIQUENESS-003`. The explicit B2a source-change
+dry-run selected 17 unique modules, including the failing module, with no
+unmapped changes; the registry validator passed.
+
+Never synthesize a stale receipt by an unchecked substitution in
+the active version string. Use explicit known historical identifiers, assert
+fixture inequality and retain a current-version positive control. When a
+relationship policy changes, update historical inspection registrations and
+run the linked uniqueness/currentness, cache-identity and Phase 8 protections.
+Historical inspectability and active approval currentness are distinct contracts.
+
+Local validation used Windows `.venv` with Python 3.14.4. The supported CI
+runtime is Python 3.13. The renamed historical uniqueness test and v7 exact-readback control passed
+(2 tests), the complete `tests.test_b250c6_achievement_regressions` module passed
+(24 tests), and the ten-module receipt, historical review, relationship cache,
+document scoring, Phase 8 freshness, migration and redundancy run passed
+(100 tests). Captured logs are under `.validation-work/r3e-ci-*`.
+`architecture_guards.py --strict --json` passed all eight guards with zero
+skips. Three separate automatic Phase 8 caller tests passed, including cache
+reuse and Best-of failure independence. The corrected explicit B2a/receipt
+targeted plan executed all 17 selected modules with exit 0, zero failures and
+zero deferred tests. Registry verification status remains partially verified
+for the four protections because native lifecycle acceptance is still pending.
+No paid model calls, production database writes, commit or push occurred.
+Remote Windows/Ubuntu CI confirmation remains pending.
+
+The concurrently running Windows `run_tests_quick.bat` started before the
+receipt amendment and imported the old test before the correction. It completed
+43 zero-cost smoke checks and 1,013 unit tests, with the original stale-fixture
+failure as its only failure (exit 1, `.validation-work/r3e-run-tests-quick.log`).
+The post-repair individual, complete affected module, neighboring modules, and
+expanded targeted plan above verified the corrected source. A fresh complete
+quick or full-suite run after this correction has not been claimed.
+
+Commands and logs for the priority repair (from the repository root, using
+`.venv/Scripts/python.exe`, `PYTHONDONTWRITEBYTECODE=1`, and local-only model-cost
+metadata):
+
+| Command or focused selection | Result / captured log |
+| --- | --- |
+| `-m unittest tests.test_b250c6_achievement_regressions.RecognitionTests.test_v6_receipt_is_not_current_under_v7` | Reproduced exit 1, `r3e-ci-receipt-repro.log` |
+| `-m unittest tests.test_b250c6_achievement_regressions.RecognitionTests.test_historical_uniqueness_receipts_are_not_current tests.test_phase9f_prefit_dedupe_v39.PrefitDedupeTests.test_readback_distinguishes_a_duplicate_from_verified_removal` | Historical inspection defect reproduced, then both passed, `r3e-ci-historical-repro.log` / `r3e-ci-receipt-fixed.log` |
+| `-m unittest tests.test_b250c6_achievement_regressions` | 24 passed, `r3e-ci-achievement-module.log` |
+| `-m unittest tests.test_phase9f_prefit_dedupe_v39 tests.test_phase9f_v39_colored_final_review tests.test_evidence_relationships_b252c2 tests.test_document_grounded_analysis tests.test_phase8_auto_verification tests.test_v312a17_phase8_freshness tests.test_v312b215c_policy_transition tests.test_phase9f_bullet_redundancy tests.test_b254e_conceptual_redundancy tests.test_evidence_redundancy_audit_b239a` | 100 passed, `r3e-ci-receipt-neighbors.log` |
+| `-m unittest -v tests.test_phase9f_tailoring_execution.Phase9FTailoringExecutionTests.test_normal_fit_automatically_verifies_and_reuses_exact_receipt tests.test_phase9f_tailoring_execution.Phase9FTailoringExecutionTests.test_bestof_failure_preserves_automatic_phase8_receipt tests.test_phase9f_tailoring_execution.Phase9FTailoringExecutionTests.test_automatic_phase8_failure_preserves_fit_and_reports_recovery_reason` | 3 passed, `r3e-ci-phase8-real-caller.log` |
+| `diagnostics/runners/run_targeted_regression.py --changed-file tailoring/phase9f_bullet_redundancy.py --dry-run` | Before mapping, 7 modules excluded the receipt regression, `r3e-ci-registry-before.log` |
+| `diagnostics/runners/run_targeted_regression.py --changed-file tailoring/phase9f_bullet_redundancy.py --changed-file tailoring/phase9f_prefit_dedupe_v39.py --changed-file tests/test_b250c6_achievement_regressions.py --changed-file tests/test_phase9f_prefit_dedupe_v39.py --dry-run` | After mapping, 17 modules selected, `r3e-ci-registry-after.log` |
+| Same selection without `--dry-run`, with `--timeout 900 --json` | 17 modules passed, exit 0, `r3e-ci-targeted-execution.json` |
+| `diagnostics/registry/validate_registry.py` and `diagnostics/guards/architecture_guards.py --strict --json` | Registry valid and 8 guards passed, `r3e-ci-guards.json` |
