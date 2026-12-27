@@ -6,16 +6,20 @@
     {
       "protection_id": "REG-R3D-001",
       "defect_ids": [
-        "B2.54e-R3d"
+        "B2.54e-R3d",
+        "B3-LOCAL-REFINEMENT-REDUCTION-LINEAGE"
       ],
       "description": "R3d bounded quality-aware reduction search preserves quality-aware alternatives during coarse/exact fitting reduction without unbounded search expansion.",
       "source_paths": [
         "resume_builder/docx_projects_skills_replacer.py",
-        "resume_builder/fitting_provenance.py"
+        "resume_builder/fitting_provenance.py",
+        "tailoring/phase9f_base_final_aggregate_ui.py",
+        "tailoring/phase9f_final_evidence_comparison_v2_4.py"
       ],
       "test_paths": [
         "tests/test_phase6c_bounded_fitting.py",
-        "tests/test_b254e_r3_quality_reduction.py"
+        "tests/test_b254e_r3_quality_reduction.py",
+        "tests/test_b227a1_base_final_aggregate_cards.py"
       ],
       "depends_on": [
         "REG-SNAPSHOT-005"

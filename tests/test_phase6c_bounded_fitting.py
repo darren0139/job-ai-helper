@@ -85,6 +85,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         quality_resume_profile: dict | None = None,
         quality_analysis: dict | None = None,
         one_page_fill: float = 0.84,
+        verify_selected_document=None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -109,8 +110,20 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                     )
                 )
                 observed_bullet_counts.append(count)
-                output = root / f"candidate_{sequence}.docx"
-                output.write_bytes(b"docx")
+                if verify_selected_document is None:
+                    output = root / f"candidate_{sequence}.docx"
+                    output.write_bytes(b"docx")
+                else:
+                    output = root / "outputs" / "tailored_resumes" / f"app_1_candidate_{sequence}.docx"
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    document = Document()
+                    document.add_paragraph("Projects")
+                    for row in kwargs["tailored_projects"]["recommended_projects"]:
+                        document.add_paragraph(row.get("display_title") or row["title"])
+                        for bullet in row["draft_bullets"]:
+                            document.add_paragraph(bullet, style="List Bullet")
+                    document.add_paragraph("Skills")
+                    document.save(output)
                 candidate_counts[output.stem] = count
                 return output
 
@@ -218,6 +231,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                             generation_id="bounded-test",
                         )
 
+            if verify_selected_document is not None:
+                verify_selected_document(result, root)
         return result, observed_bullet_counts
 
     def test_iterative_adaptive_restoration_updates_the_accepted_document(self):
@@ -495,6 +510,43 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(tournament["context_status"], "authoritative")
         self.assertGreater(tournament["feasible_one_page_count"], 0)
         self.assertGreater(tournament["quality_assessment_cache_hits"], 0)
+
+    def test_local_refinement_preserves_cumulative_reductions_for_exact_comparison(self) -> None:
+        from hashlib import sha256
+        from tailoring.phase9f_base_final_aggregate_ui import read_fitted_projects
+
+        def choose_local(candidates, **_):
+            local = [candidate for candidate in candidates
+                     if candidate["rendered"]["attempt_entry"]["attempt_type"] == "local_refinement"]
+            self.assertTrue(local)
+            return local[0]
+
+        def verify(result, root):
+            self.assertTrue(result["fit_one_page"])
+            self.assertGreater(len(result["remaining_active_reductions"]), 1)
+            digest = sha256(Path(result["docx_path"]).read_bytes()).hexdigest()
+            actual, actual_digest = read_fitted_projects(result, application_id=1,
+                generation_id="bounded-test", repo_root=root, pinned_sha256=digest)
+            self.assertEqual(actual_digest, digest)
+            expected = result["tailored_projects_used"]["recommended_projects"]
+            self.assertEqual([row["bullets"] for row in actual], [row["draft_bullets"] for row in expected])
+            self.assertEqual(sum(len(row["bullets"]) for row in actual), 4)
+            broken = {**result, "remaining_active_reductions": result["remaining_active_reductions"][-1:]}
+            with self.assertRaisesRegex(ValueError, "reduction history"):
+                read_fitted_projects(broken, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256=digest)
+            changed = deepcopy(result)
+            changed["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"][0] = "Different wording."
+            with self.assertRaisesRegex(ValueError, "saved final wording"):
+                read_fitted_projects(changed, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256=digest)
+            with self.assertRaisesRegex(ValueError, "hash differs"):
+                read_fitted_projects(result, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256="0" * 64)
+
+        with patch("resume_builder.docx_projects_skills_replacer._choose_layout_aware_reduction", side_effect=choose_local):
+            self._run_fit(projects=_projects(bullet_counts=(8, 2)), fit_threshold=4,
+                          verify_selected_document=verify)
 
     def test_unavailable_page_count_fails_closed(self) -> None:
         with TemporaryDirectory() as temporary:

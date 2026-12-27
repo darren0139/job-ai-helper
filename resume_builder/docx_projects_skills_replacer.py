@@ -5434,6 +5434,8 @@ def generate_tailored_resume_copy_fit_one_page(
                             )
                             local_candidate = {
                                     **candidate,
+                                    "cumulative_changes": deepcopy(boundary_before_changes)
+                                    + [deepcopy(candidate["change"])],
                                     "rendered": rendered,
                                     "space_saved_ratio": space_saved,
                                     "reaches_one_page": int(

@@ -81,8 +81,10 @@ def read_fitted_projects(fit, *, application_id, generation_id, repo_root, pinne
     for name, bullets in actual.items():
         row = final_rows[name]
         saved = row.get('draft_bullets')
+        if len(bullets) != counts[name]:
+            raise ValueError('Actual fitted bullet count differs from the saved reduction history for ' + name + '.')
         if (not isinstance(saved, list) or not all(isinstance(text, str) for text in saved)
-                or len(bullets) != counts[name] or bullets != list(map(clean, saved))):
+                or bullets != list(map(clean, saved))):
             raise ValueError('Actual fitted bullets differ from the saved final wording for ' + name + '.')
         result.append({'project': name, 'project_id': row.get('project_id'), 'bullets': bullets,
                        'lineage': _lineage(events[name])})

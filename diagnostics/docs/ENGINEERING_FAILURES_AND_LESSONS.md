@@ -295,3 +295,10 @@ Recorded initial live evidence: `.validation-work/h2b-original-browser`
 The first recovery attempt was blocked by Playwright's checkbox pointer hit
 area, not by a production recovery decision. The harness uses the existing
 keyboard-focus/Space interaction for the explicit confirmation retry.
+
+## B3 — acceptance integrity and computational efficiency
+
+- Automatic final Phase 8 must use the same authenticated content-quality authority as trial verification (`cb260ac`). A current native snapshot without its quality receipt cannot establish approval readiness; refresh it against exact bytes. Multi-stage local refinement must preserve the complete preceding reduction chain plus its local change. Exact final wording, counts and DOCX hash must agree before saved-link comparison is available.
+- Computational efficiency affects document quality. App 162 exhausted 300 s of elapsed-time allowance with only one of 50 allowed challenger renders, null horizontal/marginal restoration receipts and zero final reinvestment requests. Render-count limits alone do not protect quality opportunities. The 338.35 s outside the recorded timers is unclassified, not automatically wasted time. Measure construction, copies, encoding, persistence, selection and scoring before changing search. A large expanded queue (813 MB) and repeated writes justify instrumentation and bounded persistence investigation, not an assumed dominant cause.
+- Diagnostic continuity is an exact-artifact contract: preserve selected-fit and selected DOCX/PDF hashes when a challenger is adopted or rejected. Explicitly distinguish disabled restoration, exhausted time, cancellation and unavailable callbacks; the skip reason must not trigger more renders (`08ecc2b`, `0f0c761`).
+- Preserve completed commits, selective index boundaries, exact scoped logs and actionable continuation points during interruptions. Local test success is not cross-platform CI acceptance (`5dfc014` repaired platform-specific workspace assumptions). Reuse saved exact evidence and bounded focused regressions rather than repeating paid generation, full fitting or broad test scans.
