@@ -3716,9 +3716,13 @@ def _b254e_content_quality_receipt(*, baseline, generation, verification, artifa
         for row in profile_projects if isinstance(row, dict)
     ]}
     try:
+        candidate_bytes = Path(fit.get("docx_path") or "").read_bytes()
+        if sha256(source_bytes).hexdigest() != base_sha or sha256(candidate_bytes).hexdigest() != final_sha:
+            return {"version": VERSION, "status": "unavailable", "reason": "content_quality_document_hash_mismatch",
+                    "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
         exact_base, base_readback_error = read_exact_document_content(bytes(source_bytes), source_projects)
         exact_candidate, candidate_readback_error = read_exact_document_content(
-            Path(fit.get("docx_path") or "").read_bytes(), fit.get("tailored_projects_used") or {},
+            candidate_bytes, fit.get("tailored_projects_used") or {},
             require_all_projects=False,
         )
     except (OSError, TypeError, ValueError) as exc:
@@ -3796,6 +3800,32 @@ def _b254e_content_quality_receipt(*, baseline, generation, verification, artifa
     except (KeyError, OSError, TypeError, ValueError) as exc:
         return {"version": VERSION, "status": "unavailable", "reason": f"{type(exc).__name__}:{exc}",
                 "base_docx_sha256": base_sha, "candidate_docx_sha256": final_sha}
+
+
+def _normal_quality_receipt_is_complete(verification, execution):
+    from tailoring.b228_base_preservation import VERSION as DECISION_VERSION, _content_quality_fingerprint
+    from tailoring.resume_quality_inspector_b254e import VERSION as INSPECTOR_VERSION
+    from tailoring.unified_content_quality_b243 import VERSION
+
+    quality = verification.get("b254e_content_quality") or {}
+    decision = verification.get("b228_base_preservation") or {}
+    if not isinstance(quality, dict) or not isinstance(decision, dict):
+        return False
+    base_sha = (execution.get("source_artifact") or {}).get("sha256")
+    final_sha = (verification.get("document_analysis") or {}).get("final_document_sha256")
+    return bool(
+        base_sha and final_sha and quality.get("version") == VERSION
+        and quality.get("inspector_version") == INSPECTOR_VERSION
+        and quality.get("status") in {"improved", "equivalent", "regressed"}
+        and quality.get("exact_project_and_skill_readback") is True
+        and type(quality.get("regression")) is bool
+        and quality.get("base_docx_sha256") == base_sha
+        and quality.get("candidate_docx_sha256") == final_sha
+        and decision.get("version") == DECISION_VERSION
+        and decision.get("base_docx_sha256") == base_sha
+        and decision.get("candidate_docx_sha256") == final_sha
+        and decision.get("content_quality_fingerprint") == _content_quality_fingerprint(quality)
+    )
 
 
 def _select_normal_fit_output(*, fit, verify, target, projects, skills, artifact, source_path,
@@ -6186,6 +6216,9 @@ def run_or_reuse_phase9f_normal_generation_phase8(
         receipt_is_current = phase8_verification_is_current(latest, generation)
     except (OSError, TypeError, ValueError, OverflowError):
         receipt_is_current = False
+    requires_quality = bool((generation.get("fit_result") or {}).get("b228_base_preservation"))
+    if receipt_is_current and requires_quality:
+        receipt_is_current = _normal_quality_receipt_is_complete(latest, execution)
     if receipt_is_current:
         # A valid exact receipt bypasses frozen-baseline rebuilding and scoring.
         prepared = None
@@ -6283,9 +6316,13 @@ def run_or_reuse_phase9f_normal_generation_phase8(
                 # The optional bonus comparison needs byte authority. Phase 8's
                 # existing document analysis and readiness keep their own contract.
                 pass
-        if (generation.get("fit_result") or {}).get("b228_base_preservation"):
+        if requires_quality:
             from tailoring.b228_base_preservation import bind_normal_approval_policy
 
+            result["b254e_content_quality"] = _b254e_content_quality_receipt(
+                baseline=baseline_for_verification, generation=generation, verification=result,
+                artifact=selected_source or (execution.get("source_artifact") or {}),
+            )
             bind_normal_approval_policy(
                 result, generation, raw_jd=str(baseline_for_verification.get("raw_jd_text") or ""),
                 base_sha256=(execution.get("source_artifact") or {}).get("sha256"),

@@ -31,7 +31,8 @@
       "protection_id": "REG-BASE-PHASE8-002",
       "defect_ids": [
         "B2.54e-R3d",
-        "PHASE8-LIFECYCLE"
+        "PHASE8-LIFECYCLE",
+        "B3-AUTOMATIC-QUALITY-RECEIPT"
       ],
       "description": "Frozen selected Base lifecycle remains readable through verification completion and automatic Phase 8 verification reuses only current, authenticated artifacts.",
       "source_paths": [
@@ -44,7 +45,8 @@
       "test_paths": [
         "tests/test_phase9f_frozen_source_smoke.py",
         "tests/test_phase9f_tailoring_execution.py",
-        "tests/test_phase8_auto_verification.py"
+        "tests/test_phase8_auto_verification.py",
+        "tests/test_b228g_base_preservation.py"
       ],
       "depends_on": [
         "REG-UNIQUENESS-003",

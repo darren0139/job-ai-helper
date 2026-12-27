@@ -1221,6 +1221,89 @@ class Phase9FTailoringExecutionTests(unittest.TestCase):
         self.assertTrue(self.output_docx.exists())
         self.assertTrue(self.output_pdf.exists())
 
+    def _normal_quality_receipt_scenario(self, *, adopted):
+        state = self._session("minor")
+        application_id = state["application_id"]
+        self._add_evidence(1)
+        writers, fixture_fit = self._document_verification_writers(state, [], [])
+
+        def projects_writer(**kwargs):
+            projects = writers["projects_writer"](**kwargs)
+            projects["recommended_projects"][0]["draft_bullets"].pop()
+            return projects
+
+        def skills_writer(**kwargs):
+            skills = writers["skills_writer"](**kwargs)
+            skills["skill_lines"] = [row for row in skills["skill_lines"] if row["items"]]
+            return skills
+
+        def fit_writer(**kwargs):
+            fit = fixture_fit(**kwargs)
+            from tests.phase9f_e_test_support import one_page_pdf_bytes
+            document = Document(self.output_docx)
+            paragraphs = document.paragraphs
+            skills_start = next(i for i, paragraph in enumerate(paragraphs) if paragraph.text == "Skills")
+            for paragraph in paragraphs[skills_start + 1:]:
+                paragraph._element.getparent().remove(paragraph._element)
+            for line in fit["tailored_skills_used"]["skill_lines"]:
+                document.add_paragraph(line["category"] + ": " + ", ".join(line["items"]))
+            document.save(self.output_docx)
+            self.output_pdf.write_bytes(one_page_pdf_bytes("\n".join(p.text for p in document.paragraphs)))
+            fit.update(fit_status="verified_one_page",
+                       b228_base_preservation={"status": "improved"},
+                       b228_live_joint={"adopted": adopted})
+            return fit
+
+        with patch.object(execution_manager, "build_section_scope", self._scope_from_snapshot):
+            generated = execution_manager.run_phase9f_normal_generation(
+                application_id=application_id, projects_writer=projects_writer,
+                skills_writer=skills_writer,
+            )
+            gid = generated["generation"]["generation_id"]
+            fitted = execution_manager.run_phase9f_normal_fit(application_id=application_id, generation_id=gid,
+                                                               fit_writer=fit_writer)
+            receipt = get_latest_tailoring_verification(application_id, gid, read_only=True)
+            quality = receipt["b254e_content_quality"]
+            self.assertEqual(quality["candidate_docx_sha256"], hashlib.sha256(self.output_docx.read_bytes()).hexdigest())
+            self.assertEqual(quality["base_docx_sha256"], hashlib.sha256(Path(state["blueprint"]["docx_path"]).read_bytes()).hexdigest())
+            self.assertTrue(quality.get("exact_project_and_skill_readback"), quality)
+            self.assertFalse(quality["regression"], quality)
+            self.assertTrue(receipt["b228_base_preservation"]["content_quality_safe"], receipt["b228_base_preservation"])
+            self.assertTrue(receipt["approval_ready"], receipt["approval_readiness_reasons"])
+            invalid = execution_manager._b254e_content_quality_receipt(
+                baseline={"resume_profile": {}}, generation=fitted["generation"], verification=receipt,
+                artifact={"sha256": quality["base_docx_sha256"], "artifact_bytes": b"foreign source"},
+            )
+            self.assertEqual(invalid["reason"], "content_quality_document_hash_mismatch")
+
+            # A native-current legacy receipt that lacks the quality binding
+            # must be rebuilt, and a complete one must subsequently be reused.
+            incomplete = copy.deepcopy(receipt)
+            incomplete.pop("b254e_content_quality")
+            incomplete["b228_base_preservation"]["content_quality_status"] = "unavailable"
+            incomplete["approval_ready"] = False
+            connection = tailoring_version_manager._connect()
+            try:
+                connection.execute("UPDATE application_tailoring_verifications SET result_json=? WHERE verification_id=?",
+                                   (json.dumps(incomplete), receipt["verification_id"]))
+                connection.commit()
+            finally:
+                connection.close()
+            repaired = execution_manager.run_or_reuse_phase9f_normal_generation_phase8(
+                application_id=application_id, generation_id=gid)
+            self.assertEqual(repaired["receipt_cache_status"], "miss")
+            self.assertTrue(repaired["verification"]["approval_ready"])
+            with patch.object(execution_manager, "build_phase8_verification", side_effect=AssertionError("quality receipt must be reused")):
+                reused = execution_manager.run_or_reuse_phase9f_normal_generation_phase8(
+                    application_id=application_id, generation_id=gid)
+            self.assertEqual(reused["receipt_cache_status"], "hit")
+
+    def test_automatic_phase8_binds_adopted_challenger_quality(self):
+        self._normal_quality_receipt_scenario(adopted=True)
+
+    def test_automatic_phase8_binds_retained_normal_quality(self):
+        self._normal_quality_receipt_scenario(adopted=False)
+
     def test_normal_fit_automatically_verifies_and_reuses_exact_receipt(self) -> None:
         """Cold fit verifies; the Phase 8 cache reuses only a current bound receipt."""
         from tailoring.phase8_auto_verification import phase8_verification_is_current
