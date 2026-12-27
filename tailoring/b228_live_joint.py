@@ -26,6 +26,22 @@ def _progress(callback, message):
             pass  # UI feedback is not document authority.
 
 
+def _skipped_restoration(fit, settings, reason):
+    """Record a skipped pass against the exact retained artifact."""
+    identity = _identity(fit)
+    return {
+        "version": "b250ef2-final-density-v1",
+        "requested_mode": settings.get("page_density_mode") or "none",
+        "effective_render_mode": fit.get("page_density_mode"),
+        "adopted": False,
+        "reason": reason,
+        "render_requests": 0,
+        "pre_restoration_docx_sha256": identity[2],
+        "final_docx_sha256": identity[2],
+        "final_pdf_sha256": identity[3],
+    }
+
+
 def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify, bonus, settings, progress=None):
     """Reuse the native campaign for a bounded additive pass on an exact winner."""
     mode = settings.get("page_density_mode") or "none"
@@ -165,6 +181,12 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                                    adopted_docx_sha256=restoration["adopted_docx_sha256"],
                                    adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
                     return deepcopy(retained), receipt
+            if (not settings.get("final_density_restoration")
+                    and requested not in (None, "none", incumbent.get("page_density_mode"))
+                    and (interrupted or restore_render is None)):
+                receipt["final_restoration"] = _skipped_restoration(
+                    incumbent, settings, result["stop_reason"] if interrupted
+                    else "restoration_callback_unavailable")
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
         normal_comparison = (best.get('normal_fit_comparison') or {}).get('status')
@@ -207,6 +229,10 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                     key: restoration.get(key) for key in ("requested_mode", "effective_render_mode", "reason",
                                                           "render_requests", "adopted", "final_docx_sha256")
                 }
+        elif not settings.get("final_density_restoration"):
+            receipt["final_restoration"] = _skipped_restoration(
+                winner, settings, result["stop_reason"] if interrupted
+                else "restoration_callback_unavailable")
         _progress(progress, 'Joint optimization: verified challenger selected for the saved draft')
         return deepcopy(winner), receipt
     except Exception as exc:
