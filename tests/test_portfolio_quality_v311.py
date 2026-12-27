@@ -117,6 +117,31 @@ class PortfolioTests(unittest.TestCase):
         self.assertFalse(breakdown['native_core_or_evidence_score_changed'])
         self.assertTrue(breakdown['project_breakdown'])
 
+    def test_stale_relevance_scope_is_withheld_across_competing_slates(self):
+        rows = [p('recent', 3, [m('shared', 'core')], 0),
+                p('old', 2, [m('shared', 'core')], 100),
+                p('other', 2, [m('shared', 'core')], 100)]
+        for row in rows:
+            row['project_relevance'] = {'requirement_relationships': [{'requirement_id': 'shared'}]}
+        current = {'canonical_requirements': [
+            {'requirement_id': 'shared', 'importance': 'core', 'text': 'Build software'},
+            {'requirement_id': 'new', 'importance': 'core', 'text': 'Test software'},
+        ]}
+        result = optimize_portfolio_projects(wrap(rows), analysis=current)['portfolio_quality_selection']
+        for candidate in result['top_candidates']:
+            breakdown = candidate['score_breakdown']
+            self.assertIsNone(breakdown['factor_scores']['jd_relevance'])
+            self.assertNotIn('jd_relevance', breakdown['weighted_contributions'])
+            self.assertEqual(len(breakdown['relevance_scope_mismatches']), 3)
+            self.assertTrue(breakdown['available_weight_not_redistributed'])
+            self.assertEqual(candidate['hard_required_core_lost'], 0)
+        self.assertEqual(result['baseline']['score_breakdown']['saved_mean_jd_relevance'], 66.667)
+        self.assertEqual(rows[0]['project_fit_score'], 0)
+        current['canonical_requirements'].pop()
+        current_result = explain_candidate_portfolio(wrap(rows), analysis=current)
+        self.assertEqual(current_result['factor_scores']['jd_relevance'], 66.667)
+        self.assertEqual(current_result['relevance_scope_mismatches'], [])
+
     def test_requirement_marginal_uses_retained_experience_and_rewards_stronger_project_evidence(self):
         rows = [p('api-project', 2, [m('api-core','core')], 70)]
         analysis = {'canonical_requirements':[{

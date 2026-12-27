@@ -9,8 +9,8 @@ from itertools import combinations
 from math import isfinite
 from typing import Any
 
-VERSION = 'portfolio-quality-selection-v312b55-explainable-marginal-v1'
-QUALIFICATION_VERSION = 'portfolio-quality-selection-v312b55-qualification-explainable-v1'
+VERSION = 'portfolio-quality-selection-v312b55-explainable-marginal-v2-scope'
+QUALIFICATION_VERSION = 'portfolio-quality-selection-v312b55-qualification-explainable-v2-scope'
 LEGACY_HARD = frozenset({'required', 'core'})
 DIRECT = frozenset({'direct', 'transferable'})
 HARD = frozenset({'required', 'core', 'deal_breaker'})
@@ -229,6 +229,31 @@ def _project_fit_value(project):
     return None, None
 
 
+def _relevance_scope_mismatches(pool, analysis):
+    """A recorded full ranking scope must agree with current tailoring eligibility."""
+    from tailoring.stable_tailoring_ranking import _requirement_index
+
+    if not (analysis or {}).get('canonical_requirements'):
+        return []
+    current = set(_requirement_index(analysis))
+    mismatches = []
+    for row in pool:
+        metadata = row.get('project_relevance') or {}
+        relationships = metadata.get('requirement_relationships') if isinstance(metadata, dict) else None
+        if not isinstance(relationships, list) or not relationships:
+            continue
+        if any(not isinstance(relation, dict) or not isinstance(relation.get('requirement_id'), str)
+               or not relation['requirement_id'] for relation in relationships):
+            continue
+        recorded = {relation['requirement_id'] for relation in relationships}
+        if recorded != current:
+            mismatches.append({'project_id': _key(row), 'recorded_requirement_count': len(recorded),
+                               'current_requirement_count': len(current),
+                               'added_requirement_ids': sorted(current - recorded),
+                               'removed_requirement_ids': sorted(recorded - current)})
+    return mismatches
+
+
 def _period_month(project):
     from resume_builder.source_template_fidelity_b246 import parse_period, date_fact
     match = parse_period(project.get('period') or project.get('date') or project.get('date_range'))
@@ -325,7 +350,11 @@ def _score_portfolio(pool, indices, *, qualification_first=True, resume_profile=
 
     fit_rows = [_project_fit_value(row) for row in selected]
     fit_rows = [(score, field) for score, field in fit_rows if score is not None]
-    relevance = (sum(score for score, _ in fit_rows) / len(fit_rows)) if fit_rows else None
+    saved_mean_relevance = (sum(score for score, _ in fit_rows) / len(fit_rows)) if fit_rows else None
+    relevance_scope_mismatches = _relevance_scope_mismatches(pool, analysis)
+    # Withhold the factor for every competing slate when the saved ranking
+    # scope is stale. Comparing a partial refresh would bias slate selection.
+    relevance = None if relevance_scope_mismatches else saved_mean_relevance
 
     from tailoring.unified_content_quality_b243 import audit as content_audit
     candidate_projects = {'recommended_projects': [deepcopy(row) for row in selected]}
@@ -496,7 +525,9 @@ def _score_portfolio(pool, indices, *, qualification_first=True, resume_profile=
             row['reasons'].append(f"estimated space efficiency is {relation} the selected-slate median; native geometry is not available for individual alternatives")
 
     reasons = []
-    if relevance is None:
+    if relevance_scope_mismatches:
+        reasons.append('JD relevance factor unavailable: saved ranking requirement scope differs from current eligibility')
+    elif relevance is None:
         reasons.append('JD relevance factor unavailable: saved project_fit_score/project_relevance is absent')
     else:
         reasons.append(f"saved project relevance averages {relevance:.1f}/100")
@@ -523,6 +554,8 @@ def _score_portfolio(pool, indices, *, qualification_first=True, resume_profile=
         'factor_scores': {key: (round(float(value), 3) if value is not None else None)
                           for key, value in factor_values.items()},
         'weighted_contributions': contributions,
+        'saved_mean_jd_relevance': (round(saved_mean_relevance, 3) if saved_mean_relevance is not None else None),
+        'relevance_scope_mismatches': relevance_scope_mismatches,
         'applied_weight_total': round(applied_weight_total, 3),
         'available_weight_not_redistributed': True,
         'weighted_score': round(composite, 3),

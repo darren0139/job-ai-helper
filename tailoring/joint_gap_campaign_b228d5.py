@@ -616,6 +616,14 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"],
                              current_projects=current["tailored_projects_used"] if automatic_consolidation else None)
             receipt["candidate_selection_policy"] = "b2431-marginal-utility-refinement-v1" if automatic_consolidation else "b241b-b239g-candidate-quality-v1"
+            if not final_density:
+                from tailoring.b228h_candidate_search import reconsideration_probes
+                reserved = reconsideration_probes(pending, current, source_projects,
+                                                  cv["after_stable_analysis"], settings, receipt["probes"], size)
+                if reserved:
+                    reserved_keys = {move["signature"] for move in reserved}
+                    wave = (reserved + [move for move in wave if move["signature"] not in reserved_keys])[:size]
+                    receipt["candidate_selection_policy"] = "b3-underfilled-portfolio-reconsideration-v1"
             if final_density:
                 families = ("restore_distinct_achievement", "restore_inline_skill",
                             "restore_achievement_and_inline_skills", "restore_inline_skill_pack")
@@ -639,6 +647,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         receipt['rounds'].append({'index':len(receipt['rounds'])+1,'stage':'space_reinvestment' if extended else 'initial_search',
             'diagnostic':({key: value for key, value in diagnostic.items() if key not in {"skills", "bullets", "projects"}} if complete else diagnostic),
             'unseen_candidates':len(pending),'incumbent_free_pt':_geometry(current),'selected_strategies':[c['strategy'] for c in wave]})
+        if complete:
+            receipt['rounds'][-1]['portfolio_reconsideration_candidates'] = [
+                {"signature": c["signature"], "project": c["project_added"]}
+                for c in wave if c.get("portfolio_reconsideration")]
         if not wave:
             receipt["stop_reason"] = (("candidate_space_exhausted" if evaluated else "no_promising_candidates")
                                       if complete else "no_unseen_eligible_candidates")

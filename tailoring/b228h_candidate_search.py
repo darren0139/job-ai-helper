@@ -10,7 +10,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v22-directional-restoration"
+VERSION = "b228h-complete-pool-search-v23-underfilled-portfolio"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -36,6 +36,45 @@ def _hits_key(hits):
         -sum(restore for restore, _, _ in unique.values()),
         -sum((3 if exact else 1) * (3 if hard else 1) for _, exact, hard in unique.values()),
     )
+
+
+def reconsideration_probes(pending, fit, source_projects, analysis, settings, probes, limit):
+    """Reserve bounded native competition for excluded, admitted projects.
+
+    Measure incumbent capacity and reuse the complete pool's authenticated
+    additive proposals. Never substitute a project, drop a witness, or grant
+    native acceptance here. One probe per excluded project across the campaign.
+    """
+    if (settings.get("adaptive_projects_mode") != "portfolio_quality"
+            or settings.get("lock_projects") or settings.get("lock_skills")
+            or settings.get("adaptive_skills_mode") == "manual"
+            or settings.get("page_density_mode") not in {"balanced", "maximize"}
+            or limit <= 0 or fit.get("page_count") != 1):
+        return []
+    free = _geometry(fit)
+    if free is None or free < 36:  # Room for two heading lines and one achievement.
+        return []
+    retained = {title_key(full_title(row)) for row in fit["tailored_projects_used"].get("recommended_projects", [])}
+    titles = {title_key(full_title(row)) for row in source_projects.get("adaptive_fit_original_projects", [])} - retained
+    attempted = {title_key(p.get("project_added")) for p in probes if p.get("portfolio_reconsideration")}
+    from tailoring.unified_content_quality_b243 import quality, regression
+    profile = (settings.get("joint_source_pool") or {}).get("base_profile") or {}
+    incumbent = quality(fit["tailored_projects_used"], fit["tailored_skills_used"], analysis, resume_profile=profile)
+    best = {}
+    for candidate in pending:
+        title = title_key(candidate.get("project_added"))
+        if (candidate["strategy"] != "add_project" or title not in titles - attempted
+                or candidate["layout_line_estimate_delta"] * 12 > free):
+            continue
+        value = quality(candidate["projects"], candidate["skills"], analysis, resume_profile=profile)
+        if regression(incumbent, value):
+            continue
+        priority = (value, tuple(-x for x in _hits_key(candidate["gap_hits"])),
+                    -candidate["layout_line_estimate_delta"], candidate["signature"])
+        if title not in best or priority > best[title][0]:
+            best[title] = (priority, candidate)
+    selected = sorted(best.values(), key=lambda pair: pair[0], reverse=True)[:min(2, limit)]
+    return [{**candidate, "portfolio_reconsideration": True} for _, candidate in selected]
 
 
 def _skill_variant(skills, item=None, removed=None, compact=False):

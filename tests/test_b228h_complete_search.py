@@ -2,7 +2,7 @@
 from copy import deepcopy
 import unittest
 
-from tailoring.b228h_candidate_search import propose_complete, signature
+from tailoring.b228h_candidate_search import propose_complete, signature, reconsideration_probes
 from tailoring.b228h_evidence_pool import screen_pool
 from tailoring.project_section_tailor import build_project_candidate_pool
 from tests.test_b229_recognition import native
@@ -55,6 +55,57 @@ class CompletePoolTests(unittest.TestCase):
         migration = next(row for row in result["bullets"] if row["text"] == self.migration)
         self.assertEqual(migration["sources"], ["library"])
         self.assertTrue(migration["hits"])
+
+    def test_underfilled_portfolio_reserves_admitted_additions_once(self):
+        from tailoring.portfolio_quality_v311 import _key
+        project = {"title": "Warehouse App", "draft_bullets": ["Ingested historical records from a relational database for reporting."]}
+        source = {**self.projects, "adaptive_fit_original_projects": [*self.projects["recommended_projects"], project],
+                  "adaptive_fit_selection": {"excluded_project_ids": [_key(project)]}}
+        fit = {**self.fit, "page_count": 1, "layout_geometry": {"pages": [{
+            "unused_bottom_body_pt": 120, "text_above_body_pt": 0, "text_below_body_pt": 0}]}}
+        settings = {**self.settings, "adaptive_projects_mode": "portfolio_quality",
+                    "adaptive_skills_mode": "full_pool_optimized", "page_density_mode": "maximize",
+                    "max_projects": 3, "joint_source_pool": self.pool}
+        moves, _ = propose_complete(self.pool, source, fit, self.normal, self.base, settings)
+        selected = reconsideration_probes(moves, fit, source, self.normal, settings, [], 3)
+        self.assertEqual([row["project_added"] for row in selected], ["Warehouse App"])
+        self.assertEqual(selected[0]["projects"]["recommended_projects"][0]["draft_bullets"],
+                         self.projects["recommended_projects"][0]["draft_bullets"])
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, settings, selected, 3), [])
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, settings, [], 0), [])
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, settings, [], 1), selected)
+        self.assertEqual(reconsideration_probes(list(reversed(moves)), fit, source, self.normal, settings, [], 3), selected)
+        # A project initially selected by the proxy can still be removed by
+        # one-page fitting. Compare against the actual surviving document.
+        selected_then_trimmed = {**source, "adaptive_fit_selection": {"excluded_project_ids": []}}
+        self.assertEqual(reconsideration_probes(moves, fit, selected_then_trimmed, self.normal, settings, [], 3), selected)
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, {**settings,"lock_projects":True}, [], 3), [])
+        fit["layout_geometry"]["pages"][0]["unused_bottom_body_pt"] = 12
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, settings, [], 3), [])
+
+    def test_competing_portfolio_projects_share_bounded_native_slots(self):
+        from tailoring.portfolio_quality_v311 import _key
+
+        extra = {"title": "Data Pipeline", "category": "project",
+                 "description": "Integrated database records into an automated data processing pipeline.",
+                 "skills": ["SQL"], "tools": ["Python"]}
+        library = [*self.pool["library"], extra]
+        pool = {**self.pool, "library": library, "projects": build_project_candidate_pool(
+            resume_profile=self.pool["base_profile"], evidence_items=library)}
+        excluded = [{"title": row["title"], "draft_bullets": [row["description"]]}
+                    for row in (library[1], extra)]
+        source = {**self.projects, "adaptive_fit_original_projects": [*self.projects["recommended_projects"], *excluded],
+                  "adaptive_fit_selection": {"excluded_project_ids": [_key(row) for row in excluded]}}
+        fit = {**self.fit, "page_count": 1, "layout_geometry": {"pages": [{
+            "unused_bottom_body_pt": 150, "text_above_body_pt": 0, "text_below_body_pt": 0}]}}
+        settings = {**self.settings, "adaptive_projects_mode": "portfolio_quality", "page_density_mode": "maximize",
+                    "max_projects": 3, "joint_source_pool": pool}
+        moves, _ = propose_complete(pool, source, fit, self.normal, self.base, settings)
+        selected = reconsideration_probes(moves, fit, source, self.normal, settings, [], 3)
+        self.assertEqual({row["project_added"] for row in selected}, {row["title"] for row in excluded})
+        first = reconsideration_probes(moves, fit, source, self.normal, settings, [], 1)
+        self.assertEqual(first, selected[:1])
+        self.assertEqual(reconsideration_probes(moves, fit, source, self.normal, settings, first, 1), selected[1:])
 
     def test_combines_skill_and_bullet_with_unique_ordered_signatures(self):
         before = deepcopy(self.fit)
@@ -235,6 +286,27 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                                                      "joint_source_pool": {"base_sha256": "base"},
                                                      "joint_checkpoint": checkpoint, **settings},
                           limit=maximum)
+
+    def test_reserved_portfolio_candidate_precedes_default_wave(self):
+        from tailoring.portfolio_quality_v311 import _key
+
+        project = {"title": "Data Pipeline", "draft_bullets": ["Integrated relational database records."]}
+        self.projects.update(adaptive_fit_original_projects=[*self.projects["recommended_projects"], project],
+                             adaptive_fit_selection={"excluded_project_ids": [_key(project)]})
+        self.fit["page_count"] = 1
+        self.fit["layout_geometry"]["pages"][0]["unused_bottom_body_pt"] = 120
+        reserved = self.proposal("addition", "Original evidence")
+        reserved["projects"]["recommended_projects"].append(project)
+        reserved.update(strategy="add_project", project_added=project["title"], gap_hits=[],
+                        layout_line_estimate_delta=3)
+        ordinary = self.proposal("ordinary", "combined")
+        result = self.run_review(lambda *_: [ordinary, reserved], maximum=1,
+                                 adaptive_projects_mode="portfolio_quality", page_density_mode="maximize")
+        self.assertEqual(result["probes"][0]["signature"], "addition")
+        self.assertTrue(result["probes"][0]["portfolio_reconsideration"])
+        self.assertEqual(result["unexplored_shortlist_count"], 1)
+        self.assertEqual(result["rounds"][0]["portfolio_reconsideration_candidates"],
+                         [{"signature": "addition", "project": "Data Pipeline"}])
 
     def test_checkpoint_continues_bounded_search_and_retries_transient_render(self):
         from unittest.mock import patch

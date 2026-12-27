@@ -210,13 +210,16 @@
     {
       "protection_id": "REG-B2A-007",
       "defect_ids": [
-        "B2.54e-R3e-B2a"
+        "B2.54e-R3e-B2a",
+        "B3.2a/b"
       ],
-      "description": "Directional restoration and collective redundancy screening across candidate search and reinvestment.",
+      "description": "Directional restoration, collective redundancy screening and bounded native competition for excluded complementary portfolios.",
       "source_paths": [
         "tailoring/phase9f_bullet_redundancy.py",
         "tailoring/joint_gap_campaign_b228d5.py",
         "tailoring/b228h_candidate_search.py",
+        "tailoring/portfolio_quality_v311.py",
+        "tailoring/stable_tailoring_ranking.py",
         "tailoring/space_aware_marginal_b239g1.py"
       ],
       "test_paths": [
@@ -226,6 +229,7 @@
         "tests/test_b228d5_joint_gap_campaign.py",
         "tests/test_b228d5_space_reinvestment.py",
         "tests/test_b228h_complete_search.py",
+        "tests/test_portfolio_quality_v311.py",
         "tests/test_space_aware_marginal_b239g1.py"
       ],
       "depends_on": [
@@ -235,7 +239,8 @@
       "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Focused regression coverage only; native fitting acceptance and full conceptual redundancy coverage pending."
+        "Focused redundancy coverage; full conceptual redundancy acceptance pending.",
+        "Frozen App 163 excluded-project candidates passed independent native fitting and read-only Phase 8; integrated campaign adoption and subsequent joint reinvestment remain unverified."
       ]
     }
   ]
