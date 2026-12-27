@@ -2015,25 +2015,58 @@ def _normal_generation_is_approvable(generation: dict[str, Any]) -> bool:
     )
 
 
-def _normal_generation_matches_context(
-    *, execution: dict[str, Any], generation: dict[str, Any]
-) -> bool:
-    state = _normal_lifecycle_state(generation)
-    provenance = state.get("provenance") or {}
-    return bool(
-        provenance.get("execution_fingerprint")
-        == execution.get("execution_fingerprint")
-        and provenance.get("confirmation_fingerprint")
-        == execution.get("confirmation_fingerprint")
-        and provenance.get("phase9e_decision_fingerprint")
-        == execution.get("phase9e_decision_fingerprint")
-        and provenance.get("exact_jd_identity_fingerprint")
-        == execution.get("exact_jd_identity_fingerprint")
-        and provenance.get("evidence_snapshot_fingerprint")
-        == execution.get("evidence_snapshot_fingerprint")
-        and provenance.get("section_scope_fingerprint")
-        == execution.get("section_scope_fingerprint")
-    )
+NORMAL_CONTEXT_FIELDS = (
+    "execution_fingerprint", "confirmation_fingerprint", "phase9e_decision_fingerprint",
+    "exact_jd_identity_fingerprint", "evidence_snapshot_fingerprint", "section_scope_fingerprint",
+)
+
+
+def normal_generation_context_report(*, execution, generation):
+    provenance = _normal_lifecycle_state(generation or {}).get("provenance") or {}
+    execution = execution or {}
+    fields = [{"field": key, "current": execution.get(key), "generation": provenance.get(key),
+               "matches": bool(execution.get(key)) and execution.get(key) == provenance.get(key)}
+              for key in NORMAL_CONTEXT_FIELDS]
+    return {"compatible": all(row["matches"] for row in fields), "fields": fields}
+
+
+def _normal_generation_matches_context(*, execution, generation):
+    return normal_generation_context_report(execution=execution, generation=generation)["compatible"]
+
+
+def normal_fit_preflight(*, execution, generation):
+    report = normal_generation_context_report(execution=execution, generation=generation)
+    reasons = [row["field"] for row in report["fields"] if not row["matches"]]
+    if not generation:
+        reasons.append("No selected generation")
+    elif not _normal_generation_is_complete(generation):
+        reasons.append("Projects and Skills generation incomplete")
+    elif not generation.get("projects") or not generation.get("skills"):
+        reasons.append("Projects or Skills output missing")
+    return {**report, "ready": not reasons, "reasons": reasons}
+
+
+def require_current_normal_execution(execution):
+    """Reject publication from an execution superseded while native work ran."""
+    current = get_phase9f_tailoring_execution(int(execution["application_id"]))
+    if not current or current.get("execution_fingerprint") != execution.get("execution_fingerprint"):
+        raise Phase9FFExecutionError(
+            "The confirmed execution changed while fitting. The historical draft remains preserved; load the current context.",
+            code="normal_fit_execution_changed", stage="normal_fit",
+        )
+
+
+def read_normal_generation_for_inspection(application_id, generation_id):
+    from database import tailoring_generation_control as control
+    con = _connect_read_only()
+    if con is None:
+        return None
+    try:
+        rows = con.execute(control._JOIN_SQL + " WHERE versions.application_id=? AND versions.generation_id=?",
+                           (int(application_id), str(generation_id))).fetchall()
+        return control._generation_from_row(rows[0]) if len(rows) == 1 else None
+    finally:
+        con.close()
 
 
 def _find_normal_generation(
@@ -5083,6 +5116,7 @@ def _run_phase9f_normal_fit(
         lifecycle["content_identity"] = content_identity
     target_settings["phase9f_f_normal_lifecycle"] = lifecycle
     fit_control.check()
+    require_current_normal_execution(execution)
     saved = _save_normal_generation(
         application_id=application_id,
         generation_id=str(target["generation_id"]),
@@ -5193,6 +5227,7 @@ def run_phase9f_normal_fit(
         return result
 
     selected_id = _clean(generation.get("generation_id"))
+    require_current_normal_execution(result["execution"])
     try:
         phase8 = run_or_reuse_phase9f_normal_generation_phase8(
             application_id=int(application_id),
@@ -5252,6 +5287,7 @@ def run_phase9f_normal_fit(
         except Exception:
             # A diagnostic event cannot invalidate the successfully persisted fit.
             pass
+    require_current_normal_execution(result["execution"])
     return result
 
 
@@ -6255,6 +6291,7 @@ def run_or_reuse_phase9f_normal_generation_phase8(
                 base_sha256=(execution.get("source_artifact") or {}).get("sha256"),
                 base_docx=(selected_source or {}).get("artifact_bytes"),
             )
+        require_current_normal_execution(execution)
         latest = save_tailoring_verification(
             application_id=int(application_id),
             generation_id=str(generation_id),
@@ -6317,6 +6354,7 @@ def run_or_reuse_phase9f_normal_generation_phase8(
         event_type = "normal_phase8_preapproval_completed"
         cache_status = "normal_phase8_preapproval_completed"
 
+    require_current_normal_execution(execution)
     updated = _update_execution(
         execution_id=execution["execution_id"],
         status=status,

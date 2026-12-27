@@ -244,3 +244,54 @@ metadata):
 | `diagnostics/runners/run_targeted_regression.py --changed-file tailoring/phase9f_bullet_redundancy.py --changed-file tailoring/phase9f_prefit_dedupe_v39.py --changed-file tests/test_b250c6_achievement_regressions.py --changed-file tests/test_phase9f_prefit_dedupe_v39.py --dry-run` | After mapping, 17 modules selected, `r3e-ci-registry-after.log` |
 | Same selection without `--dry-run`, with `--timeout 900 --json` | 17 modules passed, exit 0, `r3e-ci-targeted-execution.json` |
 | `diagnostics/registry/validate_registry.py` and `diagnostics/guards/architecture_guards.py --strict --json` | Registry valid and 8 guards passed, `r3e-ci-guards.json` |
+
+## B2.55.0h — normal-generation semantic recovery
+
+**Status:** Implemented, with lifecycle acceptance provisional until the complete
+browser and native verification record is recorded.
+
+The original App 163 fixture (generation `a57a00fbd7894de5b3cde02183275500`,
+execution `3ee1b25acfaa4b0d50425275ea874b8c`) was inspected read-only and
+reproduced through actual Streamlit and Playwright on a clone. Five identity
+fields differed while the frozen evidence snapshot agreed. The stored
+historical Phase 9E decision contains 10 canonical requirements and the current
+decision contains 32. The registered v1.0.3 to v1.0.4 extraction transition
+reproduces those rows against the unchanged raw JD, so the 22 added IDs do not
+prove the employer changed the posting. Both bindings identify the same
+immutable Base bytes and frozen profile. Evidence item 6 entered the selected
+Phase 9A set, but both confirmed Full executions permit the same complete
+21-row frozen evidence pool.
+
+App 163's historical generation stage hashes no longer describe its saved
+post-fit caller payload. The independently matching historical fitting-input
+snapshot authenticates that payload. Rebuilding the candidate source pool and
+joining it through the existing mutually unique project-title authority
+established 12 generated project achievements and 20 Skills with zero claim
+review risks under the permitted current evidence. An initial source check
+missed two exact Library bullets because the current candidate structure stores
+Base and Library bullets separately while the lineage reader expects evidence
+records. The correction exposes actual source records only after resolving
+project ownership. Missing fitted files remain a separate condition requiring
+fresh native fit and document verification.
+
+The explicit recovery action revalidates the current D/Phase 9E/source context,
+rechecks compatibility under a write transaction, inserts a deterministic new
+normal generation and lineage event atomically, and leaves all historical
+rows and receipts intact. The fresh draft has no fit or Phase 8 receipt. A
+matching snapshot hash alone does not authorize recovery. Real changed-Base
+fixture coverage blocks reuse, and normal fit publication checks the current
+execution before returning or starting automatic Phase 8.
+
+Prevention rule: compare authenticated underlying inputs, distinguish
+policy-dependent selection from permitted evidence, and use original stage or
+fitter-input content fingerprints plus current claim grounding. Treat missing
+historical requirements and missing output files as unknown or unavailable.
+Exercise explicit recovery, reload, and fresh fit through real Streamlit.
+
+Recorded initial live evidence: `.validation-work/h2b-original-browser`
+(original blocked state), `.validation-work/h2b-recovery-browser-retry`
+(compatible inspection and source/draft audit), and
+`.validation-work/h2b-incompatible-browser` (synthetic changed Base rejection).
+The first recovery attempt was blocked by Playwright's checkbox pointer hit
+area, not by a production recovery decision. The harness uses the existing
+keyboard-focus/Space interaction for the explicit confirmation retry.

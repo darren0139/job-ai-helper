@@ -135,9 +135,10 @@ def read_fitted_projects(fit,data):
     return out,digest
 
 
-def audit_projects(*, base, frozen, live, fitted, metadata=None):
+def audit_projects(*, base, frozen, live, fitted, generated=None, metadata=None):
     """Inventory every occurrence; mutually unique identity only; no cross-project joins."""
     cohorts={k:_records(v,k) for k,v in [('base',base),('frozen_library',frozen),('fitted',fitted)]}
+    if generated is not None: cohorts['generated_draft']=_records(generated,'generated_draft')
     if live is not None: cohorts['live_library']=_records(live,'live_library')
     total=sum(len(row['bullets']) for rows in cohorts.values() for row in rows)
     if total>MAX_BULLETS: raise ValueError('Audit exceeds bullet safety bound; no partial audit reported')
@@ -175,6 +176,8 @@ def audit_projects(*, base, frozen, live, fitted, metadata=None):
             hint=relation(a['text'],b['text'])
             if hint:
                 scope=('printed_pair' if a['origin']==b['origin']=='fitted' else
+                       'generated_draft_pair' if a['origin']==b['origin']=='generated_draft' else
+                       'generated_draft_reference' if 'generated_draft' in {a['origin'],b['origin']} else
                        'within_source_lane' if a['origin']==b['origin'] else
                        'fitted_source_reference' if 'fitted' in {a['origin'],b['origin']} else
                        'cross_library_snapshot' if {a['origin'],b['origin']}=={'frozen_library','live_library'} else

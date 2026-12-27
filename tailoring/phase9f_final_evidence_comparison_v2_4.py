@@ -36,8 +36,10 @@ def _docx_path(fit: dict[str, Any], root: Path, application_id: int) -> tuple[Pa
         return None, "Saved fitted DOCX is outside the expected generated-output directory."
     if path.suffix.casefold() != ".docx" or not path.name.casefold().startswith(f"app_{int(application_id)}_"):
         return None, "Saved fitted DOCX filename does not match this Application Session."
-    if not path.is_file() or path.stat().st_size > 12 * 1024 * 1024:
-        return None, "Fitted DOCX is absent or exceeds the audit size limit."
+    if not path.is_file():
+        return None, "Fitted DOCX is absent from this workspace."
+    if path.stat().st_size > 12 * 1024 * 1024:
+        return None, "Fitted DOCX exceeds the audit size limit."
     return path, ""
 
 

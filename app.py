@@ -4118,6 +4118,9 @@ elif page == "Application Sessions":
                         current_application_id,
                         preview_generation,
                     )
+                elif phase9f_f_normal_lifecycle and not selected_generation_id:
+                    from tailoring.phase9f_generation_recovery_ui import render_unloaded_recovery
+                    render_unloaded_recovery(st,int(current_application_id),phase9f_f_execution)
 
             from tailoring.phase9f_working_settings_v312b214 import (
                 settings_widget as _b214_settings_widget, persist_working as _b214_persist,
@@ -8344,6 +8347,26 @@ elif page == "Application Sessions":
                         ("Adaptive projects selection invalid", not adaptive_project_selection_valid),
                     ) if blocked
                 ]
+                # Passive preflight: never prepare, migrate or rebind a historical generation here.
+                if phase9f_f_active and phase9f_f_normal_lifecycle:
+                    from database.phase9f_tailoring_execution_manager import (
+                        normal_fit_preflight, read_normal_generation_for_inspection,
+                    )
+                    try:
+                        selected_id = str(st.session_state.get(tailored_generation_id_key) or "")
+                        selected = read_normal_generation_for_inspection(current_application_id, selected_id)
+                        preflight = normal_fit_preflight(execution=phase9f_f_execution, generation=selected)
+                        recovery_lineage=((selected or {}).get("generation_settings") or {}).get("generation_recovery")
+                        if preflight["ready"] and isinstance(recovery_lineage,dict):
+                            st.caption("Authenticated recovery from historical generation " + str(recovery_lineage.get("historical_generation_id") or "")[:12] + ". Current draft " + selected_id[:12] + ".")
+                        if not preflight["ready"]:
+                            v312b12_fit_blockers.append("Generation context: " + "; ".join(preflight["reasons"]))
+                            st.warning("Selected generation cannot be fitted in the current context. Inspect compatibility and recover an authenticated draft, or explicitly generate Projects and Skills after reviewing the current scope. Historical drafts are preserved.")
+                            if selected_id:
+                                from tailoring.phase9f_generation_recovery_ui import render_recovery
+                                render_recovery(st, int(current_application_id), selected_id)
+                    except Exception as exc:
+                        v312b12_fit_blockers.append("Generation preflight unavailable: " + type(exc).__name__)
                 if v312b12_fit_blockers:
                     st.caption("Generate & Fit unavailable: " + "; ".join(v312b12_fit_blockers))
                 v312b12_previous = st.session_state.get(v312b12_fit_trace_key)
@@ -8380,7 +8403,8 @@ elif page == "Application Sessions":
                     width="stretch",
                     key=f"generate_docx_{current_application_id}",
                     disabled=(
-                        not phase9e_ready
+                        bool(v312b12_fit_blockers)
+                        or not phase9e_ready
                         or workspace_edit_required
                         or update_scope_dirty
                         or phase9f_f_blocked
@@ -8915,7 +8939,7 @@ elif page == "Application Sessions":
                 from tailoring.canonical_evidence_library_ui_b235 import render_active_fit_promotion
                 render_active_fit_promotion(st, application_id=int(current_application_id), fit_result=fit_result)
                 from tailoring.evidence_redundancy_audit_ui_b239a import render_redundancy_audit
-                render_redundancy_audit(st, application_id=int(current_application_id), fit_result=fit_result, repo_root=Path.cwd())
+                render_redundancy_audit(st, application_id=int(current_application_id), fit_result=fit_result, repo_root=Path.cwd(), generation_id=st.session_state.get(tailored_generation_id_key))
             # V3.9: report PRE-FIT duplicate removals against the ACTUAL saved DOCX.
             from tailoring.phase9f_prefit_dedupe_v39 import render_v39_dedupe_receipt
             render_v39_dedupe_receipt(

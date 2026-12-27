@@ -144,6 +144,22 @@ Existing production validation tools (outside diagnostics):
   prove automatic verification.
 - Streamlit AppTest: exercise actual caller, widget state, handler and reload;
   use existing integration fixtures rather than inventing parallel state.
+- `diagnostics/inspectors/application_lifecycle_inspector.py --db-path <clone-db>
+  --workspace-root <clone-root> --app-id <id> --generation-id <id>` reads the
+  persisted lifecycle and semantic recovery report without mutating the clone.
+  Explicit recovery additionally resolves the current exact source and scope.
+- `tools/b2550h_browser_acceptance.py --database <disposable-db> --output
+  <new-directory-under-.validation-work> --browser <chromium-executable>
+  --app-id 163 --scenario original-stale` runs the real app in a fresh clone.
+  `--scenario recovery --fit` reviews and recovers the compatible draft, then
+  exercises native fitting, and `recover-only` repeats the recovery portion
+  after an independently recorded audit. An explicit `--workspace` accepts a
+  previously prepared disposable clone for retries. The `incompatible-fixture`
+  subcommand constructs a zero-paid synthetic changed-Base fixture, whose
+  browser scenario is `--scenario incompatible`.
+  The server asserts effective database and output paths, blocks external
+  connections and artifact reads, and reports missing or unbound artifacts.
+  Reports, screenshots and traces stay in the explicit disposable output.
 
 Read `docs/ENGINEERING_FAILURES_AND_LESSONS.md` for defect-specific prevention.
 Private replay artifacts, logs and backup folders must not be committed.

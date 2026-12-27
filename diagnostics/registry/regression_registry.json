@@ -148,7 +148,11 @@
       "defect_ids": [
         "B2.54f",
         "B2.54f-CANONICAL-SCOPE-POLICY-MIGRATION",
-        "B2.29e-STALE-REUSE-RECOVERY-ROUTING"
+        "B2.29e-STALE-REUSE-RECOVERY-ROUTING",
+        "B2.55.0h-2a",
+        "B2.55.0h-2b",
+        "B2.55.0h-3",
+        "B2.55.0h-3b"
       ],
       "description": "Provisional application lifecycle and policy migration protection: historical applications with unchanged raw JD text but changed canonical requirement scope remain recoverable through source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility.",
       "source_paths": [
@@ -161,11 +165,29 @@
         "database/phase9f_tailoring_execution_manager.py",
         "tailoring/phase9f_jd_intake.py",
         "analysis_stability/jd_section_inference.py",
-        "tailoring/phase9f_starting_source_ranking.py"
+        "tailoring/phase9f_starting_source_ranking.py",
+        "app.py",
+        "tailoring/evidence_redundancy_audit_ui_b239a.py",
+        "tailoring/phase9f_final_evidence_comparison_v2_4.py",
+        "diagnostics/inspectors/application_lifecycle_inspector.py",
+        "diagnostics/inspectors/live_lifecycle_b2550h2a.py",
+        "database/phase9f_session_revision.py",
+        "tailoring/phase9f_generation_recovery.py",
+        "tailoring/phase9f_generation_recovery_ui.py",
+        "tailoring/evidence_redundancy_audit_b239a.py",
+        "tools/b2550h_browser_acceptance.py",
+        "tools/b2550h_browser_result.py"
       ],
       "test_paths": [
         "tests/test_b229e_same_base_reconfirmation.py",
-        "tests/test_v312b215c_policy_transition.py"
+        "tests/test_v312b215c_policy_transition.py",
+        "tests/test_b2550h_lifecycle_preflight.py",
+        "tests/test_b2550h2a_live_lifecycle.py",
+        "tests/test_b2550h_generation_recovery.py",
+        "tests/test_b2550h_workspace_integrity.py",
+        "tests/test_b21d_integrated_lifecycle_regression.py",
+        "tests/test_evidence_redundancy_audit_b239a.py",
+        "tests/test_b2550h_browser_result.py"
       ],
       "depends_on": [
         "REG-SNAPSHOT-005",
@@ -178,7 +200,11 @@
       "known_limitations": [
         "Provisional registration only: the B2.55.0h Application Lifecycle and Policy Migration Regression Harness is not implemented. Existing focused tests cover transition classification and selected same-Base reconfirmation paths, not the complete lifecycle matrix.",
         "Production coverage is incomplete: historical applications, unchanged raw JD with changed canonical scope, source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility lack an integrated executable regression harness.",
-        "No production database, browser/native fitting campaign, or manual acceptance has validated this lifecycle area. The correlated B2.54f canonical-scope migration correction is uncommitted in the worktree at review HEAD f41cfca; CI and acceptance remain pending."
+        "No production database, browser/native fitting campaign, or manual acceptance has validated this lifecycle area. The correlated B2.54f canonical-scope migration correction is uncommitted in the worktree at review HEAD f41cfca; CI and acceptance remain pending.",
+        "B2.55.0h-1 adds passive preflight and partial source audit; authenticated recovery and integrated browser acceptance remain pending.",
+        "H-2a provides read-only persisted identity comparison and artifact inventory. H-2b compares authenticated frozen decisions, registered migrations, permitted evidence and generated payloads before explicit recovery. New recovery drafts require fresh fitting and verification.",
+        "Mandatory live browser, native and stale publication acceptance remain provisional pending recorded scenario outcomes.",
+        "H-3b v2 distinguishes authenticated publication from review-only receipts using production validity checks and matching rejection events; live acceptance and PDF hash authority remain to be verified."
       ]
     },
     {
