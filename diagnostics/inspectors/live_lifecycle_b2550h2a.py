@@ -23,6 +23,7 @@ def compare(a, b):
 def artifact(value, root):
     if not value:
         return {'state': 'not_recorded'}
+    root = Path(root).resolve()
     path = Path(value)
     path = (path if path.is_absolute() else root / path).resolve()
     result = {'path': str(path), 'authentication': 'not_performed'}

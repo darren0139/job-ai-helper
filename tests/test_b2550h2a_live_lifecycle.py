@@ -34,3 +34,12 @@ class LiveInspectorTests(unittest.TestCase):
             self.assertEqual(artifact('x',root)['state'],'present')
             self.assertEqual(artifact('../x',root)['state'],'outside_workspace')
             self.assertEqual(compare(None,None)['state'],'unknown')
+
+    def test_artifact_normalizes_workspace_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d).resolve()
+            (root/'child').mkdir()
+            (root/'x').write_bytes(b'abc')
+            alias=root/'child'/'..'
+            self.assertEqual(artifact('x',alias)['state'],'present')
+            self.assertEqual(artifact('../x',alias)['state'],'outside_workspace')
