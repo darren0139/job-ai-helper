@@ -45,12 +45,32 @@ def _json_bytes(value):
 def _encode_queue(payload):
     """Intern identical JSON containers, retaining every field and list order.
 
-    Candidate builders already share large read-only metadata. Use identity
-    memoization for those objects, and value interning for equivalent copies.
-    A reference is a one-element list; actual lists are stored in the node table.
+    Identity memoization handles existing sharing. Intern independently copied
+    containers using their ordered, exact scalar encodings and child node IDs.
+    Repeated scalar encodings are cached locally and container wire is emitted
+    once at the end. The encoder never aliases or modifies input containers.
     """
     nodes, sizes, memo, active, interned = [], [], {}, set(), {}
+    scalar_encodings = {}
+    scalar_cache_bytes = 0
     references = 0
+
+    def scalar_wire(value):
+        nonlocal scalar_cache_bytes
+        # A typed key distinguishes bool/int/float and signed zero. Use JSON
+        # itself as the equality authority, including nonfinite rejection.
+        value_type = type(value)
+        if value_type not in (str, int, float, bool, type(None)):
+            return _json_bytes(value)
+        key = (value_type, value.hex() if value_type is float else value)
+        wire = scalar_encodings.get(key)
+        if wire is None:
+            wire = _json_bytes(value)
+            # Performance cache only; uncached values still encode exactly.
+            if len(scalar_encodings) < 65536 and scalar_cache_bytes + len(wire) <= 8 * 1024 * 1024:
+                scalar_encodings[key] = wire
+                scalar_cache_bytes += len(wire)
+        return wire
 
     def visit(value, depth=0):
         nonlocal references
@@ -59,18 +79,20 @@ def _encode_queue(payload):
         if not isinstance(value, (dict, list, tuple)):
             if value is not None and type(value) not in (str, int, float, bool):
                 raise TypeError("unsupported_queue_value")
-            return value, len(_json_bytes(value))
+            wire = scalar_wire(value)
+            return value, len(wire), wire
         ident = id(value)
         if ident in active:
             raise ValueError("cyclic_queue")
         if ident in memo:
             index = memo[ident]
             references += 1
-            return [index], sizes[index]
+            return [index], sizes[index], index
         active.add(ident)
         expanded = 2
         if isinstance(value, dict):
             entries = []
+            identity = []
             keys = set()
             for key, child in value.items():
                 if not isinstance(key, str):
@@ -80,35 +102,40 @@ def _encode_queue(payload):
                 if key in keys:
                     raise ValueError("duplicate_queue_key")
                 keys.add(key)
-                token, size = visit(child, depth + 1)
+                token, size, child_identity = visit(child, depth + 1)
+                key_wire = scalar_wire(key)
                 entries.append([key, token])
-                expanded += len(_json_bytes(key)) + size + 2
+                identity.append((key_wire, child_identity))
+                expanded += len(key_wire) + size + 2
             node = ["dict", entries]
+            node_identity = ("dict", tuple(identity))
         else:
             entries = []
+            identity = []
             for child in value:
-                token, size = visit(child, depth + 1)
+                token, size, child_identity = visit(child, depth + 1)
                 entries.append(token)
+                identity.append(child_identity)
                 expanded += size + 1
             node = ["list", entries]
+            node_identity = ("list", tuple(identity))
         active.remove(ident)
         if expanded > MAX_EXPANDED_QUEUE_BYTES:
             raise ValueError("queue_expansion_limit")
-        wire = _json_bytes(node)
-        index = interned.get(wire)
+        index = interned.get(node_identity)
         if index is None:
             if len(nodes) >= MAX_SHARED_NODES:
                 raise ValueError("queue_node_limit")
             index = len(nodes)
-            interned[wire] = index
+            interned[node_identity] = index
             nodes.append(node)
             sizes.append(expanded)
         else:
             references += 1
         memo[ident] = index
-        return [index], expanded
+        return [index], expanded, index
 
-    token, expanded = visit(payload)
+    token, expanded, _ = visit(payload)
     wire = _json_bytes({"checkpoint_codec": QUEUE_CODEC, "nodes": nodes, "root": token})
     return wire, {"queue_nodes": len(nodes), "queue_shared_references": references,
                   "queue_expanded_bytes_estimate": expanded, "queue_encoded_bytes": len(wire)}

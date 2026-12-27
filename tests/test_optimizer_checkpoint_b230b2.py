@@ -57,6 +57,67 @@ class SharedCheckpointTests(unittest.TestCase):
         self.assertGreater(stats["queue_shared_references"], 0)
         self.assertIs(type(result["pending"][0]["a"][-1]), float)
 
+    def test_shared_and_independent_metadata_keep_exact_v1_wire_and_isolation(self):
+        values = [True, 1, 1.0, -0.0, 0.0, "中文\n\"C#\""]
+        row = {"z": 1, "a": values}
+        shared = {"pending": [row, row], "best": None}
+        independent = {"pending": [copy.deepcopy(row), copy.deepcopy(row)], "best": None}
+        expected = {"checkpoint_codec": QUEUE_CODEC, "nodes": [
+            ["list", values], ["dict", [["z", 1], ["a", [0]]]],
+            ["list", [[1], [1]]], ["dict", [["pending", [2]], ["best", None]]],
+        ], "root": [3]}
+        expected_wire = json.dumps(expected, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        raw, _ = _encode_queue(independent)
+        self.assertEqual(raw, expected_wire)
+        self.assertEqual(_encode_queue(shared)[0], expected_wire)
+        independent["pending"][0]["a"][0] = False
+        self.assertIs(independent["pending"][1]["a"][0], True)
+        self.assertNotEqual(_encode_queue(independent)[0], raw)
+        decoded = _decode_queue(json.loads(raw))
+        # The existing v1 decoder shares equal nodes. Only an isolated copy
+        # of a selected candidate may be handed to a mutating producer.
+        selected = copy.deepcopy(decoded["pending"][0])
+        selected["a"][0] = False
+        self.assertIs(decoded["pending"][1]["a"][0], True)
+        self.assertEqual(_encode_queue(decoded)[0], raw)
+        self.cache.save("search", decoded)
+        loaded = self.cache.load()["search"]
+        loaded["pending"][0]["a"][0] = False
+        self.assertEqual(_encode_queue(self.cache.load()["search"])[0], raw)
+
+    def test_ordered_keys_and_exact_scalar_values_are_not_collapsed(self):
+        queue = {"pending": [{"a": True, "b": 1}, {"b": 1, "a": True},
+                             {"a": 1, "b": True}, {"a": -0.0}, {"a": 0.0},
+                             {1: "normalized"}, {"1": "normalized"}]}
+        raw, _ = _encode_queue(queue)
+        self.assertEqual(json.dumps(_decode_queue(json.loads(raw)), ensure_ascii=False),
+                         json.dumps(queue, ensure_ascii=False))
+        with self.assertRaisesRegex(ValueError, "duplicate_queue_key"):
+            _encode_queue({"pending": [{1: "one", "1": "two"}]})
+
+    def test_independent_metadata_reuses_exact_scalar_encodings(self):
+        from tailoring import optimizer_search_checkpoint as checkpoint
+
+        row = {"ranking": [{"requirement_id": "r1", "text": "Evidence"}],
+               "payload": [False, 1, 1.0, -0.0, 0.0]}
+        with patch.object(checkpoint, "_json_bytes", wraps=checkpoint._json_bytes) as encode:
+            shared, _ = _encode_queue({"pending": [row] * 50})
+            shared_calls = encode.call_count
+            encode.reset_mock()
+            copied, _ = _encode_queue({"pending": [copy.deepcopy(row) for _ in range(50)]})
+            self.assertEqual(encode.call_count, shared_calls)
+        self.assertEqual(shared, copied)
+
+    def test_expired_checkpoint_does_not_reuse_pending_or_rejections(self):
+        from tailoring.optimizer_search_checkpoint import MAX_AGE
+        import time
+
+        self.cache.save("search", {"pending": [{"signature": "old"}]})
+        self.cache.save("rejected", {"conclusive": True, "reason": "native_overflow"})
+        with closing(sqlite3.connect(self.cache.path)) as con, con:
+            con.execute("UPDATE optimizer_search_checkpoints SET touched=?", (time.time() - MAX_AGE - 1,))
+        self.assertEqual(self.cache.load(), {})
+
     def test_legacy_plain_json_remains_readable(self):
         self.cache.save("search", {"pending": []})
         old = {"pending": [{"signature": "old"}], "best": None}
