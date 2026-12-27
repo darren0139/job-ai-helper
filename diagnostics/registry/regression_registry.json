@@ -217,12 +217,17 @@
       "protection_id": "REG-B2A-007",
       "defect_ids": [
         "B2.54e-R3e-B2a",
-        "B3.2a/b"
+        "B3.2a/b",
+        "B3.3a-SEARCH-OVERHEAD",
+        "B3.4c-1a",
+        "B3.4c-1b"
       ],
       "description": "Directional restoration, collective redundancy screening and bounded native competition for excluded complementary portfolios.",
       "source_paths": [
         "tailoring/phase9f_bullet_redundancy.py",
         "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/optimizer_search_checkpoint.py",
+        "tailoring/b228_live_joint.py",
         "tailoring/b228h_candidate_search.py",
         "tailoring/portfolio_quality_v311.py",
         "tailoring/stable_tailoring_ranking.py",
@@ -235,6 +240,9 @@
         "tests/test_b228d5_joint_gap_campaign.py",
         "tests/test_b228d5_space_reinvestment.py",
         "tests/test_b228h_complete_search.py",
+        "tests/test_optimizer_checkpoint_b230b2.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b34c1b_restoration_skip_receipts.py",
         "tests/test_portfolio_quality_v311.py",
         "tests/test_space_aware_marginal_b239g1.py"
       ],

@@ -119,6 +119,12 @@ class CompletePoolTests(unittest.TestCase):
                             for c in candidates))
         self.assertNotIn(signature(self.projects, self.fit["tailored_skills_used"], "stacked"), keys)
         self.assertGreaterEqual(diagnostics["cheap_evaluation_count"], len(candidates))
+        timing = diagnostics["search_timing"]
+        self.assertGreater(timing["candidate_trial_calls"], 0)
+        self.assertGreater(timing["candidate_order_calls"], 0)
+        self.assertGreater(timing["evidence_screening_seconds"], 0)
+        self.assertGreater(timing["candidate_construction_seconds"], 0)
+        self.assertGreater(timing["trial_signature_seconds"], 0)
         self.assertEqual(self.fit, before)
 
     def test_layout_signal_defers_oversized_moves_without_excluding_sources(self):
@@ -323,6 +329,11 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
             interrupted = self.run_review(propose, maximum=1, checkpoint=checkpoint)
         self.assertEqual(interrupted["checkpoint_errors"], 0)
         self.assertEqual(interrupted["probes"][0]["error_type"], "TimeoutError")
+        self.assertGreater(interrupted["checkpoint_timing"]["queue_save_attempts"], 0)
+        self.assertGreater(interrupted["checkpoint_timing"]["queue_encoded_bytes_total"], 0)
+        self.assertGreaterEqual(interrupted["candidate_evaluation_seconds"], 0)
+        self.assertGreater(interrupted["candidate_selection_seconds"], 0)
+        self.assertGreaterEqual(interrupted["unattributed_seconds"], 0)
         self.assertFalse(checkpoint.load()["first"]["conclusive"])
 
         def must_use_queue(*_):
@@ -330,6 +341,10 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
 
         resumed = self.run_review(must_use_queue, maximum=1, checkpoint=checkpoint)
         self.assertTrue(resumed["checkpoint_restored"])
+        self.assertLess(resumed["checkpoint_timing"]["queue_save_attempts"],
+                        resumed["checkpoint_storage"]["queue_save_attempts"])
+        self.assertGreater(resumed["checkpoint_timing"]["load_seconds"], 0)
+        self.assertGreater(resumed["probes"][0]["processing_timing"]["verification_seconds"], 0)
         self.assertEqual(self.requests, ["combined"])
         self.assertEqual(resumed["best_feasible"]["signature"], "winner")
         self.assertIn("first", [item["signature"] for item in checkpoint.load()["search"]["pending"]])

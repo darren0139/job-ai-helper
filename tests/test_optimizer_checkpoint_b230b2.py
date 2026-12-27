@@ -37,6 +37,15 @@ class SharedCheckpointTests(unittest.TestCase):
         self.assertLess(self.cache.diagnostics()["queue_encoded_bytes"], 2 * 1024 * 1024)
         self.assertEqual(self.cache.diagnostics()["successful_queue_saves"], 1)
         self.assertEqual(self.cache.diagnostics()["successful_outcome_saves"], 1)
+        telemetry = self.cache.diagnostics()
+        self.assertEqual(telemetry["queue_save_attempts"], 1)
+        self.assertEqual(telemetry["outcome_save_attempts"], 1)
+        self.assertEqual(telemetry["queue_encoded_bytes_total"], telemetry["queue_encoded_bytes"])
+        self.assertEqual(telemetry["queue_compressed_bytes_total"], telemetry["queue_last_compressed_bytes"])
+        self.assertEqual(telemetry["queue_expanded_bytes_total"], telemetry["queue_expanded_bytes_estimate"])
+        self.assertGreater(telemetry["queue_encode_seconds"], 0)
+        self.assertGreaterEqual(telemetry["queue_save_seconds"], telemetry["queue_encode_seconds"])
+        self.assertGreater(other.diagnostics()["load_seconds"], 0)
         self.assertEqual(SearchCheckpoint(self.cache.path, "another").load(), {})
 
     def test_equal_copies_and_unicode_order_preserved(self):
@@ -63,6 +72,8 @@ class SharedCheckpointTests(unittest.TestCase):
             self.cache.save("search", {"pending": ["large" * 100]})
         self.assertEqual(self.cache.load()["search"], old)
         self.assertEqual(self.cache.diagnostics()["error_reasons"], {"save_queue:uncompressed_limit": 1})
+        self.assertEqual(self.cache.diagnostics()["queue_save_attempts"], 2)
+        self.assertEqual(self.cache.diagnostics()["successful_queue_saves"], 1)
 
     def test_malformed_forward_reference_fails_open(self):
         self.cache.save("search", {"pending": []})

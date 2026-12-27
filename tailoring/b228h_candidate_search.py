@@ -5,6 +5,7 @@ from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import combinations, product
 import json
+from time import perf_counter
 
 from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _remap, _skill_lines
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
@@ -242,12 +243,26 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
     from tailoring.b228h_evidence_pool import screen_pool
 
     from tailoring.phase9f_scoring_policy_registry_v312b2190 import NATIVE_POLICY_ACTIVE
+    metadata_started = perf_counter()
     if NATIVE_POLICY_ACTIVE and not settings.get("lock_projects") and settings.get("adaptive_projects_mode") != "manual":
         from tailoring.technical_metadata_refresh_p3c2c2 import refresh_projects
         # Only the search view is changed. The incumbent receipt and exact
         # fitting snapshot retain their original bytes and identity.
         fit = {**fit, "tailored_projects_used": refresh_projects(fit["tailored_projects_used"], normal)}
+    metadata_seconds = perf_counter() - metadata_started
+    screen_started = perf_counter()
     admission, ranking = screen_pool(pool, fit, normal, base, source_projects, settings, control=control)
+    build_started = perf_counter()
+    timing = {"initial_metadata_seconds": metadata_seconds,
+              "evidence_screening_seconds": build_started - screen_started,
+              "candidate_trial_calls": 0, "trial_metadata_seconds": 0.0,
+              "trial_geometry_seconds": 0.0, "trial_signature_seconds": 0.0,
+              "candidate_order_calls": 0,
+              "candidate_order_seconds": 0.0}
+
+    def finish(moves, diagnostic):
+        diagnostic["search_timing"] = {**timing, "candidate_construction_seconds": perf_counter() - build_started}
+        return moves, diagnostic
     check()
     projects, skills = fit["tailored_projects_used"], fit["tailored_skills_used"]
     rows = projects["recommended_projects"]
@@ -257,23 +272,31 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
             or (skills.get("adaptive_fit_selection") or {}).get("mode") == "manual"):
         admission.update(constructed_candidate_count=0, cheap_evaluation_count=0,
                          shortlisted_candidate_count=0, candidate_families={}, reason="locked_or_manual")
-        return [], admission
+        return finish([], admission)
     header = fit.get("project_header_layout_used") or "stacked"
     initial_key = signature(projects, skills, header)
     initial_cost = _geometry_cost(projects, skills, header)
     def trial(family, p=projects, s=skills, h=header, hits=(), *, edit_count=0, **details):
         check()
+        timing["candidate_trial_calls"] += 1
+        step_started = perf_counter()
         if NATIVE_POLICY_ACTIVE and p is not projects:
             p = refresh_projects(p, normal)
+        timing["trial_metadata_seconds"] += perf_counter() - step_started
+        step_started = perf_counter()
         cost = _geometry_cost(p, s, h) - initial_cost
+        timing["trial_geometry_seconds"] += perf_counter() - step_started
+        step_started = perf_counter()
+        candidate_signature = signature(p, s, h)
+        timing["trial_signature_seconds"] += perf_counter() - step_started
         return {
             "strategy": family, "projects": p, "skills": s, "header_layout": h,
             "gap_hits": list(hits), "layout_line_estimate_delta": cost,
-            "signature": signature(p, s, h), "edit_count": edit_count, **details,
+            "signature": candidate_signature, "edit_count": edit_count, **details,
         }
 
     if settings.get("final_density_restoration") is True:
-        return _restore_density(fit, admission, ranking, normal, settings, trial)
+        return finish(*_restore_density(fit, admission, ranking, normal, settings, trial))
 
     minimum_skills = int(settings.get("minimum_total_skills") or 0)
     max_bullets = int(settings.get("max_bullets_per_project") or 30)
@@ -319,14 +342,18 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
     from tailoring.project_narrative_b239b import quality_priority, overlap_regression
 
     def order(candidate):
+        step_started = perf_counter()
         cost = candidate["layout_line_estimate_delta"]
         hits = _hits_key(candidate["gap_hits"])
         # Exact Base recovery remains first. Reserve early attention for
         # source-grounded redundancy consolidation ahead of speculative gains.
         priority = quality_priority(projects, candidate) if full_pool and settings.get("allow_bullet_fusion") is True else ()
-        return (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
+        result = (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
                 max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
+        timing["candidate_order_calls"] += 1
+        timing["candidate_order_seconds"] += perf_counter() - step_started
+        return result
 
     from resume_builder.pdf_layout_geometry import estimate_skill_line_cost
 
@@ -957,5 +984,5 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                      b239b_narrative_deferred=sum(bool(c.get("b239b_method")) for c in deferred),
                      b236a_narrative_shortlisted=sum(c.get("narrative_method") == "consolidate_lead_details" for c in useful),
                      candidate_space="complete_individual_pool_with_bounded_combinations")
-    return useful, admission
+    return finish(useful, admission)
 

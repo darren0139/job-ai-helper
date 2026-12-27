@@ -345,7 +345,13 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         receipt.update(screening_mode="complete", elapsed_limit_seconds=elapsed_limit,
                        cheap_evaluation_count=0, constructed_candidate_count=0, actual_renders=0,
                        native_verifications=0, candidate_cache_hits=0, render_cache_hits=0,
-                       render_cache_measurement_available=True)
+                       render_cache_measurement_available=True,
+                       screening_seconds=0.0, render_seconds=0.0, verification_seconds=0.0,
+                       incumbent_verification_seconds=0.0, incumbent_ranking_seconds=0.0,
+                       candidate_selection_seconds=0.0,
+                       overlap_screen_seconds=0.0,
+                       candidate_evaluation_seconds=0.0, queue_maintenance_seconds=0.0,
+                       checkpoint_payload_seconds=0.0, construction_timing={})
     control = FitExecutionControl(
         deadline=started + elapsed_limit if complete else None,
         cancel_requested=settings.get("cancel_requested"),
@@ -470,6 +476,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             if isinstance(breakdown, dict) and breakdown.get('weighted_score') is not None:
                 rank += (float(breakdown['weighted_score']),)
         return (*rank, density_skill_quality) if final_density else rank
+    incumbent_started = perf_counter()
     try:
         basev,bases,baseb,basehash=bound(incumbent_fit)
         control.check()
@@ -481,6 +488,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         receipt['stop_reason'] = 'verification_or_artifact_integrity_failure' if complete else 'incumbent_gate:'+str(exc)
         receipt["incumbent_gate_detail"] = str(exc)
         return receipt
+    finally:
+        if complete:
+            receipt["incumbent_verification_seconds"] = perf_counter() - incumbent_started
+    incumbent_rank_started = perf_counter()
     current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs, incumbent_fit)
     receipt['incumbent_rank']=best_rank
     density_credits = {}
@@ -493,8 +504,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     receipt['incumbent_docx_sha256']=basehash
     receipt['normal_fit_vs_selected_base'] = compare_phase8_to_base(basev)
     receipt['incumbent_search_eligible'] = True
+    if complete:
+        receipt["incumbent_ranking_seconds"] = perf_counter() - incumbent_rank_started
     pending_complete = {}
     checkpoint = settings.get("joint_checkpoint") if complete else None
+    checkpoint_before = checkpoint.diagnostics() if checkpoint is not None else {}
     saved_search = {}
     conclusive = {}
     try:
@@ -507,6 +521,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         from tailoring.optimizer_search_checkpoint import CONCLUSIVE_REJECTIONS
 
         stored = checkpoint.load()
+        queue_started = perf_counter()
         saved_search = stored.get("search") or {}
         # A malformed or partially written queue is a cache miss, never a search result.
         def valid_move(item):
@@ -534,20 +549,23 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             if isinstance(item, dict) and isinstance(item.get("signature"), str) and item["signature"] not in conclusive
         }
         pending_complete = {**revisit, **pending_complete}
+        receipt["queue_maintenance_seconds"] += perf_counter() - queue_started
         receipt.update(
             checkpoint_restored=bool(stored), persisted_candidates_reused=len(conclusive),
             overflow_candidates_avoided=sum(item.get("reason") == "native_overflow" for item in conclusive.values()),
-            screening_seconds=0.0, render_seconds=0.0, verification_seconds=0.0,
         )
     checkpoint_best = saved_search.get("best")
     checkpoint_frontier = saved_search.get("frontier")
 
     def save_search():
         if checkpoint is not None:
-            checkpoint.save("search", {
+            payload_started = perf_counter()
+            payload = {
                 "pending": list({**pending_complete, **retryable}.values()), "best": checkpoint_best,
                 "frontier": checkpoint_frontier, "stop_reason": receipt.get("stop_reason"),
-            })
+            }
+            receipt["checkpoint_payload_seconds"] += perf_counter() - payload_started
+            checkpoint.save("search", payload)
     last_frontier = current if saved_search.get("pending") or (
         saved_search.get("stop_reason") in {"candidate_space_exhausted", "no_promising_candidates"}
     ) else None
@@ -580,9 +598,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 except FitInterrupted as exc:
                     receipt["stop_reason"] = exc.reason
                     break
-                last_frontier = current
-                if checkpoint is not None:
+                finally:
                     receipt["screening_seconds"] += perf_counter() - screening_started
+                last_frontier = current
+                for key, value in diagnostic.get("search_timing", {}).items():
+                    receipt["construction_timing"][key] = receipt["construction_timing"].get(key, 0) + value
                 receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
                 receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
                 receipt.setdefault("initial_pool", diagnostic)
@@ -593,6 +613,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     ).get("final_document_sha256")
                 # Reuse exact verdicts. Proposals from an older slate cannot
                 # be applied as edits to a newly verified frontier.
+                queue_started = perf_counter()
                 unseen = {}
                 for candidate in proposals:
                     key = candidate["signature"]
@@ -601,16 +622,20 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     else:
                         unseen[key] = candidate
                 pending_complete = unseen
+                receipt["queue_maintenance_seconds"] += perf_counter() - queue_started
                 save_search()
             try:
                 control.check()
             except FitInterrupted as exc:
                 receipt["stop_reason"] = exc.reason
                 break
+            selection_started = perf_counter()
             if automatic_consolidation:
+                overlap_started = perf_counter()
                 stale = [key for key,c in pending_complete.items() if not c.get('gap_hits') and overlap_regression(current['tailored_projects_used'],c['projects'])]
                 for key in stale: pending_complete.pop(key)
                 receipt['b239b1_stale_overlap_candidates_skipped'] = receipt.get('b239b1_stale_overlap_candidates_skipped',0)+len(stale)
+                receipt["overlap_screen_seconds"] += perf_counter() - overlap_started
             pending = list(pending_complete.values())
             from tailoring.candidate_quality_b241b_b239g import pick_wave
             wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"],
@@ -635,6 +660,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         reserved.append(candidate)
                 wave = (reserved + [move for move in wave if move not in reserved])[:size]
                 receipt["candidate_selection_policy"] = "b250ef1-additive-restoration-lanes"
+            receipt["candidate_selection_seconds"] += perf_counter() - selection_started
             callback = settings.get("joint_search_progress")
             if callback and diagnostic:
                 callback(f'Joint optimization: screened {diagnostic["counts"]["skills"]["total"]} skills and '
@@ -662,6 +688,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             except FitInterrupted as exc:
                 receipt["stop_reason"] = exc.reason
                 break
+            probe_started = perf_counter()
+            probe_render_seconds = probe_verification_seconds = 0.0
             seen.add(c['signature']);p={k:v for k,v in c.items() if k not in ('projects','skills')};receipt['probes'].append(p)
             if complete:
                 pending_complete.pop(c["signature"])
@@ -680,8 +708,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     if f.get("fit_status") == "verification_failed":
                         raise ValueError("renderer_timeout" if f.get("libreoffice_timeout_count") else "renderer_failure")
                 finally:
-                    if checkpoint is not None:
-                        receipt["render_seconds"] += perf_counter() - render_started
+                    probe_render_seconds = perf_counter() - render_started
+                    if complete:
+                        receipt["render_seconds"] += probe_render_seconds
                 if complete:
                     for target, metric in (("actual_renders", "candidate_states_rendered"),
                                            ("render_cache_hits", "render_cache_hits")):
@@ -697,8 +726,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 try:
                     v,s,b,digest=bound(f)
                 finally:
-                    if checkpoint is not None:
-                        receipt["verification_seconds"] += perf_counter() - verification_started
+                    probe_verification_seconds = perf_counter() - verification_started
+                    if complete:
+                        receipt["verification_seconds"] += probe_verification_seconds
                 if complete and any(v.get(key) != basev.get(key) for key in ("application_id", "generation_id")):
                     raise ValueError("live_phase8_document_identity_failed")
                 if _project_signature(f.get('tailored_projects_used') or {})!=_project_signature(c['projects']) or _skill_lines(f.get('tailored_skills_used') or {})!=_skill_lines(c['skills']):raise ValueError('requested_candidate_not_exactly_retained')
@@ -933,6 +963,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             finally:
                 if complete:
                     p["elapsed_seconds"] = round(perf_counter() - started, 3)
+                    evaluation_seconds = max(0.0, perf_counter() - probe_started - probe_render_seconds - probe_verification_seconds)
+                    receipt["candidate_evaluation_seconds"] += evaluation_seconds
+                    p["processing_timing"] = {"render_seconds": probe_render_seconds,
+                                              "verification_seconds": probe_verification_seconds,
+                                              "evaluation_seconds": evaluation_seconds}
                 if checkpoint is not None:
                     conclusive_result = p.get("status") != "interrupted" and (
                         (p.get("reason") == "native_overflow" and type(p.get("pages")) is int and p["pages"] > 1)
@@ -990,9 +1025,22 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         save_search()
         receipt["checkpoint_errors"] = checkpoint.errors
         receipt["checkpoint_storage"] = checkpoint.diagnostics()
+        receipt["checkpoint_timing"] = {
+            key: value - checkpoint_before.get(key, 0)
+            for key, value in receipt["checkpoint_storage"].items()
+            if key == "load_seconds" or key.endswith(("_save_attempts", "_bytes_total"))
+            or (key.endswith("_seconds") and "_max_" not in key)
+        }
     receipt['elapsed_seconds']=round(perf_counter()-started,3)
     receipt['render_requests_used']=len(receipt['probes'])
     if complete:
+        storage = receipt.get("checkpoint_timing") or {}
+        receipt["unattributed_seconds"] = max(0.0, receipt['elapsed_seconds'] - sum(
+            receipt[key] for key in ("screening_seconds", "render_seconds", "verification_seconds",
+                                     "incumbent_verification_seconds", "incumbent_ranking_seconds", "candidate_selection_seconds",
+                                     "candidate_evaluation_seconds", "queue_maintenance_seconds",
+                                     "checkpoint_payload_seconds")) - sum(storage.get(key, 0.0) for key in
+                                     ("load_seconds", "queue_save_seconds", "outcome_save_seconds")))
         receipt["challenger_native_verifications"] = max(0, receipt["native_verifications"] - 1)
         receipt["verified_feasible_candidates"] = sum(p["status"] == "verified_feasible" for p in receipt["probes"])
         receipt["distinct_rendered_candidate_count"] = len(evaluated)

@@ -175,7 +175,14 @@ class SearchCheckpoint:
         self.stats = {"codec": QUEUE_CODEC, "context_fingerprint": self.identity,
                       "successful_queue_saves": 0,
                       "successful_outcome_saves": 0, "loaded_rows": 0,
-                      "error_reasons": {}, "max_queue_encoded_bytes": 0}
+                      "error_reasons": {}, "max_queue_encoded_bytes": 0,
+                      "load_seconds": 0.0,
+                      **{f"{kind}_{metric}": 0 for kind in ("queue", "outcome")
+                         for metric in ("save_attempts", "save_seconds", "encode_seconds",
+                                        "compression_seconds", "persistence_seconds",
+                                        "max_save_seconds", "last_compressed_bytes",
+                                        "encoded_bytes_total", "compressed_bytes_total",
+                                        "expanded_bytes_total")}}
 
     def record_error(self, operation, reason):
         self.errors += 1
@@ -212,6 +219,7 @@ class SearchCheckpoint:
         """)
 
     def load(self):
+        started = time.perf_counter()
         try:
             with closing(self._connect()) as connection, connection:
                 self._schema(connection)
@@ -242,25 +250,40 @@ class SearchCheckpoint:
         except (OSError, sqlite3.Error, ValueError, TypeError, zlib.error, RecursionError, OverflowError) as exc:
             self._exception("load", exc)
             return {}
+        finally:
+            self.stats["load_seconds"] += time.perf_counter() - started
 
     def save(self, item, payload):
+        kind = "queue" if item == "search" else "outcome"
+        started = time.perf_counter()
+        self.stats[f"{kind}_save_attempts"] += 1
         try:
             if not isinstance(item, str) or not isinstance(payload, dict):
                 raise ValueError("Malformed checkpoint payload")
+            encode_started = time.perf_counter()
             if item == "search":
                 raw, metrics = _encode_queue(payload)
                 self.stats.update(metrics)
                 self.stats["max_queue_encoded_bytes"] = max(self.stats["max_queue_encoded_bytes"], len(raw))
                 self.stats["queue_pending_count"] = len(payload.get("pending", []))
+                self.stats["queue_expanded_bytes_total"] += metrics["queue_expanded_bytes_estimate"]
             else:
                 raw = _json_bytes(payload)
+                self.stats["outcome_expanded_bytes_total"] += len(raw)
+            self.stats[f"{kind}_encode_seconds"] += time.perf_counter() - encode_started
+            self.stats[f"{kind}_encoded_bytes_total"] += len(raw)
             if len(raw) > MAX_UNCOMPRESSED:
                 self.record_error("save_queue" if item == "search" else "save_outcome", "uncompressed_limit")
                 return
+            compress_started = time.perf_counter()
             data = zlib.compress(raw, 1)
+            self.stats[f"{kind}_compression_seconds"] += time.perf_counter() - compress_started
+            self.stats[f"{kind}_last_compressed_bytes"] = len(data)
+            self.stats[f"{kind}_compressed_bytes_total"] += len(data)
             if len(data) > MAX_PAYLOAD:
                 self.record_error("save_queue" if item == "search" else "save_outcome", "compressed_limit")
                 return
+            persistence_started = time.perf_counter()
             with closing(self._connect()) as connection, connection:
                 self._schema(connection)
                 connection.execute("""
@@ -281,9 +304,14 @@ class SearchCheckpoint:
                             GROUP BY context ORDER BY MAX(touched) DESC LIMIT -1 OFFSET ?
                         )
                     """, (MAX_CONTEXTS,))
+            self.stats[f"{kind}_persistence_seconds"] += time.perf_counter() - persistence_started
             counter = "successful_queue_saves" if item == "search" else "successful_outcome_saves"
             self.stats[counter] += 1
             if item == "search":
                 self.stats["last_saved_queue_pending_count"] = self.stats["queue_pending_count"]
         except (OSError, sqlite3.Error, ValueError, TypeError, zlib.error, RecursionError, OverflowError) as exc:
             self._exception("save_queue" if item == "search" else "save_outcome", exc)
+        finally:
+            elapsed = time.perf_counter() - started
+            self.stats[f"{kind}_save_seconds"] += elapsed
+            self.stats[f"{kind}_max_save_seconds"] = max(self.stats[f"{kind}_max_save_seconds"], elapsed)
