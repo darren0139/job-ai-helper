@@ -48,6 +48,23 @@ class SharedCheckpointTests(unittest.TestCase):
         self.assertGreater(other.diagnostics()["load_seconds"], 0)
         self.assertEqual(SearchCheckpoint(self.cache.path, "another").load(), {})
 
+    def test_individual_save_telemetry_includes_failed_attempts(self):
+        self.cache.save("search", {"pending": []})
+        self.cache.save("candidate", {"conclusive": True})
+        self.cache.save("search", None)
+        report = self.cache.diagnostics()
+        events = report["save_events"]
+        self.assertEqual([(e["kind"], e["successful"]) for e in events],
+                         [("queue", True), ("outcome", True), ("queue", False)])
+        for kind in ("queue", "outcome"):
+            for metric in ("save_seconds", "encode_seconds", "compression_seconds",
+                           "persistence_seconds", "encoded_bytes_total",
+                           "compressed_bytes_total", "expanded_bytes_total"):
+                self.assertAlmostEqual(sum(e[metric] for e in events if e["kind"] == kind),
+                                       report[f"{kind}_{metric}"])
+        events[0]["successful"] = False
+        self.assertTrue(self.cache.diagnostics()["save_events"][0]["successful"])
+
     def test_equal_copies_and_unicode_order_preserved(self):
         row = {"a": ["中文", "C#", None, True, 1, 1.0], "b": {"z": 1, "a": 2}}
         queue = {"pending": [row, copy.deepcopy(row)], "best": None}

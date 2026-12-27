@@ -200,6 +200,7 @@ class SearchCheckpoint:
         self.identity = identity
         self.errors = 0
         self.stats = {"codec": QUEUE_CODEC, "context_fingerprint": self.identity,
+                      "save_events": [],
                       "successful_queue_saves": 0,
                       "successful_outcome_saves": 0, "loaded_rows": 0,
                       "error_reasons": {}, "max_queue_encoded_bytes": 0,
@@ -230,7 +231,8 @@ class SearchCheckpoint:
         self.record_error(operation, reason)
 
     def diagnostics(self):
-        return {**self.stats, "error_reasons": dict(self.stats["error_reasons"])}
+        return {**self.stats, "error_reasons": dict(self.stats["error_reasons"]),
+                "save_events": [dict(event) for event in self.stats["save_events"]]}
 
     def _connect(self):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -284,6 +286,11 @@ class SearchCheckpoint:
         kind = "queue" if item == "search" else "outcome"
         started = time.perf_counter()
         self.stats[f"{kind}_save_attempts"] += 1
+        success_counter = f"successful_{kind}_saves"
+        save_metrics = ("encode_seconds", "compression_seconds", "persistence_seconds",
+                        "encoded_bytes_total", "compressed_bytes_total", "expanded_bytes_total")
+        before = {metric: self.stats[f"{kind}_{metric}"] for metric in save_metrics}
+        successful_before = self.stats[success_counter]
         try:
             if not isinstance(item, str) or not isinstance(payload, dict):
                 raise ValueError("Malformed checkpoint payload")
@@ -342,3 +349,9 @@ class SearchCheckpoint:
             elapsed = time.perf_counter() - started
             self.stats[f"{kind}_save_seconds"] += elapsed
             self.stats[f"{kind}_max_save_seconds"] = max(self.stats[f"{kind}_max_save_seconds"], elapsed)
+            self.stats["save_events"].append({
+                "kind": kind, "save_seconds": elapsed,
+                "successful": self.stats[success_counter] > successful_before,
+                **{metric: self.stats[f"{kind}_{metric}"] - before[metric]
+                   for metric in save_metrics},
+            })
