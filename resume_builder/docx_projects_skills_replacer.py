@@ -2953,6 +2953,13 @@ def replace_projects_section(
             ),
             space_before_pt=project_spacing_pt,
         )
+        # Explicit spacing modes own project separation. Copying the source
+        # heading's before-spacing as well adds a second gap, including before
+        # the first project when the user requested none.
+        if spacing_mode == "blank_line" or (
+            spacing_mode == "paragraph_spacing" and not should_add_spacing_before
+        ):
+            anchor.paragraph_format.space_before = Pt(0)
         if metadata and resolved_layout == "stacked":
             anchor = _add_project_metadata_after(
                 anchor,
@@ -5613,6 +5620,7 @@ def generate_tailored_resume_copy_fit_one_page(
     best_render = fitting_render
     restored_change_count = 0
     permanently_rejected_restorations: set[str] = set()
+    incumbent_layout_rejections: set[str] = set()
     selection = (best_skills or {}).get("adaptive_fit_selection") or {}
     adaptive_restoration = bool(selection.get("rendered_selection_policy_version") and not lock_skills)
     skills_by_key = {
@@ -5743,7 +5751,7 @@ def generate_tailored_resume_copy_fit_one_page(
 
             if (
                 change_key
-                in permanently_rejected_restorations
+                in (permanently_rejected_restorations | incumbent_layout_rejections)
             ):
                 continue
 
@@ -5842,7 +5850,7 @@ def generate_tailored_resume_copy_fit_one_page(
             if horizontal_packing:
                 packs, horizontal_diag = propose_horizontal_packs(
                     restoration_prepared, best_layout, restore_from_pack,
-                    permanently_rejected_restorations,
+                    permanently_rejected_restorations | incumbent_layout_rejections,
                 )
                 restoration_prepared = select_restoration_probes(
                     restoration_prepared, packs, min(restoration_remaining, ROUND_WIDTH),
@@ -5853,7 +5861,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 horizontal_rounds.append(horizontal_diag)
             else:
                 pack = pack_restoration_candidates(restoration_prepared, best_layout, restore_from_pack)
-                packs = [pack] if pack and pack["change_key"] not in permanently_rejected_restorations else []
+                packs = [pack] if pack and pack["change_key"] not in (permanently_rejected_restorations | incumbent_layout_rejections) else []
                 if packs:
                     restoration_prepared[0:0] = packs
                 else:
@@ -5931,9 +5939,7 @@ def generate_tailored_resume_copy_fit_one_page(
                     "Restoring this content caused "
                     "the resume to exceed one page."
                 )
-                permanently_rejected_restorations.add(
-                    change_key
-                )
+                incumbent_layout_rejections.add(change_key)
                 _delete_generated_output(
                     rendered["docx_path"],
                     rendered["pdf_path"],
@@ -5981,9 +5987,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 entry[
                     "density_target_max"
                 ] = density_max_fill
-                permanently_rejected_restorations.add(
-                    change_key
-                )
+                incumbent_layout_rejections.add(change_key)
                 _delete_generated_output(
                     rendered["docx_path"],
                     rendered["pdf_path"],
@@ -6001,7 +6005,7 @@ def generate_tailored_resume_copy_fit_one_page(
                 if not horizontal_verified or not same_vertical_extent:
                     entry["restoration_accepted"] = False
                     entry["rejection_reason"] = "Horizontal pack did not preserve measured native Skills line counts."
-                    permanently_rejected_restorations.add(change_key)
+                    incumbent_layout_rejections.add(change_key)
                     _delete_generated_output(rendered["docx_path"], rendered["pdf_path"])
                     entry["temporary_output_deleted"] = True
                     continue
@@ -6164,6 +6168,9 @@ def generate_tailored_resume_copy_fit_one_page(
         best_render = chosen["rendered"]
         best_layout = chosen["layout"]
         best_marginal_quality = chosen["marginal_quality"]
+        # Layout failures apply only to the incumbent against which they were measured.
+        incumbent_layout_rejections.clear()
+        tried_vertical_lanes.clear()
         for index in sorted(chosen["change_indices"], reverse=True):
             active_changes.pop(index)
         restored_change_count += len(chosen["change_indices"])
@@ -6178,7 +6185,7 @@ def generate_tailored_resume_copy_fit_one_page(
     elif optimization_stats["restoration_candidates_rendered"] >= restoration_budget and any(
         not adaptive_restoration or change.get("section") != "skills"
         or _adaptive_skill_key(change.get("removed_skill")) in (restoration_shortlist | horizontal_extra_keys)
-        for change in active_changes if _change_identity(change) not in permanently_rejected_restorations
+        for change in active_changes if _change_identity(change) not in (permanently_rejected_restorations | incumbent_layout_rejections)
     ):
         restoration_stop_reason = "restoration_budget_reached"
 

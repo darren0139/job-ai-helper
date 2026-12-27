@@ -85,6 +85,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         quality_resume_profile: dict | None = None,
         quality_analysis: dict | None = None,
         one_page_fill: float = 0.84,
+        overflowing_skill_sets: tuple[frozenset[str], ...] = (),
         verify_selected_document=None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
@@ -95,6 +96,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
             source = root / "source.docx"
             Document().save(source)
             candidate_counts: dict[str, int] = {}
+            candidate_skills: dict[str, frozenset[str]] = {}
             sequence = 0
 
             def fake_generate(**kwargs):
@@ -125,6 +127,10 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                     document.add_paragraph("Skills")
                     document.save(output)
                 candidate_counts[output.stem] = count
+                candidate_skills[output.stem] = frozenset(
+                    item for line in (kwargs.get("tailored_skills") or {}).get("skill_lines", [])
+                    for item in line.get("items", [])
+                )
                 return output
 
             def fake_convert(paths, *, deadline=None):
@@ -141,6 +147,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 }
 
             def fake_page_count(pdf_path):
+                if candidate_skills[Path(pdf_path).stem] in overflowing_skill_sets:
+                    return 2
                 count = candidate_counts[Path(pdf_path).stem]
                 if (
                     restoration_friendly
@@ -262,6 +270,29 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(set(retained), {"Python", "Rust", "Kotlin"})
         self.assertEqual(skills["skill_lines"][0]["items"], ["Python"])
         self.assertEqual(result["skill_fit_receipt"]["stop_reason"], "no_eligible_changes")
+
+    def test_native_infeasible_restoration_can_compete_after_incumbent_changes(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        labels = ("Python", "Rust", "Kotlin")
+        ranked = [{"skill": label, "skill_key": label.casefold(), "category": "Programming",
+                   "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4}
+                  for label in labels]
+        skills = {"skill_lines": [{"category": "Programming", "items": ["Python"]}],
+                  "deterministic_skill_ranking": ranked, "skill_priorities": ranked[:1],
+                  "adaptive_fit_selection": {
+                      "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                      "selected_skill_keys": ["python"], "initially_deferred_skill_keys": ["rust", "kotlin"],
+                      "restoration_eligible_skill_keys": [label.casefold() for label in labels]}}
+        result, _ = self._run_fit(projects=_projects(bullet_counts=(1,)),
+                                  page_density_mode="maximize", adaptive_skills=skills,
+                                  overflowing_skill_sets=(frozenset({"Python", "Kotlin"}),))
+        attempts = [row for row in result["attempts"] if
+                    (row.get("change_applied") or {}).get("restored_skill") == "Kotlin"]
+        self.assertEqual([row["restoration_accepted"] for row in attempts], [False, True])
+        self.assertEqual([row["page_count"] for row in attempts], [2, 1])
+        self.assertEqual(result["restored_change_count"], 2)
+        self.assertEqual(set(result["tailored_skills_used"]["skill_lines"][0]["items"]), set(labels))
 
     def test_horizontal_singleton_uses_width_without_worsening_incumbent_density(self):
         from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION

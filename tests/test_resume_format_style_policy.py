@@ -540,6 +540,37 @@ class ResumeFormatStylePolicyTests(unittest.TestCase):
             ["Programming", "Databases & Data", "Tools & Platforms"],
         )
 
+    def test_explicit_project_spacing_does_not_inherit_additional_template_gap(self):
+        from docx import Document
+        from docx.shared import Pt
+        from resume_builder.docx_projects_skills_replacer import replace_projects_section
+
+        projects = {"recommended_projects": [
+            {"title": name, "draft_bullets": [f"Built the {name} application."]}
+            for name in ("Alpha", "Beta")
+        ]}
+        for mode, expected in (("source_template", [6, 6]),
+                               ("paragraph_spacing", [0, 3]),
+                               ("blank_line", [0, 0])):
+            with self.subTest(mode=mode):
+                doc = Document()
+                doc.add_paragraph().add_run("PROJECTS").bold = True
+                title = doc.add_paragraph()
+                title.add_run("Original\tJan 2025 - Feb 2025").bold = True
+                title.paragraph_format.space_before = Pt(6)
+                bullet = doc.add_paragraph("• Built the original application.")
+                bullet.paragraph_format.space_after = Pt(1.5)
+                doc.add_paragraph().add_run("SKILLS").bold = True
+                replace_projects_section(doc, projects, max_projects=2,
+                                         spacing_mode=mode, project_spacing_pt=3,
+                                         after_projects_spacing_pt=0,
+                                         blank_lines_between_projects=0,
+                                         blank_lines_after_projects=0)
+                headings = [p for p in doc.paragraphs if p.text in {"Alpha", "Beta"}]
+                self.assertEqual([p.paragraph_format.space_before.pt for p in headings], expected)
+                first_bullet = next(p for p in doc.paragraphs if "Built the Alpha" in p.text)
+                self.assertAlmostEqual(first_bullet.paragraph_format.space_after.pt, 1.5)
+
     def test_exact_reconstruction_retains_all_four_selected_achievements(self):
         from io import BytesIO
         from docx import Document
