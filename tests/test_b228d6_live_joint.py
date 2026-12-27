@@ -168,3 +168,63 @@ class LiveJoint(unittest.TestCase):
     def test_incumbent_changed_is_not_safe_fallback(self):
         def bad(**kw):Path(self.base['docx_path']).write_bytes(b'changed');raise ValueError('bad renderer')
         with self.assertRaises(RuntimeError):self.run_joint(bad)
+
+    def test_b34c_interrupted_adoption_preserves_exact_winner(self):
+        for reason in ("elapsed_time_budget_exhausted", "cancelled"):
+            with self.subTest(reason=reason):
+                def interrupted(**kwargs):
+                    result = self.campaign(**kwargs)
+                    result["stop_reason"] = reason
+                    return result
+
+                def unexpected(*args, **kwargs):
+                    self.fail("Interrupted campaign must not start restoration")
+
+                fit, receipt = self.run_joint(interrupted, restore_render=unexpected)
+                self.assertTrue(receipt["adopted"])
+                self.assertEqual(fit, self.challenger)
+                for kind in ("docx", "pdf"):
+                    self.assertEqual(receipt["adopted_" + kind + "_sha256"],
+                                     sha256(Path(fit[kind + "_path"]).read_bytes()).hexdigest())
+                self.assertEqual(receipt["campaign"]["stop_reason"], reason)
+
+    def test_b34c_adoption_does_not_inherit_incumbent_diagnostics(self):
+        keys = ("b231a_horizontal_packing", "b254e_marginal_quality_restoration")
+        for key in keys:
+            self.base[key] = {"sentinel": "incumbent"}
+            self.challenger[key] = {"sentinel": "challenger"}
+        fit, receipt = self.run_joint()
+        self.assertTrue(receipt["adopted"])
+        for key in keys:
+            self.assertEqual(fit[key], {"sentinel": "challenger"})
+        for kind in ("docx", "pdf"):
+            self.assertEqual(receipt["adopted_" + kind + "_sha256"],
+                             sha256(Path(fit[kind + "_path"]).read_bytes()).hexdigest())
+        for key in keys:
+            del self.challenger[key]
+        fit, receipt = self.run_joint()
+        self.assertTrue(receipt["adopted"])
+        for key in keys:
+            self.assertNotIn(key, fit)
+
+    def test_b34c_retained_fit_preserves_diagnostics(self):
+        self.base["b231a_horizontal_packing"] = {"sentinel": "incumbent"}
+        self.base["b254e_marginal_quality_restoration"] = {"sentinel": "incumbent"}
+        fit, receipt = self.run_joint(lambda **kwargs: {"status": "hold_incumbent"})
+        self.assertFalse(receipt["adopted"])
+        self.assertEqual(fit, self.base)
+
+    def test_b34c_rejected_restoration_keeps_verified_winner(self):
+        from unittest.mock import patch
+        with patch("tailoring.b228_live_joint.restore_live_joint_winner",
+                   return_value=(deepcopy(self.challenger),
+                                 {"adopted": False, "reason": "no_verified_challenger"})) as restore:
+            fit, receipt = self.run_joint(restore_render=self.render)
+        self.assertEqual(restore.call_count, 1)
+        self.assertEqual(restore.call_args.kwargs["incumbent_fit"], self.challenger)
+        self.assertEqual(fit, self.challenger)
+        self.assertTrue(receipt["adopted"])
+        self.assertFalse(receipt["final_restoration"]["adopted"])
+        for kind in ("docx", "pdf"):
+            self.assertEqual(receipt["adopted_" + kind + "_sha256"],
+                             sha256(Path(fit[kind + "_path"]).read_bytes()).hexdigest())
