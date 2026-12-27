@@ -5,7 +5,7 @@ from tailoring.stable_tailoring_ranking import (
 from tailoring.technology_database_evidence_v312b219b import DB
 from taxonomy_discovery.technology_registry import get_default_registry, normalise
 
-VERSION = "resume-technology-display-v6-four-primary-optional-technical"
+VERSION = "resume-technology-display-v7-shared-technology-source"
 DISPLAY_CATEGORIES = (
     "Programming",
     "Frameworks & Libraries",
@@ -205,7 +205,7 @@ def skill_lines(lines, *, authenticated_tool_keys=None, entries=None):
                 # An unclassified label must not be promoted into Tools &
                 # Platforms by a legacy category label. Keep it under the
                 # optional technical category until its technology identity
-                # is authenticated by the display registry.
+                # is authenticated by the registry or explicit technology provenance.
                 category = ("Tools & Platforms" if key in authenticated_tool_keys else "Technical Skills") \
                     if legacy == "Tools & Platforms" else legacy
             categories[category].append(_display_label(label))
@@ -217,12 +217,8 @@ def _authenticated_tool_keys(rows, entries):
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        sources = {str(value).casefold() for value in row.get("skill_sources", []) or []}
-        provenance = row.get("source_provenance") or []
-        if any(source.endswith(".tool") or source == "resume.tools" for source in sources) or any(
-            isinstance(item, dict) and str(item.get("source_field") or "").casefold() == "tools"
-            for item in provenance
-        ):
+        from tailoring.technology_first_skill_admission import has_explicit_technology_source
+        if has_explicit_technology_source(row):
             authenticated_tools.add(_identity(str(row.get("skill") or ""), entries))
     return authenticated_tools
 

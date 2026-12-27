@@ -97,6 +97,24 @@ def _key(row: dict[str, Any]) -> str:
     )
 
 
+def has_explicit_technology_source(row: dict[str, Any]) -> bool:
+    """Recognize the same explicit technology fields at admission and display."""
+    sources = row.get("skill_sources", row.get("sources", [])) or []
+    provenance = row.get("source_provenance") or row.get("supporting_project_evidence") or []
+    technology_source_fields = {
+        "database", "databases", "framework", "frameworks", "language", "languages",
+        "libraries", "library", "platform", "platforms", "tool", "tools",
+        "technologies", "technology",
+    }
+    return any(
+        str(source).strip().casefold().rsplit(".", 1)[-1] in technology_source_fields
+        for source in sources
+    ) or any(
+        isinstance(item, dict)
+        and str(item.get("source_field") or "").casefold() in technology_source_fields
+        for item in provenance
+    )
+
 def assess_visible_skill_admission(
     row: dict[str, Any],
     *,
@@ -112,19 +130,7 @@ def assess_visible_skill_admission(
     })
     provenance = row.get("source_provenance") or row.get("supporting_project_evidence") or []
     authenticated = bool(sources or provenance or row.get("authenticated_source"))
-    technology_source_fields = {
-        "database", "databases", "framework", "frameworks", "language", "languages",
-        "libraries", "library", "platform", "platforms", "tool", "tools",
-        "technologies", "technology",
-    }
-    explicit_technology_field = any(
-        str(source).casefold().rsplit(".", 1)[-1] in technology_source_fields
-        for source in sources
-    ) or any(
-        isinstance(item, dict)
-        and str(item.get("source_field") or "").casefold() in technology_source_fields
-        for item in provenance
-    )
+    explicit_technology_field = has_explicit_technology_source(row)
     from tailoring.technology_display import intrinsic_category
 
     registered_category = intrinsic_category(skill)
