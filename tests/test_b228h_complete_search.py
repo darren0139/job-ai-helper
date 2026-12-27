@@ -56,6 +56,35 @@ class CompletePoolTests(unittest.TestCase):
         self.assertEqual(migration["sources"], ["library"])
         self.assertTrue(migration["hits"])
 
+    def test_b35c2_screening_keeps_internal_and_stale_rows_out_of_visible_additions(self):
+        self.pool["base_profile"]["skills"]["capabilities"] = ["UI implementation"]
+        self.fit["tailored_skills_used"]["deterministic_skill_ranking"] = [
+            {"skill": "Unverified Framework", "category": "Tools & Platforms", "skill_sources": ["resume.tools"]}
+        ]
+        moves, diagnostic = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base,
+                                             {**self.settings, "adaptive_skills_mode": "full_pool_optimized"})
+        rows = {row["text"]: row for row in diagnostic["skills"]}
+        self.assertEqual(rows["UI implementation"]["admission"], "internal_only")
+        self.assertFalse(rows["UI implementation"]["visible_skill_admission"]["eligible"])
+        self.assertEqual(rows["Unverified Framework"]["admission"], "not_in_authenticated_current_sources")
+        self.assertEqual(rows["PostgreSQL"]["admission"], "eligible")
+        self.assertTrue(rows["Linux CLI"]["visible_skill_admission"]["eligible"])
+        self.assertTrue(any(hit["restores_base"] for hit in rows["Linux CLI"]["hits"]))
+        for move in moves:
+            visible = {label for line in move["skills"]["skill_lines"] for label in line["items"]}
+            self.assertFalse(visible & {"UI implementation", "Unverified Framework"})
+
+    def test_b35c2_manual_and_locked_skills_are_not_rewritten(self):
+        self.fit["tailored_skills_used"]["skill_lines"].append({"category": "Technical Skills", "items": ["UI implementation"]})
+        self.pool["base_profile"]["skills"]["capabilities"] = ["UI implementation"]
+        original = deepcopy(self.fit)
+        for option in ({"lock_skills": True}, {"adaptive_skills_mode": "manual"}):
+            moves, diagnostic = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base,
+                                                 {**self.settings, **option})
+            self.assertEqual(moves, [])
+            self.assertEqual(diagnostic["reason"], "locked_or_manual")
+            self.assertEqual(self.fit, original)
+
     def test_underfilled_portfolio_reserves_admitted_additions_once(self):
         from tailoring.portfolio_quality_v311 import _key
         project = {"title": "Warehouse App", "draft_bullets": ["Ingested historical records from a relational database for reporting."]}
@@ -219,7 +248,7 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.root = Path(work.name)
         self.analysis = {
             "scoring_version": "fixture-native-policy", "deterministic_alignment_score": 50,
-            "canonical_requirements": [{"requirement_id": "database", "importance": "core",
+            "canonical_requirements": [{"requirement_id": "database", "importance": "core", "text": "Database experience",
                                         "match_label": "weak", "evidence_strength": 2}],
         }
         self.projects = {"recommended_projects": [{"title": "Project Alpha", "draft_bullets": ["Original evidence"]}]}
@@ -289,9 +318,86 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                           bonus=self.bonus, settings={"joint_screening_mode": "complete",
                                                      "joint_initial_render_limit": 1,
                                                      "joint_elapsed_limit_seconds": seconds,
-                                                     "joint_source_pool": {"base_sha256": "base"},
+                                                     "joint_source_pool": {"base_sha256": "base",
+                                                         "base_profile": {"skills": {"Tools": ["SQL", "Inkscape", "Git", "Docker"]}},
+                                                         "library": []},
                                                      "joint_checkpoint": checkpoint, **settings},
                           limit=maximum)
+
+    def test_b35c2_exact_review_rejects_unsupported_skill_even_with_forged_receipt(self):
+        from docx import Document
+        from unittest.mock import patch
+
+        candidate = self.proposal("unsupported", "combined")
+        candidate["skills"] = {"skill_lines": [{"category": "Tools", "items": ["SQL", "Unverified Framework"]}],
+                               "deterministic_skill_ranking": [{"skill": "Unverified Framework", "skill_sources": ["resume.tools"]}]}
+        candidate["visible_skill_admission"] = {"eligible": True}
+
+        def render(projects, skills, _):
+            fit = self.make_fit("unsupported", projects, 3)
+            doc = Document()
+            doc.add_paragraph("Tools: SQL, Unverified Framework")
+            doc.save(fit["docx_path"])
+            return {**fit, "tailored_skills_used": skills}
+
+        with patch.object(self, "render", side_effect=render):
+            receipt = self.run_review(lambda *_: [candidate], maximum=1)
+        probe = receipt["probes"][0]
+        self.assertEqual(probe["reason"], "candidate_visible_skill_admission_failed")
+        self.assertIsNone(receipt["best_feasible"])
+        self.assertEqual(probe["b35c2_verified_skill_admission"]["document_sha256"], probe["rendered_docx_sha256"])
+        self.assertEqual(probe["b35c2_verified_skill_admission"]["decisions"][0]["reason"],
+                         "authenticated_source_provenance_missing")
+
+    def test_b35c2_exact_review_rejects_capability_redundant_after_project_change(self):
+        from docx import Document
+        from unittest.mock import patch
+
+        self.analysis["canonical_requirements"][0].update(requirement_id="req-ui", text="UI implementation")
+        candidate = self.proposal("combined-ui", "combined")
+        candidate["skills"] = {"skill_lines": [{"category": "Tools", "items": ["SQL", "UI implementation"]}]}
+        native_verify = self.verify
+
+        def verify(fit):
+            result = native_verify(fit)
+            if fit["tailored_projects_used"] != self.projects:
+                result["after_stable_analysis"]["canonical_requirements"][0]["evidence"] = [
+                    {"section": "projects", "source": "resume_profile.projects.bullets", "text": "combined"}]
+            return result
+
+        def render(projects, skills, _):
+            fit = self.make_fit("combined-ui", projects, 3)
+            doc = Document()
+            doc.add_paragraph("Tools: SQL, UI implementation")
+            doc.save(fit["docx_path"])
+            return {**fit, "tailored_skills_used": skills}
+
+        ranked = [{"skill": "UI implementation", "skill_sources": ["evidence_library.skill"],
+                   "requirement_match_details": [{"requirement_id": "req-ui", "match_label": "direct"}]}]
+        # Isolate the verified boundary from taxonomy ranking: the actual
+        # policy must receive the candidate's evidence, not the old analysis.
+        with patch.object(self, "render", side_effect=render), patch.object(self, "verify", side_effect=verify), \
+                patch("tailoring.b35_joint_skill_admission.rank_authenticated_skills", return_value=ranked) as rank:
+            receipt = self.run_review(lambda *_: [candidate], maximum=1)
+        self.assertEqual(receipt["probes"][0]["reason"], "candidate_visible_skill_admission_failed")
+        self.assertEqual(receipt["probes"][0]["b35c2_verified_skill_admission"]["decisions"][0]["reason"],
+                         "capability_is_internal_without_incremental_jd_coverage")
+        self.assertEqual(rank.call_args.args[1], candidate["projects"])
+        self.assertIsNone(receipt["best_feasible"])
+
+    def test_b35c2_legacy_checkpoint_is_rescreened(self):
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+
+        checkpoint = SearchCheckpoint(self.root / "legacy-admission.db", "same-context")
+        stale = self.proposal("stale", "obsolete edit")
+        checkpoint.save("search", {"pending": [stale], "best": None, "frontier": None})
+        checkpoint.save("fresh", {"conclusive": True})
+        receipt = self.run_review(lambda *_: [self.proposal("fresh", "combined")], maximum=1, checkpoint=checkpoint)
+        self.assertTrue(receipt["b35c2_incompatible_checkpoint_ignored"])
+        self.assertFalse(receipt["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
+        self.assertEqual(receipt["probes"][0]["signature"], "fresh")
+        self.assertIn("visible_admission_search_version", checkpoint.load()["search"])
 
     def test_reserved_portfolio_candidate_precedes_default_wave(self):
         from tailoring.portfolio_quality_v311 import _key

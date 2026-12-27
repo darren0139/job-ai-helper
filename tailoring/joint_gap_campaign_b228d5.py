@@ -323,6 +323,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     started = perf_counter()
     if complete:
         from tailoring.b228h_candidate_search import VERSION as complete_version, propose_complete
+        from tailoring.technology_first_skill_admission import VERSION as admission_policy_version
+        from tailoring.b35_joint_skill_admission import assess_verified_additions
+
+        admission_checkpoint_version = complete_version + ":" + admission_policy_version
 
         limit = max(1, min(int(limit), 200))
         initial = max(1, min(int(settings.get("joint_initial_render_limit", limit)), limit))
@@ -523,6 +527,12 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         stored = checkpoint.load()
         queue_started = perf_counter()
         saved_search = stored.get("search") or {}
+        # Older search queues and verdicts predate visible admission. A render
+        # cache may still be reused, but selection must be screened anew.
+        if (not isinstance(saved_search, dict)
+                or saved_search.get("visible_admission_search_version") != admission_checkpoint_version):
+            receipt["b35c2_incompatible_checkpoint_ignored"] = bool(stored)
+            stored, saved_search = {}, {}
         # A malformed or partially written queue is a cache miss, never a search result.
         def valid_move(item):
             return (isinstance(item, dict) and isinstance(item.get("signature"), str)
@@ -536,6 +546,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         conclusive = {
             key: value for key, value in stored.items()
             if key != "search" and isinstance(value, dict) and value.get("conclusive") is True
+            and value.get("visible_admission_search_version") == admission_checkpoint_version
         }
         pending_complete = {
             candidate["signature"]: candidate for candidate in saved_search.get("pending", [])
@@ -563,6 +574,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             payload = {
                 "pending": list({**pending_complete, **retryable}.values()), "best": checkpoint_best,
                 "frontier": checkpoint_frontier, "stop_reason": receipt.get("stop_reason"),
+                "visible_admission_search_version": admission_checkpoint_version,
             }
             receipt["checkpoint_payload_seconds"] += perf_counter() - payload_started
             checkpoint.save("search", payload)
@@ -733,6 +745,20 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     raise ValueError("live_phase8_document_identity_failed")
                 if _project_signature(f.get('tailored_projects_used') or {})!=_project_signature(c['projects']) or _skill_lines(f.get('tailored_skills_used') or {})!=_skill_lines(c['skills']):raise ValueError('requested_candidate_not_exactly_retained')
                 if f.get('project_header_layout_used')!=c['header_layout']:raise ValueError('requested_header_not_retained')
+                if complete:
+                    control.check()
+                    decisions = assess_verified_additions(
+                        settings["joint_source_pool"], incumbent_fit, f,
+                        v["after_stable_analysis"], settings,
+                    )
+                    control.check()
+                    if decisions:
+                        p["b35c2_verified_skill_admission"] = {
+                            "document_sha256": digest, "decisions": decisions,
+                            "policy_version": admission_policy_version,
+                        }
+                    if any(not decision["eligible"] for decision in decisions):
+                        raise ValueError("candidate_visible_skill_admission_failed")
                 if automatic_consolidation:
                     if (reintroduced_sources(f['tailored_projects_used']) or narrative_reintroduced(f['tailored_projects_used']) or general_reintroduced(f['tailored_projects_used']) or introduced_conflicts(current['tailored_projects_used'], f['tailored_projects_used'])):
                         raise ValueError('consolidated_source_reintroduced')
@@ -971,12 +997,15 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 if checkpoint is not None:
                     conclusive_result = p.get("status") != "interrupted" and (
                         (p.get("reason") == "native_overflow" and type(p.get("pages")) is int and p["pages"] > 1)
+                        or (p.get("reason") == "candidate_visible_skill_admission_failed"
+                            and bool(p.get("b35c2_verified_skill_admission")))
                         or (p.get("reason") in CONCLUSIVE_REJECTIONS - {"native_overflow"}
                             and bool(p.get("normal_fit_comparison")))
                         or (p.get("normal_fit_comparison") or {}).get("status") == "regressed"
                     )
                     if p.get("status") != "interrupted":
-                        checkpoint.save(c["signature"], {**p, "conclusive": conclusive_result})
+                        checkpoint.save(c["signature"], {**p, "conclusive": conclusive_result,
+                            "visible_admission_search_version": admission_checkpoint_version})
                     if not conclusive_result and (
                         p.get("status") in {None, "interrupted"} or
                         (p.get("status") == "held" and not p.get("normal_fit_comparison"))

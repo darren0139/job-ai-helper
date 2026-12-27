@@ -11,7 +11,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v23-underfilled-portfolio"
+VERSION = "b228h-complete-pool-search-v24-visible-skill-admission"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -273,6 +273,26 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         admission.update(constructed_candidate_count=0, cheap_evaluation_count=0,
                          shortlisted_candidate_count=0, candidate_families={}, reason="locked_or_manual")
         return finish([], admission)
+    from tailoring.b35_joint_skill_admission import assess_additions
+    ranked_rows = list(ranking.values())
+    incumbent_lines = tuple(_skill_lines(skills))
+    same_project_admission = {}
+    admission["b35c2_same_project_admission_blocked"] = 0
+
+    def admission_compatible(move):
+        # Unchanged projects may reuse the verified frontier's non-Skills
+        # evidence. Changed projects require their own native analysis.
+        proposed_lines = tuple(_skill_lines(move["skills"]))
+        if proposed_lines == incumbent_lines or move["projects"] != projects:
+            return True
+        if proposed_lines not in same_project_admission:
+            decisions = assess_additions(skills, move["skills"], ranked_rows, normal)
+            same_project_admission[proposed_lines] = all(d["eligible"] for d in decisions)
+        allowed = same_project_admission[proposed_lines]
+        if not allowed:
+            admission["b35c2_same_project_admission_blocked"] += 1
+        return allowed
+
     header = fit.get("project_header_layout_used") or "stacked"
     initial_key = signature(projects, skills, header)
     initial_cost = _geometry_cost(projects, skills, header)
@@ -296,7 +316,11 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         }
 
     if settings.get("final_density_restoration") is True:
-        return finish(*_restore_density(fit, admission, ranking, normal, settings, trial))
+        moves, diagnostic = _restore_density(fit, admission, ranking, normal, settings, trial)
+        moves = [move for move in moves if admission_compatible(move)]
+        diagnostic.update(shortlisted_candidate_count=len(moves),
+                          candidate_families=dict(Counter(move["strategy"] for move in moves)))
+        return finish(moves, diagnostic)
 
     minimum_skills = int(settings.get("minimum_total_skills") or 0)
     max_bullets = int(settings.get("max_bullets_per_project") or 30)
@@ -878,6 +902,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
     admission["b249c_reinsertion"] = {"policy": same_work_policy, "blocked": 0, "strategies": {}}
     for candidate in sorted(raw, key=order):
         check()
+        if not admission_compatible(candidate):
+            continue
         if same_work_introduced(projects, candidate["projects"]):
             same_work_blocks[str(candidate.get("strategy", "unknown"))] += 1
             admission["b249c_reinsertion"]["blocked"] += 1

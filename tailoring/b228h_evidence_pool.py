@@ -13,7 +13,8 @@ from tailoring.document_grounded_analysis import represented_profile
 from tailoring.joint_gap_campaign_b228d5 import HARD, RANK, _gap_hits, _key, _meta
 from tailoring.project_section_tailor import build_project_candidate_pool
 from tailoring.project_title_resolution_v1 import clean, full_title, mutually_resolve_project, parts, title_key
-from tailoring.stable_tailoring_ranking import build_deterministic_skills_result
+from tailoring.b35_joint_skill_admission import rank_authenticated_skills, visible_ranking_keys
+from tailoring.technology_first_skill_admission import assess_visible_skill_admission
 
 
 # Scope persistence to the data-activity matcher on substantial source bullets.
@@ -129,16 +130,8 @@ def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, cont
         rid: {clean(ev.get("text")).casefold() for ev in base_rows[rid].get("evidence", [])}
         for rid in lost
     }
-    skill_result = build_deterministic_skills_result(
-        raw_result={}, resume_profile=pool["base_profile"], evidence_items=pool["library"],
-        stable_analysis=normal, selected_projects_result=projects,
-    )
-    ranked = skill_result["deterministic_skill_ranking"]
-    if full_pool:
-        from tailoring.skill_project_support import reconcile_skill_project_support
-        from tailoring.skill_selection_relevance import recognize_skill_relevance
-
-        ranked = recognize_skill_relevance(reconcile_skill_project_support(skill_result, projects), normal)
+    ranked = rank_authenticated_skills(pool, projects, normal, settings)
+    visible_keys = visible_ranking_keys(skills, ranked)
     # Current native rules own scoped skill matches. Historical lists are audit data.
     ranked_by_key = {_key(row["skill"]): row for row in ranked}
 
@@ -215,14 +208,20 @@ def _screen_pool(pool, fit, normal, base, source_projects, settings, cache, cont
         signals = {hit["requirement_id"]: hit["match_label"] for hit in row.get("requirement_match_details", [])}
         hits = potential(text, signals, experience=False)
         identity = full_pool_skill_identity(text)
+        visible_admission = assess_visible_skill_admission(
+            row, stable_analysis=normal, candidate_rows=ranked,
+            currently_visible_skill_keys=visible_keys,
+        )
         reason = ("user_excluded" if key in exclude_skills else "skills_locked" if skill_lock
                   else "equivalent_alias" if full_pool and identity in seen_identities
-                  else "already_visible" if identity in present_skills else "eligible")
+                  else "already_visible" if identity in present_skills
+                  else "eligible" if visible_admission["eligible"] else "internal_only")
         if reason in {"already_visible", "eligible"}:
             seen_identities.add(identity)
         skill_rows.append({"key": key, "text": text, "category": row["category"],
                            "sources": row["skill_sources"], "selected_project_support": row["selected_project_support"],
                            "previously_shortlisted": key in historical, "hits": hits, "admission": reason,
+                           "visible_skill_admission": visible_admission,
                            "selection_relevance_band": row.get("selection_relevance_band"),
                            "selection_associations": row.get("selection_requirement_associations", []),
                            "relevance_classification": row.get("relevance_classification"),
