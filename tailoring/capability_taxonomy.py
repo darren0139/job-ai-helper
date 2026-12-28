@@ -21,8 +21,11 @@ def _clean(value: Any) -> str:
     return " ".join(str(value or "").replace("\u00a0", " ").split()).strip()
 
 
-def normalise(value: Any) -> str:
-    text = _clean(value).lower()
+# Pure text transforms are independent of taxonomy/registry publication and
+# evidence provenance. Keep them bounded in memory, not in the SQLite hint store.
+@lru_cache(maxsize=8192)
+def _normalise_text(text: str) -> str:
+    text = _clean(text).lower()
     text = text.replace("&", " and ")
     text = text.replace("row-level", "row level")
     text = text.replace("cross-functional", "cross functional")
@@ -30,14 +33,28 @@ def normalise(value: Any) -> str:
     return " ".join(text.split())
 
 
-def _contains(text: str, phrase: str) -> bool:
-    text_key = f" {normalise(text)} "
-    phrase_key = normalise(phrase)
-    if not phrase_key:
+def normalise(value: Any) -> str:
+    # Preserve the original coercion, including falsey/unhashable inputs.
+    text = str(value or "")
+    if len(text) > 4096:
+        return _normalise_text.__wrapped__(text)
+    return _normalise_text(text)
+
+
+@lru_cache(maxsize=16384)
+def _contains_normalised(text: str, phrase: str) -> bool:
+    if not phrase:
         return False
-    if " " in phrase_key or any(ch in phrase_key for ch in "+#./"):
-        return f" {phrase_key} " in text_key
-    return bool(re.search(rf"\b{re.escape(phrase_key)}\b", normalise(text)))
+    if " " in phrase or any(ch in phrase for ch in "+#./"):
+        return f" {phrase} " in f" {text} "
+    return bool(re.search(rf"\b{re.escape(phrase)}\b", text))
+
+
+def _contains(text: str, phrase: str) -> bool:
+    text_key, phrase_key = normalise(text), normalise(phrase)
+    if len(text_key) + len(phrase_key) > 4096:
+        return _contains_normalised.__wrapped__(text_key, phrase_key)
+    return _contains_normalised(text_key, phrase_key)
 
 
 def _contains_any(text: str, phrases: Iterable[str]) -> bool:
@@ -414,9 +431,9 @@ def _taxonomy_at_signature(path, signature) -> CapabilityTaxonomy:
 def _production_taxonomy() -> CapabilityTaxonomy:
     # Publication in another session/process must advance currentness without
     # an arbitrary UI cache purge. Mirror the native registry file identity.
-    path = Path(TAXONOMY_PATH).resolve()
+    path = Path(TAXONOMY_PATH).absolute()
     stat = path.stat()
-    return _taxonomy_at_signature(str(path), (stat.st_mtime_ns, stat.st_size, stat.st_ino))
+    return _taxonomy_at_signature(str(path), (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_dev, stat.st_ino))
 
 
 # Offline review scopes are context-local: never replace the production cache or
@@ -455,12 +472,59 @@ def capability_anchors(
     return anchors
 
 
+# Ranking-local reuse; review scopes retain the original matcher.
+_requirement_classification_cache = ContextVar("requirement_classification_cache", default=None)
+
+
+@contextmanager
+def requirement_classification_scope():
+    token = _requirement_classification_cache.set([None, None, None, {}])
+    try:
+        yield
+    finally:
+        _requirement_classification_cache.reset(token)
+
+
 def classify_requirement_record(
     requirement: dict[str, Any],
     taxonomy: CapabilityTaxonomy | None = None,
 ) -> dict[str, Any] | None:
     """Return the production taxonomy record selected for a requirement."""
-    return classify_requirement_diagnostics(requirement, taxonomy)["capability_record"]
+    state = _requirement_classification_cache.get()
+    if state is None or _review_taxonomy.get() is not None:
+        return classify_requirement_diagnostics(requirement, taxonomy)["capability_record"]
+    from taxonomy_discovery.technology_registry import get_default_registry, _review_registry
+    from taxonomy_discovery.source_authority import default_source_authority_registry_path
+
+    if _review_registry.get() is not None:
+        return classify_requirement_diagnostics(requirement, taxonomy)["capability_record"]
+    current = get_default_taxonomy()
+    if taxonomy is not None and taxonomy is not current:
+        return classify_requirement_diagnostics(requirement, taxonomy)["capability_record"]
+    try:
+        registry = get_default_registry()
+        path = default_source_authority_registry_path()
+        stat = path.stat()
+    except (OSError, ValueError):
+        # Do not impose a new knowledge dependency on legacy non-variant rules.
+        return classify_requirement_diagnostics(requirement, current)["capability_record"]
+    signature = (str(path), stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_ino)
+    if state[0] is not current or state[1] is not registry or state[2] != signature:
+        state[:] = [current, registry, signature, {}]
+    # Full requirement provenance matters for complete-sentence scope.
+    try:
+        key = json.dumps(requirement, ensure_ascii=True, allow_nan=False)
+        if len(key) > 16384 or json.loads(key) != requirement:
+            raise ValueError("noncanonical requirement")
+    except (TypeError, ValueError, RecursionError):
+        return classify_requirement_diagnostics(requirement, current)["capability_record"]
+    records = state[3]
+    if key not in records:
+        record = classify_requirement_diagnostics(requirement, current)["capability_record"]
+        if len(records) >= 512:
+            records.clear()
+        records[key] = record
+    return records[key]
 
 
 def classify_requirement_diagnostics(

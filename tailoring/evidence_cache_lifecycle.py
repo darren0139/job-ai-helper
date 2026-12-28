@@ -23,6 +23,24 @@ DEFAULTS = {
     "optimizer_candidate_keyword_v1": LayerLimits(8 * MIB, 2048, 128 * 1024, 512 * 1024),
 }
 DEFAULT_TOTAL_BYTES = 36 * MIB
+OPTIMIZATION_CAPACITY = {
+    "entries": (512, 128, 2048),
+    "payload_bytes": (MIB, 128 * 1024, 4 * MIB),
+    "registry_labels": (4096, 1024, 8192),
+}
+
+
+def validate_optimization_capacity(values):
+    if type(values) is not dict or values.keys() - OPTIMIZATION_CAPACITY.keys():
+        raise ValueError("Invalid optimization capacity settings")
+    result = {}
+    for name, (default, low, high) in OPTIMIZATION_CAPACITY.items():
+        value = values.get(name, default)
+        if type(value) is not int or not low <= value <= high:
+            raise ValueError(f"Invalid optimization capacity: {name}")
+        result[name] = value
+    return result
+
 META = "evidence_cache_maintenance_v1"
 TOTALS = "evidence_cache_totals_v1"
 ENTRY_METADATA = ("jd_sha256", "base_sha256", "record_id", "label")
@@ -62,7 +80,8 @@ def settings_path(cache_path):
 
 def default_settings():
     return {"total_payload_bytes": DEFAULT_TOTAL_BYTES, "enabled": {}, "persistent_enabled": True,
-            "layers": {name: asdict(limits) for name, limits in DEFAULTS.items()}}
+            "layers": {name: asdict(limits) for name, limits in DEFAULTS.items()},
+            "optimization_capacity": validate_optimization_capacity({})}
 
 
 def validate_settings(settings):
@@ -70,6 +89,7 @@ def validate_settings(settings):
     result = default_settings()
     if type(settings) is not dict or settings.keys() - result.keys():
         raise ValueError("Invalid Evidence Intelligence settings")
+    result["optimization_capacity"] = validate_optimization_capacity(settings.get("optimization_capacity", {}))
     layers = settings.get("layers", {})
     if type(layers) is not dict or layers.keys() - DEFAULTS.keys():
         raise ValueError("Unknown Evidence Intelligence layer")

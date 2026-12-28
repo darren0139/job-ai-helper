@@ -1,6 +1,9 @@
 """Deterministic bounded combination search over the complete eligible pool."""
 from __future__ import annotations
 
+from tailoring.b35_evidence_profile_reuse import evidence_profile_scope
+from tailoring.technology_display import registry_preparation_scope
+
 from collections import Counter, defaultdict
 from hashlib import sha256
 from itertools import combinations, product
@@ -11,7 +14,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v25-relevance-aware-selection"
+VERSION = "b228h-complete-pool-search-v27-prepared-screening"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -233,6 +236,8 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     return list(moves.values()), admission
 
 
+@evidence_profile_scope()
+@registry_preparation_scope()
 def propose_complete(pool, source_projects, fit, normal, base, settings, *, control=None):
     """Build deterministic proposals within the current campaign's execution limits."""
     def check():
@@ -378,6 +383,45 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                 visible_skill_keys=visible))
         return utility_cache[cache_key]
 
+    from tailoring.b35_skill_utility import prepare_slate_priority
+    from tailoring.b35_joint_skill_admission import rank_authenticated_skills
+    from functools import lru_cache
+
+    timing.update(b35_project_context_builds=0, b35_slate_evaluations=0,
+                  b35_slate_cache_hits=0, b35_utility_seconds=0.0)
+
+    @lru_cache(maxsize=32)
+    def project_context(project_key):
+        timing["b35_project_context_builds"] += 1
+        candidate_projects = json.loads(project_key)
+        if candidate_projects == projects:
+            analysis, ranked = normal, ranked_rows
+            priority = prepare_slate_priority(ranked, stable_analysis=analysis)
+            return ranked, priority, priority(visible_ranking_keys(skills, ranked))
+        # Do not carry removed project witnesses into a speculative slate.
+        # New project credit remains the responsibility of native verification.
+        texts = {text for row in candidate_projects.get("recommended_projects", [])
+                 for text in row.get("draft_bullets", [])}
+        analysis = {**normal, "canonical_requirements": [
+            {**req, "evidence": [ev for ev in req.get("evidence", [])
+                if str(ev.get("section") or "").casefold() != "projects"
+                or ev.get("text") in texts]}
+            for req in normal.get("canonical_requirements", [])]}
+        check()
+        ranked = rank_authenticated_skills(pool, candidate_projects, analysis, settings)
+        priority = prepare_slate_priority(ranked, stable_analysis=analysis)
+        return ranked, priority, priority(visible_ranking_keys(skills, ranked))
+
+    @lru_cache(maxsize=512)
+    def slate_delta(project_key, lines):
+        timing["b35_slate_evaluations"] += 1
+        check()
+        ranked, priority, before = project_context(project_key)
+        proposed = {"skill_lines": [{"category": category, "items": items}
+                                    for category, items in lines]}
+        after = priority(visible_ranking_keys(proposed, ranked))
+        return tuple(a - b for a, b in zip(before, after))
+
     def order(candidate):
         step_started = perf_counter()
         cost = candidate["layout_line_estimate_delta"]
@@ -385,7 +429,16 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         # Exact Base recovery remains first. Reserve early attention for
         # source-grounded redundancy consolidation ahead of speculative gains.
         priority = quality_priority(projects, candidate) if full_pool and settings.get("allow_bullet_fusion") is True else ()
-        result = (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], *candidate.get("b35c3b_utility_order", (0, 0, 0, 0)), int(candidate.get("horizontal_fit_hint") != 0),
+        utility_order = (0, 0, 0, 0)
+        lines = tuple(_skill_lines(candidate["skills"]))
+        if full_pool and lines != incumbent_lines:
+            utility_started = perf_counter()
+            hits_before = slate_delta.cache_info().hits
+            utility_order = slate_delta(json.dumps(candidate["projects"], sort_keys=True), lines)
+            timing["b35_slate_cache_hits"] += slate_delta.cache_info().hits - hits_before
+            timing["b35_utility_seconds"] += perf_counter() - utility_started
+            candidate["b35c3b2_slate_order"] = utility_order
+        result = (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], *utility_order, int(candidate.get("horizontal_fit_hint") != 0),
                 max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
         timing["candidate_order_calls"] += 1

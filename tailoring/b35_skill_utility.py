@@ -69,3 +69,48 @@ def selection_priority(utility):
     return (len(utility["incremental_core_requirement_ids"]),
             len(utility["incremental_requirement_ids"]),
             utility["relevance_band"], int(utility["selected_project_support"]))
+
+
+def prepare_slate_priority(rows, *, stable_analysis):
+    """Return a lazy evaluator for one unchanged project/ranking context.
+
+    The caller owns the lifetime; never reuse across changed rows, analysis,
+    or policy snapshots. Each row index retains its own contribution.
+    """
+    contributions = {}
+    def priority(visible_skill_keys):
+        return _slate_priority(rows, stable_analysis, visible_skill_keys, contributions)
+    return priority
+
+
+def slate_priority(rows, *, stable_analysis, visible_skill_keys):
+    return _slate_priority(rows, stable_analysis, visible_skill_keys, {})
+
+
+def _slate_priority(rows, stable_analysis, visible_skill_keys, contributions):
+    """Count distinct requirements once across the visible authenticated slate."""
+    visible = set(visible_skill_keys)
+    core, matched, seen = set(), set(), set()
+    bands = support = 0
+    for index, row in enumerate(rows):
+        key = _key(row)
+        if key not in visible:
+            continue
+        identity = row.get("technology_id") or key
+        if identity in seen:
+            continue
+        # Assess against non-Skills evidence first; union removes overlapping
+        # skill coverage without making two alternatives cancel each other.
+        if index not in contributions:
+            contributions[index] = assess_skill_utility(
+                row, stable_analysis=stable_analysis,
+                candidate_rows=rows, visible_skill_keys=set())
+        utility = contributions[index]
+        if not utility["usable"]:
+            continue
+        seen.add(identity)
+        core.update(utility["incremental_core_requirement_ids"])
+        matched.update(utility["incremental_requirement_ids"])
+        bands += utility["relevance_band"]
+        support += int(utility["selected_project_support"])
+    return len(core), len(matched), bands, support

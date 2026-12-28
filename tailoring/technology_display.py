@@ -1,4 +1,8 @@
 """Display policy for technology identities already supported by résumé sources."""
+from contextlib import contextmanager
+from contextvars import ContextVar
+from taxonomy_discovery.technology_registry import _review_registry
+
 from tailoring.stable_tailoring_ranking import (
     _BACKEND_HINTS, _GAME_ENGINE_HINTS, _PROGRAMMING_LANGUAGE_KEYS, _normalise_skill_key,
 )
@@ -68,13 +72,71 @@ _TECHNICAL_SKILL_KEYS = frozenset({
 })
 
 
-def _registry_entries():
+_prepared_registry = ContextVar("b35_display_registry", default=None)
+_registry_metrics = ContextVar("b35_display_registry_metrics", default=None)
+_MAX_LABELS = 4096
+from tailoring.b35_capacity_settings import capacity_limit, capacity_source
+
+
+@contextmanager
+def registry_preparation_scope():
+    """One private index per synchronous proposal search; never persisted."""
+    token = _prepared_registry.set([None, None])
+    try:
+        yield
+    finally:
+        _prepared_registry.reset(token)
+
+
+@contextmanager
+def registry_preparation_diagnostics():
+    report = {"label_limit": capacity_limit("registry_labels", _MAX_LABELS), "capacity_source": capacity_source(), "requests": 0, "hits": 0,
+              "builds": 0, "review_bypasses": 0, "capacity_bypasses": 0,
+              "publication_changes": 0, "max_labels": 0}
+    token = _registry_metrics.set(report)
+    try:
+        yield report
+    finally:
+        _registry_metrics.reset(token)
+
+
+def _build_registry_entries(registry):
     matches = {}
-    for entry in get_default_registry().entries:
+    for entry in registry.entries:
         for label in [entry["label"], *entry.get("aliases", [])]:
             matches.setdefault(normalise(label), {})[entry["technology_id"]] = entry
     return {label: next(iter(entries.values())) for label, entries in matches.items()
             if len(entries) == 1 and next(iter(entries.values())).get("status") == "approved"}
+
+
+def _registry_entries():
+    registry = get_default_registry()  # retain publication currentness checks
+    state = _prepared_registry.get()
+    report = _registry_metrics.get()
+    if report is not None:
+        report["requests"] += 1
+    review = _review_registry.get() is not None
+    if state is not None and not review and state[0] is registry and state[1] is not None:
+        if report is not None:
+            report["hits"] += 1
+        return state[1]
+    if report is not None:
+        report["builds"] += 1
+        report["review_bypasses"] += int(review)
+    if state is None or review:
+        return _build_registry_entries(registry)
+    if state[0] is not None and state[0] is not registry and report is not None:
+        report["publication_changes"] += 1
+    state[:] = [registry, None]
+    labels = sum(1 + len(entry.get("aliases", [])) for entry in registry.entries)
+    if report is not None:
+        report["max_labels"] = max(report["max_labels"], labels)
+    entries = _build_registry_entries(registry)
+    if labels <= capacity_limit("registry_labels", _MAX_LABELS):
+        state[1] = entries
+    elif report is not None:
+        report["capacity_bypasses"] += 1
+    return entries
 
 
 def display_key(label):

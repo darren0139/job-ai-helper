@@ -205,6 +205,8 @@ class CompletePoolTests(unittest.TestCase):
         exchange = next(move for move in moves if move["strategy"] == "exchange_skill"
                         and move["skill_added"] == "PostgreSQL" and move["skill_removed"] == "Inkscape")
         self.assertLess(tuple(exchange["b35c3b_utility_order"]), (0, 0, 0, 0))
+        self.assertLess(tuple(exchange["b35c3b2_slate_order"]), (0, 0, 0, 0))
+        self.assertGreater(admission["search_timing"]["b35_slate_evaluations"], 0)
 
     def test_final_density_uses_authenticated_inline_skills_and_distinct_achievements(self):
         skills = self.fit["tailored_skills_used"]
@@ -663,6 +665,23 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertEqual(sources["base_profile"]["skills"], {"Tools": ["Linux CLI", "SQL"]})
         with self.assertRaisesRegex(ValueError, "identity_mismatch"):
             build_source_pool(base_path=path, base_sha256="0" * 64, resume_profile={}, evidence_items=[])
+
+    def test_screening_timeout_preserves_opt_in_profile(self):
+        import os
+        from unittest.mock import patch
+        from tailoring.fit_execution_control import FitInterrupted
+
+        def interrupted(*args):
+            raise FitInterrupted("elapsed_time_budget_exhausted")
+
+        with patch.dict(os.environ, {"JOB_AI_B35_SCREENING_PROFILE": "1"}):
+            result = self.run_review(interrupted)
+        self.assertEqual(result["stop_reason"], "elapsed_time_budget_exhausted")
+        self.assertEqual(result["constructed_candidate_count"], 0)
+        self.assertEqual(result["render_requests_used"], 0)
+        attempt = result["b35_screening_profile"]["attempts"][0]
+        self.assertEqual(attempt["outcome"], "FitInterrupted")
+        self.assertTrue(attempt["top_cumulative"])
 
     def test_deadline_reaches_renderer_and_skips_verification_after_expiry(self):
         from unittest.mock import patch

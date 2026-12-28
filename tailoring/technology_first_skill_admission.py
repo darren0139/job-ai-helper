@@ -7,6 +7,7 @@ Skill by default.
 from __future__ import annotations
 
 from typing import Any
+from functools import lru_cache
 
 VERSION = "technology-first-visible-skills-v3-visible-coverage"
 PRIMARY_TECHNOLOGY_CATEGORIES = frozenset({
@@ -91,8 +92,18 @@ def _already_communicated_requirement_ids(
 
 
 def _key(row: dict[str, Any]) -> str:
+    text = str(row.get("skill_key") or row.get("skill") or "")
+    return _cached_key(text) if len(text) <= 256 else _normalise_key_text(text)
+
+
+@lru_cache(maxsize=8192)
+def _cached_key(text: str) -> str:
+    return _normalise_key_text(text)
+
+
+def _normalise_key_text(text: str) -> str:
     return "".join(
-        char.casefold() for char in str(row.get("skill_key") or row.get("skill") or "")
+        char.casefold() for char in text
         if char.isalnum() or char in "+#"
     )
 

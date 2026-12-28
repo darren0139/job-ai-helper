@@ -79,3 +79,45 @@ class SelectionPriorityTests(unittest.TestCase):
             incremental_core_requirement_ids=["r"], incremental_requirement_ids=["r"])),
             selection_priority(base))
         self.assertEqual(selection_priority(dict(base, usable=False)), (0, 0, 0, 0))
+
+
+class SlatePriorityTests(unittest.TestCase):
+    def test_shared_requirement_is_counted_once(self):
+        from tailoring.b35_skill_utility import slate_priority
+        analysis = {"canonical_requirements": [dict(requirement_id="r", importance="core")]}
+        rows = [row("Python"), row("Java")]
+        self.assertEqual(slate_priority(rows, stable_analysis=analysis,
+                         visible_skill_keys={"python", "java"}), (1, 1, 12, 0))
+        analysis["canonical_requirements"][0].update(match_label="direct", evidence=[dict(section="Projects", source="project")])
+        self.assertEqual(slate_priority(rows, stable_analysis=analysis,
+                         visible_skill_keys={"python", "java"}), (0, 0, 12, 0))
+
+    def test_prepared_slates_reuse_contributions_and_preserve_order(self):
+        from unittest.mock import patch
+        from tailoring import b35_skill_utility as utility
+        from itertools import combinations
+        analysis = {"canonical_requirements": [dict(requirement_id="r", importance="core")]}
+        rows = [row("Python"), row("Java"), row("PostgreSQL", technology_id="pg"),
+                row("Postgres", technology_id="pg")]
+        slates = [set(items) for n in range(5) for items in combinations(
+            ["python", "java", "postgresql", "postgres"], n)]
+        expected = [utility.slate_priority(rows, stable_analysis=analysis,
+                    visible_skill_keys=keys) for keys in slates]
+        with patch.object(utility, "assess_skill_utility", wraps=utility.assess_skill_utility) as assess:
+            prepared = utility.prepare_slate_priority(rows, stable_analysis=analysis)
+            self.assertEqual([prepared(keys) for keys in slates], expected)
+            self.assertEqual([prepared(keys) for keys in reversed(slates)], expected[::-1])
+            self.assertEqual(assess.call_count, len(rows))
+        analysis["canonical_requirements"][0].update(match_label="direct", evidence=[dict(section="Projects", source="project")])
+        fresh = utility.prepare_slate_priority(rows, stable_analysis=analysis)
+        self.assertEqual(fresh({"python"}), (0, 0, 6, 0))
+
+    def test_key_cache_preserves_unicode_and_large_input(self):
+        from tailoring.technology_first_skill_admission import _key, _cached_key
+        _cached_key.cache_clear()
+        for text in ("C++", "C#", "Straße", "İ / SQL", "x" * 300):
+            expected = "".join(c.casefold() for c in text if c.isalnum() or c in "+#")
+            self.assertEqual(_key({"skill": text}), expected)
+            self.assertEqual(_key({"skill_key": text}), expected)
+        self.assertEqual(_cached_key.cache_info().currsize, 4)
+        self.assertEqual(_cached_key.cache_info().hits, 4)

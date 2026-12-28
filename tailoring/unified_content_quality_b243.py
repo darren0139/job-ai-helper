@@ -11,8 +11,57 @@ LEAD=re.compile(r"^(?:Built|Developed|Created|Implemented) ((?:a|an|the) full[- 
 MIGRATION_DETAIL=re.compile(r"^(?:Implemented|Developed|Automated|Created|Configured) Alembic migrations\b[^.;]*\b(?:schema changes|schema migration|migrations before startup|automated migrations)\b",re.I)
 DEPLOY_MIGRATION=re.compile(r"^(?:Containerized|Deployed)\b[^.;]*(?:; deployed [^.;]*)?, and Alembic migrations\.$",re.I)
 
+@lru_cache(maxsize=8192)
+def _key_text(text):
+    return re.sub(r"[^a-z0-9+#]+"," ",text.casefold()).strip()
+
+
 def key(text):
-    return re.sub(r"[^a-z0-9+#]+"," ",str(text or "").casefold()).strip()
+    text=str(text or "")
+    return _key_text(text) if len(text)<=4096 else _key_text.__wrapped__(text)
+
+
+def _prepared_requirements(analysis):
+    rows=[]
+    for index,row in enumerate(analysis.get("canonical_requirements",[]) or []):
+        if any(row.get(flag) is False for flag in ("score_eligible","evidence_eligible","tailoring_eligible")):
+            continue
+        rows.append((key(row.get("text") or row.get("atomic_focus")),
+                     frozenset(key(e.get("text")) for e in row.get("evidence",[]) or []
+                               if e.get("section")=="skills"),
+                     str(row.get("requirement_id") or row.get("id") or f"requirement-{index}")))
+    return tuple(rows)
+
+
+class _PreparedRequests:
+    """Audit-local immutable JD projection; no reuse of candidate evidence."""
+    def __init__(self,analysis):
+        self.rows=_prepared_requirements(analysis)
+        self.matches={}
+
+    def coverage(self,term):
+        k=key(term)
+        if k in self.matches:
+            return self.matches[k]
+        pattern=re.compile(r"(?<![a-z0-9+#])"+re.escape(k)+r"(?![a-z0-9+#])") if k else None
+        ids=frozenset(rid for text,evidence,rid in self.rows
+                      if (pattern is not None and pattern.search(text)) or k in evidence)
+        if len(self.matches)<512 and len(k)<=4096:
+            self.matches[k]=ids
+        return ids
+
+    def requested(self,term):
+        return bool(key(term) and self.coverage(term))
+
+
+def _prepare_requests(analysis):
+    rows=analysis.get("canonical_requirements",[])
+    if not isinstance(rows,list) or any(not isinstance(row,dict) or
+            not isinstance(row.get("evidence",[]),list) or
+            any(not isinstance(e,dict) for e in row.get("evidence",[])) for row in rows):
+        return None
+    return _PreparedRequests(analysis)
+
 
 def requested(term,analysis):
     k=key(term)
@@ -25,6 +74,7 @@ def requested(term,analysis):
             return True
     return False
 
+
 def real_skill_match(row):
     # New rankings retain the actual pre-fallback relevance. Older saved
     # rankings use 1/2/3 for support-only fallback, so conservatively
@@ -36,9 +86,10 @@ def real_skill_match(row):
                 or row.get("requirement_match_details") or row.get("required_match")
                 or row.get("preferred_match") or raw>0)
 
-def _visible_skill_coverage_ids(visible, ranked, analysis):
+def _visible_skill_coverage_ids(visible, ranked, analysis, *, prepared=None):
     """Return distinct JD requirements covered, never declarations per item."""
     from tailoring.technology_display import display_key
+    prepared = prepared if prepared is not None else _prepare_requests(analysis)
     covered = set()
     for term in visible.values():
         row = ranked.get(display_key(term)) or {}
@@ -65,6 +116,10 @@ def _visible_skill_coverage_ids(visible, ranked, analysis):
         )
         if ids:
             covered.update(ids)
+            continue
+        if prepared is not None:
+            if prepared.requested(term) or real_skill_match(row):
+                covered.update(prepared.coverage(term))
             continue
         if not (requested(term, analysis) or real_skill_match(row)):
             continue
@@ -97,8 +152,9 @@ def visible_skill_requirement_ids(skills, analysis):
 def header_keys(projects):
     return {key(t) for p in projects.get("recommended_projects",[]) for t in (p.get("resume_header_tools") or p.get("header_tools") or []) if isinstance(t,str)}
 
-def redundant_skill(term, projects, analysis, rank=None):
-    return key(term) in header_keys(projects) and not requested(term,analysis) and not real_skill_match(rank or {})
+def redundant_skill(term, projects, analysis, rank=None, *, prepared=None, headers=None):
+    headers = header_keys(projects) if headers is None else headers
+    return key(term) in headers and not (prepared.requested(term) if prepared is not None else requested(term,analysis)) and not real_skill_match(rank or {})
 
 
 def _experience_bullets(resume_profile):
@@ -118,7 +174,7 @@ def _experience_bullets(resume_profile):
     return result
 
 
-def marginally_redundant_capability(term, projects, analysis, rank=None, *, resume_profile=None):
+def marginally_redundant_capability(term, projects, analysis, rank=None, *, resume_profile=None, prepared=None):
     """Lower only generic capability value already shown by stronger claims.
 
     Registry-backed concrete technologies keep their positive repetition value.
@@ -129,7 +185,7 @@ def marginally_redundant_capability(term, projects, analysis, rank=None, *, resu
     from taxonomy_discovery.technology_registry import get_default_registry, normalise
 
     row=rank or {}
-    if requested(term,analysis) or real_skill_match(row) or row.get("technology_id"):
+    if (prepared.requested(term) if prepared is not None else requested(term,analysis)) or real_skill_match(row) or row.get("technology_id"):
         return False
     # Specific domain mechanisms can be repeated usefully between a project
     # and Skills (for example Row-Level Security). Diminish broad capability
@@ -226,12 +282,14 @@ def audit(projects,skills,analysis,*,resume_profile=None):
 
     ranked={display_key(r.get("skill")):r for r in skills.get("deterministic_skill_ranking",[]) if isinstance(r,dict)}
     visible={key(t):t for g in skills.get("skill_lines",[]) for t in g.get("items",[]) if isinstance(t,str)}
-    good=len(_visible_skill_coverage_ids(visible, ranked, analysis))
-    redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t))))
+    prepared=_prepare_requests(analysis)
+    headers=header_keys(projects)
+    good=len(_visible_skill_coverage_ids(visible, ranked, analysis, prepared=prepared))
+    redundant=sorted(t for t in visible.values() if redundant_skill(t,projects,analysis,ranked.get(display_key(t)),prepared=prepared,headers=headers))
     capability_overlap=[]
     for term in visible.values():
         finding=marginally_redundant_capability(term,projects,analysis,
-            ranked.get(display_key(term)),resume_profile=resume_profile)
+            ranked.get(display_key(term)),resume_profile=resume_profile,prepared=prepared)
         if finding: capability_overlap.append(finding)
     # Native match and marginal activity protection remain independent gates.
     # Distinct requirement coverage is positive; repeated declarations are diagnostic only.

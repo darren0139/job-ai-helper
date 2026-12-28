@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from tailoring.technology_first_skill_admission import _key, assess_visible_skill_admission
 from tailoring.technology_display import display_key
+from tailoring.capability_taxonomy import requirement_classification_scope
 
 
 def _labels(skills):
@@ -45,6 +46,7 @@ def assess_additions(incumbent, candidate, ranking, analysis):
     ]
 
 
+@requirement_classification_scope()
 def rank_authenticated_skills(pool, projects, analysis, settings):
     """Rebuild from the authorized Base/Library, never from candidate receipts."""
     from tailoring.stable_tailoring_ranking import build_deterministic_skills_result

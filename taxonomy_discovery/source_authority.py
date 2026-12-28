@@ -29,12 +29,15 @@ def _key(value: Any) -> str:
     return unicodedata.normalize("NFKC", _clean(value)).casefold()
 
 
+_DEFAULT_SOURCE_AUTHORITY_PATH = (
+    Path(__file__).resolve().parents[1]
+    / "taxonomy"
+    / "source_authority_registry_v1.json"
+)
+
+
 def default_source_authority_registry_path() -> Path:
-    return (
-        Path(__file__).resolve().parents[1]
-        / "taxonomy"
-        / "source_authority_registry_v1.json"
-    )
+    return _DEFAULT_SOURCE_AUTHORITY_PATH
 
 
 def load_source_authority_registry(

@@ -15,6 +15,8 @@ alias tables.
 
 from __future__ import annotations
 
+from tailoring.b35_evidence_profile_reuse import prepare_skill_relevance, reuse_skill_relevance
+
 import hashlib
 import json
 import math
@@ -2873,6 +2875,7 @@ def _frozen_baseline_skill_match(skill_key: str, requirement: dict[str, Any]) ->
     return ""
 
 
+@reuse_skill_relevance
 def _skill_requirement_relevance(
     skill: str,
     requirements: dict[str, dict[str, Any]],
@@ -3102,6 +3105,7 @@ def build_deterministic_skills_result(
 
     rows: list[dict[str, Any]] = []
 
+    prepared_relevance = prepare_skill_relevance(_skill_requirement_relevance, requirements)
     for candidate in candidates.values():
         (
             relevance,
@@ -3109,7 +3113,7 @@ def build_deterministic_skills_result(
             preferred_match,
             requirement_ids,
             match_details,
-        ) = _skill_requirement_relevance(candidate["skill"], requirements, qualification_first=qualification_scope)
+        ) = prepared_relevance(candidate["skill"], qualification_first=qualification_scope)
 
         source_count = len(candidate["sources"])
         evidence_strength = min(

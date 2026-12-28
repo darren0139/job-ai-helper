@@ -9,6 +9,7 @@ import re
 from time import perf_counter
 
 from tailoring.fit_execution_control import FitExecutionControl, FitInterrupted
+from tailoring.b35_capacity_settings import campaign_capacity
 
 VERSION = 'b228d5-native-gap-layout-campaign-v1.7-directional-restoration'
 INITIAL_REQUESTS = 9
@@ -297,6 +298,7 @@ def _requirement_deltas(before,after):
     return out
 
 
+@campaign_capacity
 def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MAX_REQUESTS):
     """Review bounded candidates while the live adapter owns exact adoption.
 
@@ -602,11 +604,13 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             diagnostic = {}
             if current is not last_frontier:
                 screening_started = perf_counter()
+                from tailoring.b35_screening_profile import screening_profile
                 try:
-                    proposals, diagnostic = propose_complete(
-                        settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
-                        basev["selected_base_analysis"]["stable_analysis"], settings, control=control)
-                    control.check()
+                    with screening_profile(receipt):
+                        proposals, diagnostic = propose_complete(
+                            settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
+                            basev["selected_base_analysis"]["stable_analysis"], settings, control=control)
+                        control.check()
                 except FitInterrupted as exc:
                     receipt["stop_reason"] = exc.reason
                     break
