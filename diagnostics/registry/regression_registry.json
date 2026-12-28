@@ -98,7 +98,8 @@
       "defect_ids": [
         "B2.28a",
         "B2.49a",
-        "SKILLS-ADMISSION"
+        "SKILLS-ADMISSION",
+        "B3.5c-2"
       ],
       "description": "Authenticated retained-project Skills admission and restoration retain only evidence-supported declared skills and preserve consistent skill/project support.",
       "source_paths": [
@@ -106,20 +107,30 @@
         "tailoring/skill_project_support.py",
         "tailoring/skills_section_tailor.py",
         "tailoring/b228h_evidence_pool.py",
-        "resume_builder/adaptive_skill_restoration.py"
+        "resume_builder/adaptive_skill_restoration.py",
+        "tailoring/technology_first_skill_admission.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228h_candidate_search.py"
       ],
       "test_paths": [
         "tests/test_b228a_adaptive_skills_retention.py",
         "tests/test_b254d_skill_generation_categories.py",
-        "tests/test_adaptive_skills_v2.py"
+        "tests/test_adaptive_skills_v2.py",
+        "tests/test_b35c2_joint_skill_admission.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b254d_technology_first_policy.py"
       ],
       "depends_on": [
-        "REG-SNAPSHOT-005"
+        "REG-SNAPSHOT-005",
+        "REG-SKILLS-CLASSIFICATION-009"
       ],
-      "required_validation_level": "L1",
+      "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Deterministic fixture tests do not exercise paid writer output or native layout geometry."
+        "Deterministic fixture tests do not exercise paid writer output or native layout geometry.",
+        "B3.5c-2 (398d84e): 91 focused/adjacent tests reported passing; native App 27 acceptance and all-path coverage remain unverified."
       ]
     },
     {
@@ -256,6 +267,58 @@
       "known_limitations": [
         "Focused redundancy coverage; full conceptual redundancy acceptance pending.",
         "Frozen App 163 excluded-project candidates passed independent native fitting and read-only Phase 8; integrated campaign adoption and subsequent joint reinvestment remain unverified."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-CLASSIFICATION-009",
+      "defect_ids": [
+        "B3.5c-1"
+      ],
+      "description": "Authenticated technology classification is shared between admission and display; intrinsic categories retain precedence.",
+      "source_paths": [
+        "tailoring/technology_display.py",
+        "tailoring/technology_first_skill_admission.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_shared_technology_classification.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L1",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "c8044c6: focused classification coverage does not establish native rendering or every caller."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-UTILITY-010",
+      "defect_ids": [
+        "B3.5c-3a",
+        "B3.5c-3b-1"
+      ],
+      "description": "Separate authenticated admission from incremental selection utility; compare individual exchanges against retained context without changing native scoring.",
+      "source_paths": [
+        "tailoring/b35_skill_utility.py",
+        "tailoring/skill_selection_relevance.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/stable_tailoring_ranking.py",
+        "tailoring/skill_project_support.py"
+      ],
+      "test_paths": [
+        "tests/test_b35c3a_skill_utility.py",
+        "tests/test_b228_skill_selection_relevance.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py"
+      ],
+      "depends_on": [
+        "REG-SKILLS-ADMISSION-004",
+        "REG-SKILLS-CLASSIFICATION-009"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "9d6e2cb and c0c51a8: owner reported 34 and 99 passing focused/adjacent tests respectively; whole-slate utility, fresh project-context binding, packing and native acceptance remain pending."
       ]
     }
   ]

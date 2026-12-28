@@ -375,3 +375,11 @@ These were not exhaustively read in this bounded checkpoint and should be invest
 - Prefer exact policy constants and manifest functions over duplicated hard-coded strings.
 - Do not modify production files from `diagnostics/` work; document proposals for review.
 - Any cache/receipt correctness claim must distinguish exact reuse, incompatible historical entry, missing/invalid entry, unevaluated candidate, and non-meaningful optimization hit.
+
+## B3.5 Skills policy boundaries (implemented through c-3b-1)
+
+- Classification: `technology_first_skill_admission` supplies the shared explicit technology-source predicate used by `technology_display`.
+- Admission: `assess_visible_skill_admission` determines visible eligibility; `b228h_evidence_pool` screens automatic candidates, `b35_joint_skill_admission` adapts current evidence, and `joint_gap_campaign_b228d5` rechecks exact verified additions. Preserve manual/locked incumbent content.
+- Utility: `b35_skill_utility` consumes relevance-classified rows and current analysis, returning selection-only incremental coverage, relevance and project support. It does not modify native scores or acceptance. Fresh classification is a caller obligation, not proven by the version alone.
+- Selection: `b228h_candidate_search` uses individual utility for additions/exchanges. Whole-slate aggregation and candidate-project context binding are pending c-3b-2; quality-aware packing, final provenance and cache acceptance remain separate.
+- Enforcement: use the existing registry protections `REG-SKILLS-CLASSIFICATION-009`, `REG-SKILLS-ADMISSION-004` and `REG-SKILLS-UTILITY-010`. Registered-path coverage is not proof of exhaustive caller coverage. Native acceptance remains pending.
