@@ -11,6 +11,7 @@ from tailoring.phase9f_navigation_state import application_view, navigation_sele
 from tailoring import evidence_cache_lifecycle as lifecycle
 from tailoring.evidence_cache_management import CacheManagement, JD_LAYERS, LAYERS, NATIVE, Selection
 from tailoring.ui_timing import timed_ui_call
+from tailoring.b35_optimization_health import optimization_health
 
 
 PAGE = "Cache & Evidence Intelligence"
@@ -477,6 +478,16 @@ def _settings(st, manager):
         combined = st.number_input("Combined payload limit in bytes", min_value=1, value=settings["total_payload_bytes"],
                                    key=f"cache_total_{version}")
         st.caption("The combined limit can be lower than the sum of layer limits.")
+        st.markdown("**Execution-local optimization capacity**")
+        st.caption("Applies to the next joint search. These limits are independent of persistent SQLite storage and are not a total RAM budget.")
+        local = {}
+        for name, label in (("entries", "Evidence relevance entries"),
+                            ("payload_bytes", "Maximum individual evidence input (bytes)"),
+                            ("registry_labels", "Technology registry labels")):
+            default, low, high = lifecycle.OPTIMIZATION_CAPACITY[name]
+            local[name] = st.number_input(label, min_value=low, max_value=high,
+                                          value=settings["optimization_capacity"][name],
+                                          key=f"optimization_capacity_{name}_{version}")
         limits, switches = {}, {}
         with st.expander("Advanced cache settings"):
             for layer, label in LAYERS.items():
@@ -502,7 +513,7 @@ def _settings(st, manager):
                                               key=f"cache_enable_{layer}_{version}")
         if st.form_submit_button("Save settings"):
             lifecycle.save_settings(manager.path, {"layers": limits, "enabled": switches, "total_payload_bytes": combined,
-                                                  "persistent_enabled": persistent})
+                                                  "persistent_enabled": persistent, "optimization_capacity": local})
             st.session_state["cache_settings_save_notice"] = "Saved. New executions read these settings."
             st.rerun()
         if st.form_submit_button("Restore recommended defaults"):
@@ -556,7 +567,7 @@ def diagnostics(fit):
     checkpoint = (joint.get("campaign") or {}).get("checkpoint_storage") or {}
     mode = joint.get("evidence_cache_mode") or fit.get("evidence_cache_mode")
     return {"layers": layers, "native": native, "checkpoint": checkpoint,
-            "mode": mode} if layers or native or checkpoint or mode else {}
+            "mode": mode, "optimization_health": optimization_health(fit)} if fit else {}
 
 
 PRIMARY_COUNTERS = {"hits": "Persistent hits", "local_hits": "Local hits", "misses": "Misses",
@@ -587,6 +598,11 @@ def _recorded_layer_status(stats):
     return "Unavailable"
 
 
+def _health(st, health):
+    from tailoring.b35_health_dashboard import render_health
+    render_health(st, health)
+
+
 def _activity(st, receipt):
     receipt = receipt or {}
     if mode := receipt.get("mode"):
@@ -610,6 +626,7 @@ def _activity(st, receipt):
                        **{label: _counter(layers.get(name, {}), key)
                                         for key, label in PRIMARY_COUNTERS.items()}}
                       for name in LAYERS.values()], hide_index=True)
+    _health(st, receipt.get("optimization_health"))
     native = receipt.get("native", {})
     if native:
         st.markdown("**Native rendering cache**")
@@ -698,6 +715,7 @@ def _render_application_cache(st, application_id, fit, database_path, *, job_tit
         return
     with panel:
         st.caption("Recorded execution statistics and current reusable cache entries are separate.")
+        st.caption(f"Selected saved generation: {generation_id or 'Unavailable'}. These measurements describe the execution that produced this document, not the latest Generate & Fit action. Restoring a cached document does not rerun optimization.")
         _activity(st, receipt)
         actions, exports = st.columns(2)
         inspect_key = f"{prefix}_inspect"

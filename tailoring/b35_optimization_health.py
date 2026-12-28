@@ -1,0 +1,55 @@
+"""Read-only health projection of the selected fit, not acceptance authority."""
+import math
+
+
+def _mapping(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _number(value):
+    return value if type(value) in (int, float) and math.isfinite(value) and value >= 0 else None
+
+
+def _ratio(hits, requests):
+    h, r = _number(hits), _number(requests)
+    return h / r if h is not None and r and h <= r else None
+
+
+def optimization_health(fit):
+    fit = _mapping(fit)
+    joint = _mapping(fit.get('b228_live_joint'))
+    campaign = _mapping(joint.get('campaign'))
+    report = _mapping(campaign.get('b35_optimization_health') or campaign.get('b35_screening_profile'))
+    attempts = []
+    for item in (report.get('attempts') or [])[:3]:
+        item = _mapping(item)
+        evidence = _mapping(item.get('evidence_profile_reuse'))
+        counts = _mapping(evidence.get('counts'))
+        registry = _mapping(item.get('technology_registry_preparation'))
+        for name, stats, hits, requests, warnings in (
+            ('Evidence relevance', evidence, counts.get('cache_hits', 0) if 'requests' in counts else None,
+             counts.get('requests'), evidence.get('warnings') or []),
+            ('Technology registry', registry, registry.get('hits'), registry.get('requests'),
+             [key for key in ('capacity_bypasses', 'review_bypasses') if registry.get(key)]),
+        ):
+            rate = _ratio(hits, requests)
+            status = ('Not measured' if not stats or requests is None else 'Not invoked' if requests == 0
+                      else 'Degraded' if warnings or rate == 0 else 'Reuse observed' if rate is not None else 'Not measured')
+            attempts.append({'attempt': len(attempts)//2+1, 'layer': name, 'status': status,
+                             'outcome': item.get('outcome'), 'requests': requests, 'hits': hits,
+                             'hit_rate': rate, 'warnings': warnings, 'details': stats})
+    geometry = _mapping(fit.get('layout_geometry'))
+    pages = geometry.get('pages') or []
+    page = _mapping(pages[0]) if geometry.get('status') == 'measured' and len(pages) == 1 else {}
+    packing = _mapping(fit.get('b231a_horizontal_packing'))
+    return {'version': 1, 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
+            'search': {key: campaign.get(key) for key in ('stop_reason', 'elapsed_limit_seconds', 'elapsed_seconds',
+                       'screening_seconds', 'constructed_candidate_count', 'cheap_evaluation_count', 'actual_renders',
+                       'challenger_native_verifications', 'unexplored_shortlist_count', 'space_reinvestment_requests')},
+            'layout': {'page_count': fit.get('page_count'), 'page_fill_ratio': fit.get('page_fill_ratio'),
+                       'mean_horizontal_line_utilization': page.get('mean_horizontal_line_utilization'),
+                       'unused_bottom_body_pt': page.get('unused_bottom_body_pt'),
+                       'restored_change_count': fit.get('restored_change_count'),
+                       'admitted_pool_count': packing.get('admitted_pool_count'),
+                       'ranked_pool_count': packing.get('ranked_pool_count'),
+                       'recovered_space_pt': None, 'reinvested_space_pt': None}}

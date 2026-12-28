@@ -260,9 +260,9 @@ class ManagementTests(unittest.TestCase):
             app = AppTest.from_file(str(ui)).run(timeout=45)
             self.assertFalse(app.exception)
             summary = next(item for item in app.expander if item.label == PAGE)
-            self.assertFalse(summary.proto.expanded)
+            self.assertTrue(summary.proto.expanded)
             workspace.assert_not_called()
-            self.assertFalse(app.dataframe)
+            self.assertTrue(app.dataframe)
             run_with_cache_panel(app)
             self.assertFalse(app.exception)
             workspace.assert_not_called()
@@ -366,7 +366,8 @@ class ManagementTests(unittest.TestCase):
             app.text_input(key="app_cache_1_test_jd_search").set_value("no match")
             run_with_cache_panel(app)
             self.assertTrue(any("match these filters" in item.value for item in app.info))
-            self.assertEqual(app.metric[0].value, "1")
+            self.assertEqual([metric.value for metric in app.metric
+                              if metric.label == "Exact saved JD entries"], ["1"])
             app.radio(key="page").set_value("Tracker").run(timeout=45)
             workspace.reset_mock()
             app.radio(key="page").set_value("Application").run(timeout=45)
@@ -456,7 +457,10 @@ class ManagementTests(unittest.TestCase):
             ui.checkbox(key="app_cache_1_test_inspect").check()
             run_with_cache_panel(ui)
             self.assertFalse(ui.exception)
-            self.assertEqual([metric.value for metric in ui.metric], ["0", "1"])
+            for label, expected in (("Exact saved JD entries", "0"),
+                                    ("Shared profile entries", "1")):
+                self.assertEqual([metric.value for metric in ui.metric
+                                  if metric.label == label], [expected])
             self.assertFalse(ui.text_input)
             self.assertFalse(any(button.label == "Next" for button in ui.button))
             ui.button(key="app_cache_1_test_browse_shared").click()

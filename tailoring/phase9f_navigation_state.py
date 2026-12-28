@@ -49,8 +49,8 @@ def application_view(state, application_id, *, workspace=None):
 
 def view_expander(st, application_id, label, *, key, preference, workspace=None):
     view = application_view(st.session_state, application_id, workspace=workspace)
-    panel = st.expander(label, key=key, expanded=view.get(preference, False), on_change="rerun")
-    if panel.open and not view.get(preference) and preference in ("cache_summary", "score_results", "verification_results"):
+    panel = st.expander(label, key=key, expanded=view.get(preference, preference == "cache_summary"), on_change="rerun")
+    if panel.open and not view.get(preference, preference == "cache_summary") and preference in ("cache_summary", "score_results", "verification_results"):
         view["last_section"] = {
             "cache_summary": "execution-cache",
             "score_results": "saved-results",
