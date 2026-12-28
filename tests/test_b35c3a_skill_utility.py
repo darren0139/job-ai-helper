@@ -67,3 +67,15 @@ class SkillUtilityTests(unittest.TestCase):
     def test_credential_and_ineligible_requirements_excluded(self):
         self.analysis['canonical_requirements'][0]['credential_policy'] = True
         self.assertEqual(self.assess(row('Python'))['incremental_requirement_ids'], [])
+
+
+class SelectionPriorityTests(unittest.TestCase):
+    def test_incremental_core_precedes_band_and_support(self):
+        from tailoring.b35_skill_utility import selection_priority
+        base = dict(usable=True, incremental_core_requirement_ids=[],
+                    incremental_requirement_ids=[], relevance_band=6,
+                    selected_project_support=True)
+        self.assertGreater(selection_priority(dict(base, relevance_band=3,
+            incremental_core_requirement_ids=["r"], incremental_requirement_ids=["r"])),
+            selection_priority(base))
+        self.assertEqual(selection_priority(dict(base, usable=False)), (0, 0, 0, 0))

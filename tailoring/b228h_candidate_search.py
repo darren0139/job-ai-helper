@@ -11,7 +11,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v24-visible-skill-admission"
+VERSION = "b228h-complete-pool-search-v25-relevance-aware-selection"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -365,6 +365,19 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
 
     from tailoring.project_narrative_b239b import quality_priority, overlap_regression
 
+    from tailoring.b35_skill_utility import assess_skill_utility, selection_priority
+    from tailoring.b35_joint_skill_admission import visible_ranking_keys
+    utility_cache = {}
+
+    def utility_priority(row, slate):
+        visible = frozenset(visible_ranking_keys(slate, ranked_rows))
+        cache_key = (row["skill"], visible)
+        if cache_key not in utility_cache:
+            utility_cache[cache_key] = selection_priority(assess_skill_utility(
+                row, stable_analysis=normal, candidate_rows=ranked_rows,
+                visible_skill_keys=visible))
+        return utility_cache[cache_key]
+
     def order(candidate):
         step_started = perf_counter()
         cost = candidate["layout_line_estimate_delta"]
@@ -372,7 +385,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         # Exact Base recovery remains first. Reserve early attention for
         # source-grounded redundancy consolidation ahead of speculative gains.
         priority = quality_priority(projects, candidate) if full_pool and settings.get("allow_bullet_fusion") is True else ()
-        result = (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], int(candidate.get("horizontal_fit_hint") != 0),
+        result = (*hits[:2], *priority, int(not (candidate.get("b234_consolidation") or candidate.get("b239b_method") or candidate.get("strategy") in {"remove_canonical_redundancy", "improve_project_narrative"})), int(candidate.get("narrative_method") != "consolidate_lead_details" and not candidate.get("b239b_method")), {"combined_space_saving_edits": -1, "combined_quality_edits": 0, "consolidate_unprinted_source_and_vary_verb": 0, "reorder_introduction": 1, "consolidate_unprinted_source": 2, "literal_shared_clause_fusion": 2, "replace_broad_with_specific": 3, "trim_repeated_publication_context": 4, "vary_source_opening_verb": 5}.get(candidate.get("b239b_method"), 2), hits[2], *candidate.get("b35c3b_utility_order", (0, 0, 0, 0)), int(candidate.get("horizontal_fit_hint") != 0),
                 max(0, cost), cost,
                 candidate.get("edit_count", 0), candidate["signature"])
         timing["candidate_order_calls"] += 1
@@ -539,6 +552,12 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         donors = skill_donors if item["hits"] else [
             (key, text) for key, text in skill_donors if incoming_relevance > outgoing_relevance.get(key, 0)
         ] if full_pool else []
+        if full_pool:
+            # Compare both alternatives against the same retained slate. Keep
+            # native gap-recovery proposals even when selection utility is lower.
+            donors = [(key, text) for key, text in skill_donors
+                      if item["hits"] or utility_priority(row, _skill_variant(skills, removed=key))
+                      > utility_priority(visible_ranking[key], _skill_variant(skills, removed=key))]
         for key, text in [(None, None), *donors]:
             # A support-only addition can compete for a compatible line. A
             # standalone addition that would consume a line needs JD value.
@@ -548,9 +567,15 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                 result = _skill_variant(skills, item, key, compact)
                 if len({_key(x) for _, values in _skill_lines(result) for x in values}) < minimum_skills:
                     continue
+                utility_order = (0, 0, 0, 0)
+                if full_pool:
+                    incoming = utility_priority(row, result)
+                    outgoing = utility_priority(visible_ranking[key], skills) if key else (0, 0, 0, 0)
+                    utility_order = tuple(b - a for a, b in zip(incoming, outgoing))
                 skill_moves.append(trial("exchange_skill" if key else "restore_skill", s=result,
                                          hits=item["hits"], skill_added=item["text"], skill_removed=text,
                                          skill_compacted=compact, edit_count=1 + bool(key),
+                                         **({"b35c3b_utility_order": utility_order} if full_pool else {}),
                                          density_improvement=full_pool,
                                          horizontal_fit_hint=fit_cost if full_pool and key is None else None))
     for key, text in skill_donors:

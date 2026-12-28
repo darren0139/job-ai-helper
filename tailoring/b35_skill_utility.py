@@ -60,3 +60,12 @@ def assess_skill_utility(row, *, stable_analysis, candidate_rows, visible_skill_
         "selected_project_support": bool(row.get("fit_selected_project_support")),
         "sparse_jd": not eligible_ids,
     }
+
+
+def selection_priority(utility):
+    """Lexicographic selection preference, not native score or acceptance."""
+    if not utility["usable"]:
+        return (0, 0, 0, 0)
+    return (len(utility["incremental_core_requirement_ids"]),
+            len(utility["incremental_requirement_ids"]),
+            utility["relevance_band"], int(utility["selected_project_support"]))

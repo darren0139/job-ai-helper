@@ -202,6 +202,9 @@ class CompletePoolTests(unittest.TestCase):
         self.assertTrue(postgres["project_evidence"][0]["fit_selected_project"])
         self.assertTrue(any(move["strategy"] == "exchange_skill" and move["skill_added"] == "PostgreSQL"
                             and move["skill_removed"] == "Inkscape" for move in moves))
+        exchange = next(move for move in moves if move["strategy"] == "exchange_skill"
+                        and move["skill_added"] == "PostgreSQL" and move["skill_removed"] == "Inkscape")
+        self.assertLess(tuple(exchange["b35c3b_utility_order"]), (0, 0, 0, 0))
 
     def test_final_density_uses_authenticated_inline_skills_and_distinct_achievements(self):
         skills = self.fit["tailored_skills_used"]
