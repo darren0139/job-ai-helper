@@ -5,7 +5,7 @@ corrections, pending coverage, and pending acceptance. Records are limited to
 information available from repository files and Git at review HEAD
 `f41cfcae9bdbf77972b7cc7936e7c0dce39ea6a1`.
 
-## B2.29e-STALE-REUSE-RECOVERY-ROUTING — Phase 9E/9F stale Reuse Unchanged recovery caller gate
+## B2.29e-STALE-REUSE-RECOVERY-ROUTING â€” Phase 9E/9F stale Reuse Unchanged recovery caller gate
 
 **Reported by:** Codex.
 
@@ -70,7 +70,7 @@ Test the real caller routing predicate. Backend guard tests and next-action copy
 assertions can both pass while an additional UI caller gate suppresses the
 recovery entry point.
 
-## B2.54f-CANONICAL-SCOPE-POLICY-MIGRATION — B2.54f canonical JD scope migration rejected as non-identical
+## B2.54f-CANONICAL-SCOPE-POLICY-MIGRATION â€” B2.54f canonical JD scope migration rejected as non-identical
 
 **Reported by:** Codex.
 
@@ -128,7 +128,7 @@ reconfirmation route, with downstream generation/fitting eligibility asserted.
 Mocked preview tests and same-scope fixtures can all pass while an entire
 recovery workflow remains inaccessible.
 
-## B2.55.0d follow-up — reusable lessons from the validation history
+## B2.55.0d follow-up â€” reusable lessons from the validation history
 
 Source: `B254e_Achievement_and_Phase8_Validation.md`, sections named below.
 Earlier records above describe their original review checkpoint, not current status.
@@ -162,9 +162,9 @@ and distinct context; require focused actual-path tests for each new relation ru
 For future defects record: stable ID, symptom, exact reproduction, confirmed root
 cause (or hypothesis), why prior tests missed it, authoritative correction,
 regression mapping, execution level, evidence and outstanding acceptance. Avoid
-copying private résumé text, raw JD, secrets or database records into this ledger.
+copying private rÃ©sumÃ© text, raw JD, secrets or database records into this ledger.
 
-## B2.54e-R3e-B2a — stale uniqueness fixture and historical receipt registration
+## B2.54e-R3e-B2a â€” stale uniqueness fixture and historical receipt registration
 
 At checkpoint `25209db`, the achievement relationship policy advanced from v7
 to v8. The prior CI run failed on Windows and Ubuntu in
@@ -245,7 +245,7 @@ metadata):
 | Same selection without `--dry-run`, with `--timeout 900 --json` | 17 modules passed, exit 0, `r3e-ci-targeted-execution.json` |
 | `diagnostics/registry/validate_registry.py` and `diagnostics/guards/architecture_guards.py --strict --json` | Registry valid and 8 guards passed, `r3e-ci-guards.json` |
 
-## B2.55.0h — normal-generation semantic recovery
+## B2.55.0h â€” normal-generation semantic recovery
 
 **Status:** Implemented, with lifecycle acceptance provisional until the complete
 browser and native verification record is recorded.
@@ -296,16 +296,16 @@ The first recovery attempt was blocked by Playwright's checkbox pointer hit
 area, not by a production recovery decision. The harness uses the existing
 keyboard-focus/Space interaction for the explicit confirmation retry.
 
-## B3 — acceptance integrity and computational efficiency
+## B3 â€” acceptance integrity and computational efficiency
 
 - Automatic final Phase 8 must use the same authenticated content-quality authority as trial verification (`cb260ac`). A current native snapshot without its quality receipt cannot establish approval readiness; refresh it against exact bytes. Multi-stage local refinement must preserve the complete preceding reduction chain plus its local change. Exact final wording, counts and DOCX hash must agree before saved-link comparison is available.
 - Computational efficiency affects document quality. App 162 exhausted 300 s of elapsed-time allowance with only one of 50 allowed challenger renders, null horizontal/marginal restoration receipts and zero final reinvestment requests. Render-count limits alone do not protect quality opportunities. The 338.35 s outside the recorded timers is unclassified, not automatically wasted time. Measure construction, copies, encoding, persistence, selection and scoring before changing search. A large expanded queue (813 MB) and repeated writes justify instrumentation and bounded persistence investigation, not an assumed dominant cause.
 - Diagnostic continuity is an exact-artifact contract: preserve selected-fit and selected DOCX/PDF hashes when a challenger is adopted or rejected. Explicitly distinguish disabled restoration, exhausted time, cancellation and unavailable callbacks; the skip reason must not trigger more renders (`08ecc2b`, `0f0c761`).
 - Preserve completed commits, selective index boundaries, exact scoped logs and actionable continuation points during interruptions. Local test success is not cross-platform CI acceptance (`5dfc014` repaired platform-specific workspace assumptions). Reuse saved exact evidence and bounded focused regressions rather than repeating paid generation, full fitting or broad test scans.
 - B3.3a measured the exact 512-pending saved App 162 queue after decode: three shared-state saves took 0.790 s total, while one independently copied full queue took 50.753 s (50.733 encoding, 0.018 SQLite). Identical encoded content does not imply identical encoding work; Python object sharing and repeated metadata traversal matter. Peak process working set was ~387 MiB for independent copies versus ~41 MiB at shared decode. A conditional three-save projection accounts for ~152 s of the historical 338 s residual; it does not establish the full historical bottleneck. A separate adopted-frontier construction replay took 61.762 s, including 13.219 s screening and 11.598 s trial metadata refresh. Keep the exact resumable queue and measured per-stage timing while testing incremental saves/shared immutable metadata. Optimize evidence-backed costs first so the existing challenger and final-restoration stages can execute within the current elapsed budget.
-- B3.3b-1 confirms that equivalent copied metadata can reuse exact typed scalar encodings and ordered child-node identities inside one encoder invocation without sharing mutable runtime candidate data. The actual 512-pending v1 wire is byte-identical; independent encoding fell 50.733→14.213 s, and JSON calls in the profiled 16-candidate sample fell 477,174→1,801. Comparable memory and live candidate-copy/construction costs did not improve. Preserve value/ordering/typed identity and existing renderer isolation rather than treating shared Python identity as proof of immutability. The remaining ~13–14 s independent save and unclassified construction work justify measuring actual new production telemetry before choosing bounded incremental persistence; no production campaign speedup is established by this replay.
+- B3.3b-1 confirms that equivalent copied metadata can reuse exact typed scalar encodings and ordered child-node identities inside one encoder invocation without sharing mutable runtime candidate data. The actual 512-pending v1 wire is byte-identical; independent encoding fell 50.733â†’14.213 s, and JSON calls in the profiled 16-candidate sample fell 477,174â†’1,801. Comparable memory and live candidate-copy/construction costs did not improve. Preserve value/ordering/typed identity and existing renderer isolation rather than treating shared Python identity as proof of immutability. The remaining ~13â€“14 s independent save and unclassified construction work justify measuring actual new production telemetry before choosing bounded incremental persistence; no production campaign speedup is established by this replay.
 
-## B3.5 Skills selection — classification, admission and utility
+## B3.5 Skills selection â€” classification, admission and utility
 
 The Skills work uses B3.5c checkpoint labels from committed history; the earlier B3.5 scoring-reference/transparency milestone remains a separate outstanding requirement.
 
@@ -318,3 +318,22 @@ The Skills work uses B3.5c checkpoint labels from committed history; the earlier
 ### Engineering process lesson
 
 A valid registry and passing execution-path guard prove consistency of registered paths, not completeness of the production inventory. The baseline had seven entries and eight passing strict guards despite missing B3.5 registrations. For significant repairs, record symptom, root cause (or explicitly unresolved hypothesis), shared authority, affected callers, regression, registry mapping, acceptance evidence and remaining limits. Inspect new entry paths and negative cases explicitly; use the targeted runner with explicit changed-file inputs when the tree is clean. A dry run is not executed coverage. Keep owner-only Quick/Full restrictions. CI enforcement and a guard against missing Skills registrations are follow-up work, not claims of this registration checkpoint.
+
+## B3.5g-2a â€” search performance and interim promotion
+
+| Failure pattern and evidence | Root cause / confidence | Rule, production paths and regression protection | Remaining limitations |
+|---|---|---|---|
+| Fitted result can survive meaningful search changes | Complete search policy is a fit identity dependency; older policy must differ. | Build identity using authoritative search version in `_canonical_fit_settings`; `REG-B35-SEARCH-011`, `test_b35_search_identity`, legacy checkpoint test. | Actual historical Generate & Fit reuse requires exact current generation review. |
+| Screening exhausted budget before construction | Confirmed historical zero-candidate execution; prepared classification/relevance work repeated in the cold-screening replay. Exact contribution to native elapsed time is unisolated. | Instrument screening before construction, bound prepared contexts, retain interrupted receipts; search/campaign and screening-profile tests, `REG-B35-SEARCH-011`. | Repeated equivalent screening, candidate ordering and deadline-aware exploration pending. |
+| Silent cache bypass or weak reuse | Capacity bounds and repeated full evidence/registry preparation can bypass useful reuse; scoped code and diagnostic tests demonstrate bypass reporting. | Keep cache identity context-sensitive, bounded and observable; `REG-B35-REUSE-012` and prepared context/capacity/registry tests. | Saved v27 receipt shows 2040/2160 evidence and 7314/7315 registry hits on each of three attempts; controlled timing and cross-context repeatability pending. |
+| Historical metrics interpreted as latest action; fragile positional UI assertions | Saved execution receipts describe generation identity, and inserted controls change positional indexes. | Display selected generation and missing metrics; locate controls by semantic keys rather than position. `REG-B35-HEALTH-013`, cache management, health dashboard and profile tests. | Representative browser acceptance pending. |
+| Relevant evidence-supported Skills excluded | OOP exclusion observed; eligibility decision root cause remains unresolved. | Preserve authenticated evidence and compare current eligible pool; `REG-B35-QUALITY-015` and existing admission/utility protections. | Investigate OOP and direct relevance before declaring quality acceptance. |
+| Page utilization mistaken for quality; physical recovery/reinvestment missing | Selected fit geometry reports remaining space, not paired physical recovery/consumption. | Require exact native before/after geometry and B2.43 whole-resume quality/readback; absent values stay null; `REG-B35-HEALTH-013`, `REG-B35-QUALITY-015`. | Exact artifact comparison and meaningful reinvestment pending. |
+| Untracked source missing from promotion review | Git tracked diff excludes untracked source; confirmed current inventory includes new imported modules. | Inventory both, validate explicit source paths and reject private artifacts staged; preflight and independent minimum registry mapping, `REG-B35-PROMOTION-014`. | Owner review of exact staging boundaries still required. |
+| Disposable database/output isolation | Effective storage paths and redirects require verification; existing launcher rejects redirected/shared files and delegates to guarded server. | Use cloned backup and guarded workspace; `REG-B35-PROMOTION-014`, isolation and replay tests. | Representative launch and subprocess isolation remain limited; no production writes or paid calls permitted. |
+
+Validation evidence: owner-supplied native App 27 observations show screening 332.19 â†’ 71.82 s, construction 0 â†’ 1,297, native challenger verifications 0 â†’ 9, total search 307.16 s versus 300 s. Saved reconstructed cold-cache replay `app27_replay_b35c3b3b2d2d_20261228_221145.json` explicitly identifies its limitations and historical v26, so it is not proof of current v27 native acceptance. Independent minimum B3.5 guard detects removed registrations, paths, tests, defects and weakened validation floors without changing the existing Skills guard contract. Focused validation and remaining acceptance are recorded in progress; no controlled benchmark or rÃ©sumÃ© quality claim follows from these observations.
+
+### B3.5g-2b - controlled promotion and integrated validation
+
+- **Failure pattern:** tracked-only patch review or treating a clean cherry-pick as proof of complete promotion can omit new imported source, overwrite owner registry additions or expose production storage to tests. **Confirmed evidence:** the approved promotion contained 52 source paths including untracked modules and three overlapping owner files; the owner B2c protection was absent from the disposable registry. A Windows path-length limit also prevented the first source export. **Engineering rule:** freeze file hashes and explicit commit groups, preserve owner bytes in recovery storage, reconcile registry entries by protection identity, verify resulting Git blobs and execute the existing targeted plan against a source-only export of the integrated index. Keep test databases and outputs in disposable storage. Use shorter verified workspace paths if the environment rejects an export. **Affected paths and protection:** `REG-B35-PROMOTION-014`, `promotion_preflight.py`, registry validator, mandatory guards and existing targeted runner. **Evidence:** all 52 approved integrated paths present, combined 15-entry registry valid, 10/10 strict guards, 48/48 targeted modules (428 tests), complete per-module logs, unchanged production DB/cache hashes and output metadata. **Limitations:** these checks establish interim integration only. Native quality, physical recovery/reinvestment and cross-JD acceptance remain PARTIAL; Python 3.13 CI, owner-only Quick/Full and representative browser/native acceptance remain pending.

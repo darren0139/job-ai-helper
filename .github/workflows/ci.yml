@@ -66,6 +66,9 @@ jobs:
       - name: Enforce diagnostic architecture contracts
         run: python diagnostics/guards/architecture_guards.py --strict --json
 
+      - name: Test diagnostic promotion contracts
+        run: python -m unittest diagnostics.tests.test_promotion_preflight diagnostics.tests.test_b35_disposable_isolation diagnostics.tests.test_architecture_guards -v
+
       - name: Run automated project checks
         run: python scripts/run_project_checks.py --mode full --ci
 

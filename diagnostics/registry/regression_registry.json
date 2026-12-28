@@ -272,7 +272,8 @@
     {
       "protection_id": "REG-SKILLS-CLASSIFICATION-009",
       "defect_ids": [
-        "B3.5c-1"
+        "B3.5c-1",
+        "B3.5c-3b-3b-2d-2d"
       ],
       "description": "Authenticated technology classification is shared between admission and display; intrinsic categories retain precedence.",
       "source_paths": [
@@ -281,6 +282,7 @@
       ],
       "test_paths": [
         "tests/test_b35_shared_technology_classification.py",
+        "tests/test_b35_registry_preparation.py",
         "tests/test_b254d_technology_first_policy.py"
       ],
       "depends_on": [],
@@ -319,6 +321,180 @@
       "verification_status": "partially_verified",
       "known_limitations": [
         "9d6e2cb and c0c51a8: owner reported 34 and 99 passing focused/adjacent tests respectively; whole-slate utility, fresh project-context binding, packing and native acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B2C-008",
+      "defect_ids": [
+        "B2.54e-R3e-B2c",
+        "EXPLICIT-PROJECT-SPACING"
+      ],
+      "description": "Explicit project spacing modes own the heading gap and invalidate earlier rendered and fitting identities while preserving source-template mode.",
+      "source_paths": [
+        "resume_builder/docx_projects_skills_replacer.py",
+        "resume_builder/fitting_render_optimizer.py",
+        "resume_builder/fitting_provenance.py"
+      ],
+      "test_paths": [
+        "tests/test_resume_format_style_policy.py",
+        "tests/test_docx_project_bullet_preservation.py",
+        "tests/test_fitting_render_optimizer.py",
+        "tests/test_phase6c_bounded_fitting.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005",
+        "REG-SKILLS-ADMISSION-004"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled App 26 native explicit-spacing replay recovered 3.95 pt; saved source-template styling and manager acceptance are separate."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-SEARCH-011",
+      "defect_ids": [
+        "B35-SEARCH-IDENTITY",
+        "B35-SCREENING-BUDGET",
+        "B35-EQUIVALENT-CONTEXTS"
+      ],
+      "description": "Bind fitted results to the active complete-search policy and preserve bounded search diagnostics and slate context.",
+      "source_paths": [
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b35_skill_utility.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/stable_tailoring_ranking.py",
+        "database/phase9f_tailoring_execution_manager.py"
+      ],
+      "test_paths": [
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35c3a_skill_utility.py",
+        "tests/test_b35_search_identity.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Repeated screening, ordering, cooperative deadline overrun and OOP eligibility remain pending native acceptance."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-REUSE-012",
+      "defect_ids": [
+        "B35-CACHE-BYPASS",
+        "B35-CACHE-IDENTITY"
+      ],
+      "description": "Bound execution-local caches and verify reuse, isolation, context identity and bypass reporting.",
+      "source_paths": [
+        "tailoring/b35_capacity_settings.py",
+        "tailoring/b35_evidence_profile_reuse.py",
+        "tailoring/capability_taxonomy.py",
+        "tailoring/unified_content_quality_b243.py",
+        "tailoring/technology_display.py",
+        "tailoring/technology_first_skill_admission.py",
+        "taxonomy_discovery/source_authority.py",
+        "taxonomy_discovery/technology_registry.py",
+        "tailoring/evidence_cache_lifecycle.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_capacity_settings.py",
+        "tests/test_b35_evidence_profile_diagnostics.py",
+        "tests/test_b35_evidence_profile_reuse.py",
+        "tests/test_b35_policy_path_reuse.py",
+        "tests/test_b35_prepared_requirement_identity.py",
+        "tests/test_b35_quality_context_reuse.py",
+        "tests/test_b35_registry_preparation.py",
+        "tests/test_b35_requirement_classification_reuse.py",
+        "tests/test_b35_taxonomy_text_reuse.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Native hit rates observed; no controlled benchmark or complete repeated-screening elimination established."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-HEALTH-013",
+      "defect_ids": [
+        "B35-HISTORICAL-TELEMETRY",
+        "B35-SPACE-MEASUREMENT",
+        "B35-POSITIONAL-UI"
+      ],
+      "description": "Expose selected execution health, missing metrics and capacity settings without inferring quality from fill.",
+      "source_paths": [
+        "tailoring/b35_optimization_health.py",
+        "tailoring/b35_health_dashboard.py",
+        "tailoring/b35_screening_profile.py",
+        "tailoring/evidence_cache_management_ui.py",
+        "tailoring/phase9f_navigation_state.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_health_dashboard.py",
+        "tests/test_b35_optimization_health.py",
+        "tests/test_b35_screening_profile.py",
+        "tests/test_evidence_cache_management_b252e.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Physical recovery/reinvestment metrics unavailable; representative browser and exact native comparison pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-PROMOTION-014",
+      "defect_ids": [
+        "B35-UNTRACKED-SOURCE",
+        "B35-DISPOSABLE-ISOLATION"
+      ],
+      "description": "Inspect all promotion source and reject staged private artifacts; enforce disposable storage boundaries.",
+      "source_paths": [
+        "tools/b35_screening_replay.py",
+        "tools/disposable_streamlit.py",
+        "Disposable_Streamlit.cmd",
+        "Mount_Test_Database.ps1",
+        "diagnostics/tools/promotion_preflight.py",
+        "diagnostics/guards/architecture_guards.py",
+        ".github/workflows/ci.yml"
+      ],
+      "test_paths": [
+        "tests/test_b35_screening_replay.py",
+        "diagnostics/tests/test_promotion_preflight.py",
+        "diagnostics/tests/test_b35_disposable_isolation.py",
+        "diagnostics/tests/test_architecture_guards.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Launcher is not an OS sandbox; representative browser launch remains pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-QUALITY-015",
+      "defect_ids": [
+        "B35-OOP-ELIGIBILITY",
+        "B35-QUALITY-REINVESTMENT"
+      ],
+      "description": "Preserve pending directly relevant authenticated Skills and require native geometry plus whole-resume quality evidence.",
+      "source_paths": [
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b35_optimization_health.py"
+      ],
+      "test_paths": [
+        "tests/test_b35c2_joint_skill_admission.py",
+        "tests/test_b228d5_space_reinvestment.py",
+        "tests/test_b35_optimization_health.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L4",
+      "verification_status": "under_investigation",
+      "known_limitations": [
+        "OOP exclusion root cause unresolved; no exact artifact comparison proves improvement."
       ]
     }
   ]

@@ -51,16 +51,16 @@ python diagnostics/runners/run_targeted_regression.py --staged --unstaged --untr
 
 ### Architecture guards
 
-`diagnostics/guards/architecture_guards.py` provides eight executable contract guards backed by the registry, validator, runner, and authoritative production modules:
+`diagnostics/guards/architecture_guards.py` provides executable contract guards backed by the registry, validator, runner, and authoritative production modules:
 
-- `registry_integrity` — registry validity plus provisional-entry honesty and path discipline.
-- `policy_identity_registration` — active scorer, scoring edges, JD-scope edges, and extraction-scope migration registration.
-- `policy_transition_migration` — synthetic unchanged-raw-JD migration behavior, unregistered/changed-JD rejection, and identical-scope scoring-only controls.
-- `cache_identity_compatibility` — policy manifest completeness, deterministic SHA-256 fingerprinting, and change sensitivity.
-- `fitting_provenance_protection` — fitting snapshot source/policy identity binding and missing/invalid provenance rejection.
-- `execution_path_coverage` — every registered source/test path selects its protection through the runner and exists on disk.
-- `provisional_lifecycle_registration` — provisional application lifecycle/policy migration protection remains honest about incomplete coverage and unaccepted status.
-- `readback_fail_closed` — missing and incomplete exact document readback is not reported as verified/clean. Reports `skipped` with an explicit reason when optional `python-docx` is unavailable.
+- `registry_integrity` â€” registry validity plus provisional-entry honesty and path discipline.
+- `policy_identity_registration` â€” active scorer, scoring edges, JD-scope edges, and extraction-scope migration registration.
+- `policy_transition_migration` â€” synthetic unchanged-raw-JD migration behavior, unregistered/changed-JD rejection, and identical-scope scoring-only controls.
+- `cache_identity_compatibility` â€” policy manifest completeness, deterministic SHA-256 fingerprinting, and change sensitivity.
+- `fitting_provenance_protection` â€” fitting snapshot source/policy identity binding and missing/invalid provenance rejection.
+- `execution_path_coverage` â€” every registered source/test path selects its protection through the runner and exists on disk.
+- `provisional_lifecycle_registration` â€” provisional application lifecycle/policy migration protection remains honest about incomplete coverage and unaccepted status.
+- `readback_fail_closed` â€” missing and incomplete exact document readback is not reported as verified/clean. Reports `skipped` with an explicit reason when optional `python-docx` is unavailable.
 
 Guard exit codes: `0` no failed guards (passed/skipped only), `1` guard failure or unknown guard name.
 
@@ -101,18 +101,18 @@ A future optional `--receipt` mode should reuse a validation result only when th
 
 ## Current files
 
-- `registry/regression_registry.json` — regression protection registry; inspect the current JSON for entries and status.
-- `registry/validate_registry.py` — standard-library-only registry validator.
-- `guards/architecture_guards.py` — executable architecture guards reusing the registry, validator, runner, and production contracts.
-- `runners/run_targeted_regression.py` — dependency-aware targeted regression runner/planner.
-- `tests/test_registry_validator.py` — focused validator tests using disposable fixtures (10 tests).
-- `tests/test_targeted_regression_runner.py` — focused synthetic runner tests (13 tests).
-- `tests/test_architecture_guards.py` — focused executable guard tests covering valid behavior, violations, missing evidence, unsupported optional dependencies, and provisional honesty (14 tests).
-- `tests_registry_last_run.log`, `tests_runner_last_run.log`, `tests_guards_last_run.log`, `tests_all_last_run.log` — captured focused test output.
-- `docs/RESUME_OPTIMIZER_ARCHITECTURE.md` — architecture baseline.
-- `docs/ENGINEERING_FAILURES_AND_LESSONS.md` — defect records for the Phase 9E/9F stale-reuse routing defect and the B2.54f canonical-scope policy migration defect.
-- `IMPLEMENTATION_PLAN.md` — B2.55.0 assignment including documented (not implemented) B2.55.0h lifecycle/migration harness.
-- `PROGRESS.md` — current handover and results.
+- `registry/regression_registry.json` â€” regression protection registry; inspect the current JSON for entries and status.
+- `registry/validate_registry.py` â€” standard-library-only registry validator.
+- `guards/architecture_guards.py` â€” executable architecture guards reusing the registry, validator, runner, and production contracts.
+- `runners/run_targeted_regression.py` â€” dependency-aware targeted regression runner/planner.
+- `tests/test_registry_validator.py` â€” focused validator tests using disposable fixtures (10 tests).
+- `tests/test_targeted_regression_runner.py` â€” focused synthetic runner tests (13 tests).
+- `tests/test_architecture_guards.py` â€” focused executable guard tests covering valid behavior, violations, missing evidence, unsupported optional dependencies, and provisional honesty (14 tests).
+- `tests_registry_last_run.log`, `tests_runner_last_run.log`, `tests_guards_last_run.log`, `tests_all_last_run.log` â€” captured focused test output.
+- `docs/RESUME_OPTIMIZER_ARCHITECTURE.md` â€” architecture baseline.
+- `docs/ENGINEERING_FAILURES_AND_LESSONS.md` â€” defect records for the Phase 9E/9F stale-reuse routing defect and the B2.54f canonical-scope policy migration defect.
+- `IMPLEMENTATION_PLAN.md` â€” B2.55.0 assignment including documented (not implemented) B2.55.0h lifecycle/migration harness.
+- `PROGRESS.md` â€” current handover and results.
 
 ## Agent tool selection and acceptance
 
@@ -169,3 +169,9 @@ Private replay artifacts, logs and backup folders must not be committed.
 The strict architecture guard independently checks minimum source, test, defect and dependency mappings and validation floors for the three Skills protections. Additive mappings are allowed. Intentional contract migrations require explicit review and negative regression coverage. CI runs registry validation and strict guards before existing automated checks on its configured branches. This is not proof of exhaustive runtime caller coverage or native acceptance.
 
 For significant repairs, record root cause, production entry, focused regression, registry mapping, lesson and remaining acceptance evidence before claiming completion. Keep owner-only Quick/Full execution rules unchanged.
+
+- Manual disposable launch and optional database cloning: [Disposable testing](docs/DISPOSABLE_TESTING.md).
+
+### B3.5 promotion preflight
+
+Run `python -B diagnostics/tools/promotion_preflight.py --json` before targeted validation to capture the source inventory snapshot. Then run the targeted runner against all source paths in the report (including untracked source). Supply its executed JSON report and the snapshot using `--validation-report` and `--inventory-snapshot`. Repeat these flags in matched pairs for affected reruns; preflight invalidates older passing modules selected by source changes. Supply `--native-observation` with a saved representative execution readback including current search version, generation and verification IDs, construction/verification counts and selected DOCX/PDF filenames and SHA256s. Full acceptance additionally requires `--native-acceptance` with the current source digest, owner review, acceptance statuses and exact artifact hashes. `--strict` returns 1 for blocked promotion; `--require-full` returns 2 for an interim-eligible result with full acceptance pending. The existing CI workflow additionally runs the focused diagnostic contract tests. Private artifacts are inventoried and never staged by this tool. Interim eligibility requires the owner to review staging lists; native quality acceptance remains separate.

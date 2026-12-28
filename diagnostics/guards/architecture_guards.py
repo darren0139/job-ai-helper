@@ -1314,13 +1314,81 @@ MANDATORY_SKILLS_CONTRACTS = {'REG-SKILLS-ADMISSION-004': {'source_paths': ['tai
                             'required_validation_level': 'L3'}}
 
 
-def guard_mandatory_skills_contracts(registry_path: Path) -> dict[str, Any]:
-    name = "mandatory_skills_contracts"
+MANDATORY_B35_CONTRACTS = {'REG-B35-SEARCH-011': {'source_paths': ['tailoring/b228h_candidate_search.py',
+                                         'tailoring/joint_gap_campaign_b228d5.py',
+                                         'tailoring/b35_skill_utility.py',
+                                         'tailoring/b35_joint_skill_admission.py',
+                                         'tailoring/stable_tailoring_ranking.py',
+                                         'database/phase9f_tailoring_execution_manager.py'],
+                        'test_paths': ['tests/test_b228h_complete_search.py',
+                                       'tests/test_b35c3a_skill_utility.py',
+                                       'tests/test_b35_search_identity.py'],
+                        'defect_ids': ['B35-SEARCH-IDENTITY',
+                                       'B35-SCREENING-BUDGET',
+                                       'B35-EQUIVALENT-CONTEXTS'],
+                        'required_validation_level': 'L3'},
+ 'REG-B35-REUSE-012': {'source_paths': ['tailoring/b35_capacity_settings.py',
+                                        'tailoring/b35_evidence_profile_reuse.py',
+                                        'tailoring/capability_taxonomy.py',
+                                        'tailoring/unified_content_quality_b243.py',
+                                        'tailoring/technology_display.py',
+                                        'tailoring/technology_first_skill_admission.py',
+                                        'taxonomy_discovery/source_authority.py',
+                                        'taxonomy_discovery/technology_registry.py',
+                                        'tailoring/evidence_cache_lifecycle.py'],
+                       'test_paths': ['tests/test_b35_capacity_settings.py',
+                                      'tests/test_b35_evidence_profile_diagnostics.py',
+                                      'tests/test_b35_evidence_profile_reuse.py',
+                                      'tests/test_b35_policy_path_reuse.py',
+                                      'tests/test_b35_prepared_requirement_identity.py',
+                                      'tests/test_b35_quality_context_reuse.py',
+                                      'tests/test_b35_registry_preparation.py',
+                                      'tests/test_b35_requirement_classification_reuse.py',
+                                      'tests/test_b35_taxonomy_text_reuse.py'],
+                       'defect_ids': ['B35-CACHE-BYPASS', 'B35-CACHE-IDENTITY'],
+                       'required_validation_level': 'L2'},
+ 'REG-B35-HEALTH-013': {'source_paths': ['tailoring/b35_optimization_health.py',
+                                         'tailoring/b35_health_dashboard.py',
+                                         'tailoring/b35_screening_profile.py',
+                                         'tailoring/evidence_cache_management_ui.py',
+                                         'tailoring/phase9f_navigation_state.py'],
+                        'test_paths': ['tests/test_b35_health_dashboard.py',
+                                       'tests/test_b35_optimization_health.py',
+                                       'tests/test_b35_screening_profile.py',
+                                       'tests/test_evidence_cache_management_b252e.py'],
+                        'defect_ids': ['B35-HISTORICAL-TELEMETRY',
+                                       'B35-SPACE-MEASUREMENT',
+                                       'B35-POSITIONAL-UI'],
+                        'required_validation_level': 'L3'},
+ 'REG-B35-PROMOTION-014': {'source_paths': ['tools/b35_screening_replay.py',
+                                            'tools/disposable_streamlit.py',
+                                            'Disposable_Streamlit.cmd',
+                                            'Mount_Test_Database.ps1',
+                                            'diagnostics/tools/promotion_preflight.py',
+                                            'diagnostics/guards/architecture_guards.py',
+                                            '.github/workflows/ci.yml'],
+                           'test_paths': ['tests/test_b35_screening_replay.py',
+                                          'diagnostics/tests/test_promotion_preflight.py',
+                                          'diagnostics/tests/test_b35_disposable_isolation.py',
+                                          'diagnostics/tests/test_architecture_guards.py'],
+                           'defect_ids': ['B35-UNTRACKED-SOURCE', 'B35-DISPOSABLE-ISOLATION'],
+                           'required_validation_level': 'L2'},
+ 'REG-B35-QUALITY-015': {'source_paths': ['tailoring/b35_joint_skill_admission.py',
+                                          'tailoring/b228h_candidate_search.py',
+                                          'tailoring/joint_gap_campaign_b228d5.py',
+                                          'tailoring/b35_optimization_health.py'],
+                         'test_paths': ['tests/test_b35c2_joint_skill_admission.py',
+                                        'tests/test_b228d5_space_reinvestment.py',
+                                        'tests/test_b35_optimization_health.py'],
+                         'defect_ids': ['B35-OOP-ELIGIBILITY', 'B35-QUALITY-REINVESTMENT'],
+                         'required_validation_level': 'L4'}}
+
+def _guard_mandatory_contracts(registry_path: Path, name: str, contracts: dict) -> dict[str, Any]:
     data, errors = _load_registry_data(registry_path)
     if errors or data is None or not isinstance(data.get("entries"), list):
         return _fail(name, "Cannot read mandatory contracts.", [str(errors or "invalid entries")])
     issues = []
-    for pid, minimum in MANDATORY_SKILLS_CONTRACTS.items():
+    for pid, minimum in contracts.items():
         matches = [e for e in data["entries"] if isinstance(e, dict) and e.get("protection_id") == pid]
         if len(matches) != 1:
             issues.append(f"{pid}: expected exactly one registration")
@@ -1336,9 +1404,17 @@ def guard_mandatory_skills_contracts(registry_path: Path) -> dict[str, Any]:
                 if missing:
                     issues.append(f"{pid}: missing {field}: {missing}")
     if issues:
-        return _fail(name, "Mandatory Skills regression contracts weakened.", issues)
-    return _pass(name, "Mandatory Skills mappings and validation floors preserved.",
-                 {"contract_count": len(MANDATORY_SKILLS_CONTRACTS)})
+        return _fail(name, "Mandatory regression contracts weakened.", issues)
+    return _pass(name, "Mandatory mappings and validation floors preserved.",
+                 {"contract_count": len(contracts)})
+
+
+def guard_mandatory_skills_contracts(registry_path: Path) -> dict[str, Any]:
+    return _guard_mandatory_contracts(registry_path, "mandatory_skills_contracts", MANDATORY_SKILLS_CONTRACTS)
+
+
+def guard_mandatory_b35_contracts(registry_path: Path) -> dict[str, Any]:
+    return _guard_mandatory_contracts(registry_path, "mandatory_b35_contracts", MANDATORY_B35_CONTRACTS)
 
 
 def build_guards() -> list[tuple[str, Callable[[dict[str, Any]], dict[str, Any]]]]:
@@ -1350,6 +1426,10 @@ def build_guards() -> list[tuple[str, Callable[[dict[str, Any]], dict[str, Any]]
         (
             "mandatory_skills_contracts",
             lambda ctx: guard_mandatory_skills_contracts(ctx["registry"]),
+        ),
+        (
+            "mandatory_b35_contracts",
+            lambda ctx: guard_mandatory_b35_contracts(ctx["registry"]),
         ),
         (
             "policy_identity_registration",

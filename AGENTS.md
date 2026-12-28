@@ -1,13 +1,5 @@
 # AGENTS.md
 
-## Test commands
-
-On Windows, use `run_tests_quick` while iterating and `run_tests`
-before declaring work complete.
-
-On Linux, macOS, WSL, or GitHub Actions, use
-`python scripts/run_project_checks.py --mode quick` while iterating and
-`python scripts/run_project_checks.py --mode full` for the final checkpoint.
 
 ## Repository
 
@@ -18,15 +10,22 @@ supported development and CI version.
 ### Testing scope and efficiency
 
 
-- Do not run the full project regression suite after every incremental change.
-- Run targeted unit and integration tests for the affected modules.
-- Use the existing disposable browser harness for actual UI acceptance testing.
-- Capture complete test output to a local log to prevent truncated failure summaries.
-- If a test fails, investigate and rerun the affected test or module first.
-- Run the full regression suite only once at the final milestone checkpoint, after implementation and focused validation are complete.
-- Do not repeatedly run the full suite for cosmetic UI changes.
-- Preserve zero paid API calls and zero production database writes.
+### Testing scope and execution authority
 
+- Quick and Full project regression suites are reserved exclusively for manual execution by the repository owner.
+- Agents must never execute Quick or Full regression modes, including at milestone completion, before committing, or before pushing.
+- Do not bypass this restriction through unrestricted unittest discovery, pytest discovery, equivalent scripts, delegated agents, or indirect execution.
+- Use the dependency-aware targeted regression runner to identify and execute affected tests.
+- Run focused unit tests, relevant integration tests, registry validation and applicable architecture guards.
+- For production behavior changes, perform scoped acceptance testing through the actual production entry point where applicable.
+- Use disposable workspaces and existing browser or native replay harnesses.
+- Capture complete test output in local logs.
+- Investigate failures and rerun only the affected tests and relevant dependencies.
+- Report missing coverage, unresolved failures and unavailable acceptance environments explicitly.
+- At milestone completion, report targeted validation results and provide any recommended manual regression commands without executing them.
+- Never claim that Quick or Full regression passed unless the repository owner supplied the corresponding results.
+
+This policy applies to all agents, subagents, diagnostic workflows and implementation milestones.
 
 
 The runner compiles repository Python files, executes configured zero-cost
@@ -96,7 +95,7 @@ Windows, followed by the existing Streamlit startup health check.
    saved readback or visible button is not an executed end-to-end workflow.
 7. Record commands, exit codes, assertion results, artifact identities, limitations
    and remaining acceptance work. Update relevant registry/lessons records when
-   a significant defect is confirmed. Run full regression at the final checkpoint.
+   a significant defect is confirmed. Report manual Quick/Full commands to the owner; never execute them.
 
 ## Optimizer and lifecycle acceptance contracts
 
@@ -131,3 +130,9 @@ into overall acceptance. State whether the requested production behavior actuall
 executed and improved. Keep unrelated changes and private artifacts out of staging;
 never commit or push without explicit permission. If blocked, state the exact
 missing prerequisite and next command rather than creating another framework.
+
+## B3.5 promotion checks
+
+- Review tracked and untracked source together before proposing staging boundaries. Use the existing promotion preflight and exclude private artifacts.
+- Treat fitted-result compatibility, cache effectiveness, current execution telemetry and exact native quality acceptance as distinct checks. A filled page or cache hit rate alone proves no quality gain.
+- Preserve pending eligibility, repeated-screening, deadline and physical reinvestment gaps until actual native evidence resolves them.
