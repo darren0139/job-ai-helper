@@ -1270,11 +1270,86 @@ def guard_readback_fail_closed(
 # ---------------------------------------------------------------------------
 
 
+# Independent minimum contract: registry edits cannot silently remove these mappings.
+# Intentional migrations must update this contract and its regression tests together.
+MANDATORY_SKILLS_CONTRACTS = {'REG-SKILLS-ADMISSION-004': {'source_paths': ['tailoring/adaptive_skill_selection_v2.py',
+                                               'tailoring/skill_project_support.py',
+                                               'tailoring/skills_section_tailor.py',
+                                               'tailoring/b228h_evidence_pool.py',
+                                               'resume_builder/adaptive_skill_restoration.py',
+                                               'tailoring/technology_first_skill_admission.py',
+                                               'tailoring/b35_joint_skill_admission.py',
+                                               'tailoring/joint_gap_campaign_b228d5.py',
+                                               'tailoring/b228h_candidate_search.py'],
+                              'test_paths': ['tests/test_b228a_adaptive_skills_retention.py',
+                                             'tests/test_b254d_skill_generation_categories.py',
+                                             'tests/test_adaptive_skills_v2.py',
+                                             'tests/test_b35c2_joint_skill_admission.py',
+                                             'tests/test_b228h_complete_search.py',
+                                             'tests/test_b228d6_live_joint.py',
+                                             'tests/test_b254d_technology_first_policy.py'],
+                              'depends_on': ['REG-SNAPSHOT-005', 'REG-SKILLS-CLASSIFICATION-009'],
+                              'defect_ids': ['B2.28a', 'B2.49a', 'SKILLS-ADMISSION', 'B3.5c-2'],
+                              'required_validation_level': 'L3'},
+ 'REG-SKILLS-CLASSIFICATION-009': {'source_paths': ['tailoring/technology_display.py',
+                                                    'tailoring/technology_first_skill_admission.py'],
+                                   'test_paths': ['tests/test_b35_shared_technology_classification.py',
+                                                  'tests/test_b254d_technology_first_policy.py'],
+                                   'depends_on': [],
+                                   'defect_ids': ['B3.5c-1'],
+                                   'required_validation_level': 'L1'},
+ 'REG-SKILLS-UTILITY-010': {'source_paths': ['tailoring/b35_skill_utility.py',
+                                             'tailoring/skill_selection_relevance.py',
+                                             'tailoring/b228h_candidate_search.py',
+                                             'tailoring/b35_joint_skill_admission.py',
+                                             'tailoring/stable_tailoring_ranking.py',
+                                             'tailoring/skill_project_support.py'],
+                            'test_paths': ['tests/test_b35c3a_skill_utility.py',
+                                           'tests/test_b228_skill_selection_relevance.py',
+                                           'tests/test_b228h_complete_search.py',
+                                           'tests/test_b228d6_live_joint.py'],
+                            'depends_on': ['REG-SKILLS-ADMISSION-004',
+                                           'REG-SKILLS-CLASSIFICATION-009'],
+                            'defect_ids': ['B3.5c-3a', 'B3.5c-3b-1'],
+                            'required_validation_level': 'L3'}}
+
+
+def guard_mandatory_skills_contracts(registry_path: Path) -> dict[str, Any]:
+    name = "mandatory_skills_contracts"
+    data, errors = _load_registry_data(registry_path)
+    if errors or data is None or not isinstance(data.get("entries"), list):
+        return _fail(name, "Cannot read mandatory contracts.", [str(errors or "invalid entries")])
+    issues = []
+    for pid, minimum in MANDATORY_SKILLS_CONTRACTS.items():
+        matches = [e for e in data["entries"] if isinstance(e, dict) and e.get("protection_id") == pid]
+        if len(matches) != 1:
+            issues.append(f"{pid}: expected exactly one registration")
+            continue
+        entry = matches[0]
+        for field, required in minimum.items():
+            actual = entry.get(field)
+            if field == "required_validation_level":
+                if actual not in [f"L{i}" for i in range(int(required[1:]), 6)]:
+                    issues.append(f"{pid}: weakened validation level {actual!r}")
+            else:
+                missing = [v for v in required if not isinstance(actual, list) or v not in actual]
+                if missing:
+                    issues.append(f"{pid}: missing {field}: {missing}")
+    if issues:
+        return _fail(name, "Mandatory Skills regression contracts weakened.", issues)
+    return _pass(name, "Mandatory Skills mappings and validation floors preserved.",
+                 {"contract_count": len(MANDATORY_SKILLS_CONTRACTS)})
+
+
 def build_guards() -> list[tuple[str, Callable[[dict[str, Any]], dict[str, Any]]]]:
     return [
         (
             "registry_integrity",
             lambda ctx: guard_registry_integrity(ctx["root"], ctx["registry"]),
+        ),
+        (
+            "mandatory_skills_contracts",
+            lambda ctx: guard_mandatory_skills_contracts(ctx["registry"]),
         ),
         (
             "policy_identity_registration",

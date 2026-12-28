@@ -163,3 +163,9 @@ Existing production validation tools (outside diagnostics):
 
 Read `docs/ENGINEERING_FAILURES_AND_LESSONS.md` for defect-specific prevention.
 Private replay artifacts, logs and backup folders must not be committed.
+
+### Mandatory Skills regression contracts (B3.5g-1c)
+
+The strict architecture guard independently checks minimum source, test, defect and dependency mappings and validation floors for the three Skills protections. Additive mappings are allowed. Intentional contract migrations require explicit review and negative regression coverage. CI runs registry validation and strict guards before existing automated checks on its configured branches. This is not proof of exhaustive runtime caller coverage or native acceptance.
+
+For significant repairs, record root cause, production entry, focused regression, registry mapping, lesson and remaining acceptance evidence before claiming completion. Keep owner-only Quick/Full execution rules unchanged.

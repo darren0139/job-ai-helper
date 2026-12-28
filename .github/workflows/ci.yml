@@ -60,6 +60,12 @@ jobs:
       - name: Check dependency consistency
         run: python -m pip check
 
+      - name: Validate regression registry
+        run: python diagnostics/registry/validate_registry.py
+
+      - name: Enforce diagnostic architecture contracts
+        run: python diagnostics/guards/architecture_guards.py --strict --json
+
       - name: Run automated project checks
         run: python scripts/run_project_checks.py --mode full --ci
 
