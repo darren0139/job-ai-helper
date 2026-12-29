@@ -516,6 +516,7 @@
       "protection_id": "REG-B35-SPACE-016",
       "source_paths": [
         "tailoring/b35_space_ledger.py",
+        "tools/b35_native_space_acceptance.py",
         "tailoring/b35_packing_telemetry.py",
         "tailoring/b35_optimization_health.py",
         "tailoring/b35_health_dashboard.py",
@@ -525,6 +526,7 @@
       ],
       "test_paths": [
         "tests/test_b35_space_ledger.py",
+        "tests/test_b35_native_space_acceptance.py",
         "tests/test_b35_packing_telemetry.py",
         "tests/test_b35_optimization_health.py",
         "tests/test_b35_health_dashboard.py",
@@ -543,7 +545,7 @@
       ],
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Native Apps 27/162/163 acceptance pending; historical missing artifacts remain unknown.",
+        "Bounded native selected paths and exact packing readback passed for Apps 27/162. App 163 isolated fresh fit, checkpoint continuation, historical/browser comparison and full L4 acceptance pending; historical missing artifacts remain unknown.",
         "Checkpoint scheduling concern: fresh screening can replace restored pending candidates; reproduce production revisit and preserve exact context, bounded budget, cancellation and acceptance floors in B3.5c-3c-2.",
         "No whole-lifecycle totals or shared restoration deadline."
       ]
