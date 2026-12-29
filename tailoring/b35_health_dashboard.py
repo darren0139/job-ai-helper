@@ -56,12 +56,17 @@ def render_health(st, health):
         st.caption(f"{row['status']} · {row.get('outcome') or 'Outcome not recorded'}")
         meter(st, 'Cache hits / requests', row['hits'], row['requests'], 'requests')
         details = row['details']
+        st.caption('Recorded effective capacity source: ' + str(details.get('capacity_source') or 'Not measured'))
         if row['layer'] == 'Evidence relevance':
             limits = details.get('limits') or {}
+            counts = details.get('counts') or {}
+            metrics(st, [('Cache hits', counts.get('cache_hits'), ''), ('Cache misses', counts.get('cache_misses'), ''), ('Capacity evictions', counts.get('cache_evictions'), ''), ('Payload capacity bypasses', counts.get('oversize_bypasses'), '')])
             meter(st, 'Peak cached entries', details.get('peak_entries'), limits.get('entries'), 'entries', warn=True)
             meter(st, 'Largest input / individual input limit', details.get('max_key_chars'), limits.get('payload_bytes'), 'bytes', warn=True)
             st.caption('Input size is not total cache memory. Limits shown are those recorded for this attempt.')
         else:
+            misses = row['requests'] - row['hits'] if number(row['requests']) and number(row['hits']) and row['requests'] >= row['hits'] else None
+            metrics(st, [('Cache hits', row['hits'], ''), ('Cache misses', misses, ''), ('Capacity bypasses', details.get('capacity_bypasses'), ''), ('Registry rebuilds', details.get('builds'), '')])
             meter(st, 'Registry labels examined / preparation limit', details.get('max_labels'), details.get('label_limit'), 'labels', warn=True)
         for warning in row['warnings']:
             st.warning({'payload_limit_bypasses':'Inputs exceeded the cache input limit; reuse was bypassed.',

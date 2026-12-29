@@ -10,9 +10,10 @@ from tailoring.b35_evidence_profile_reuse import evidence_profile_diagnostics
 class CapacitySettingsTests(unittest.TestCase):
     def test_legacy_and_invalid_values(self):
         self.assertEqual(lifecycle.validate_settings({})['optimization_capacity']['entries'], 512)
-        for value in (True, 127, 2049, 512.0):
-            with self.assertRaises(ValueError):
-                lifecycle.validate_settings({'optimization_capacity': {'entries': value}})
+        for name, (default, low, high) in lifecycle.OPTIMIZATION_CAPACITY.items():
+            for value in (True, low - 1, high + 1, float(default)):
+                with self.subTest(name=name, value=value), self.assertRaises(ValueError):
+                    lifecycle.validate_settings({'optimization_capacity': {name: value}})
 
     def test_snapshot_and_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -281,6 +281,37 @@ class ManagementTests(unittest.TestCase):
             self.assertEqual((export["application_id"], export["generation_id"]), (1, "synthetic"))
             workspace.assert_not_called()
 
+    def test_application_panel_capacity_changes_persist_without_inventory_or_policy_reset(self):
+        from streamlit.testing.v1 import AppTest
+        lifecycle.save_settings(self.path, {"persistent_enabled": False})
+        script = ("import streamlit as st\n"
+                  "from tailoring.evidence_cache_management_ui import render_application_cache\n"
+                  f"render_application_cache(st, 1, {{'generation_id': 'current'}}, {str(self.db)!r})\n")
+        with (patch.object(CacheManagement, "cache_path_for_workspace", return_value=self.path),
+              patch.object(CacheManagement, "for_workspace", return_value=self.manager) as manager):
+            app = AppTest.from_string(script).run(timeout=45)
+            self.assertFalse(app.exception)
+            self.assertIn("Cache Capacity Settings", [item.value for item in app.subheader])
+            values = {"Evidence relevance entries": 640, "Maximum individual evidence input (bytes)": 786432,
+                      "Technology registry labels": 5120}
+            for label, value in values.items():
+                next(item for item in app.number_input if item.label == label).set_value(value)
+            next(item for item in app.button if item.label == "Save capacity settings").click()
+            run_with_cache_panel(app)
+            self.assertFalse(app.exception)
+            self.assertTrue(any("saved" in notice.value for notice in app.success))
+            expected = dict(zip(("entries", "payload_bytes", "registry_labels"), values.values()))
+            self.assertEqual(lifecycle.load_settings(self.path)["optimization_capacity"], expected)
+            app = AppTest.from_string(script).run(timeout=45)
+            self.assertEqual({item.label: item.value for item in app.number_input}, values)
+            next(item for item in app.button if item.label == "Restore capacity defaults").click()
+            run_with_cache_panel(app)
+            self.assertFalse(app.exception)
+            self.assertEqual(lifecycle.load_settings(self.path)["optimization_capacity"], lifecycle.default_settings()["optimization_capacity"])
+            self.assertFalse(lifecycle.load_settings(self.path)["persistent_enabled"])
+            manager.assert_not_called()
+            self.assertFalse(self.path.exists())
+
     def test_effective_configuration_discloses_environment_precedence(self):
         from tailoring.evidence_cache_management_ui import _effective_configuration
 

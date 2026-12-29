@@ -47,11 +47,17 @@ class CacheManagement:
         self.path = Path(path).resolve()
 
     @classmethod
-    def for_workspace(cls, database_path):
+    def cache_path_for_workspace(cls, database_path):
         database = Path(database_path).resolve(strict=True)
         path = CACHE_PATH.resolve()
         if path == database or (path.exists() and path.samefile(database)):
             raise ValueError("Unsafe cache location")
+        return path
+
+    @classmethod
+    def for_workspace(cls, database_path):
+        path = cls.cache_path_for_workspace(database_path)
+        database = Path(database_path).resolve(strict=True)
         return cls(timed_ui_call("cache_evidence_profile", workspace_profile_identity, database), path)
 
     @contextmanager

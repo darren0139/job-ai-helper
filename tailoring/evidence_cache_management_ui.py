@@ -462,6 +462,60 @@ def _entry_controls(st, manager, database_path, *, application=None, prefix="cac
             st.info(message)
 
 
+def _optimization_capacity_inputs(st, settings, prefix, version):
+    values = {}
+    for name, label in (("entries", "Evidence relevance entries"),
+                        ("payload_bytes", "Maximum individual evidence input (bytes)"),
+                        ("registry_labels", "Technology registry labels")):
+        _, low, high = lifecycle.OPTIMIZATION_CAPACITY[name]
+        values[name] = st.number_input(label, min_value=low, max_value=high,
+                                       value=settings["optimization_capacity"][name],
+                                       key=f"{prefix}_{name}_{version}")
+    return values
+
+
+def _application_capacity_settings(st, database_path, prefix):
+    st.subheader("Cache Capacity Settings")
+    st.caption("Configured limits apply to the next campaign. Active campaigns retain their original snapshot. The individual input limit is not total cache memory.")
+    if message := st.session_state.pop(f"{prefix}_capacity_notice", None):
+        st.success(message)
+    if error := st.session_state.pop(f"{prefix}_capacity_error", None):
+        st.error(error)
+    try:
+        path = CacheManagement.cache_path_for_workspace(database_path)
+        settings = lifecycle.load_settings(path)
+    except UNAVAILABLE:
+        st.warning("Cache settings are unavailable. Use the global Cache Settings page to repair them.")
+        return
+    source = "Workspace settings" if lifecycle.settings_path(path).exists() else "Built-in defaults"
+    st.caption("Effective capacity for the next campaign · " + source)
+    capacity = settings["optimization_capacity"]
+    st.caption(f"{capacity['entries']:,} relevance entries · {capacity['payload_bytes']:,} bytes per input · {capacity['registry_labels']:,} registry labels")
+    version_key = f"{prefix}_capacity_version"
+    version = st.session_state.get(version_key, 0)
+    def save_capacity(restore=False):
+        try:
+            # The form callback receives the submitted widget values before the
+            # fragment redraws. Preserve unrelated persistent cache settings.
+            values = {} if restore else {
+                name: st.session_state[f"{prefix}_capacity_{name}_{version}"]
+                for name in lifecycle.OPTIMIZATION_CAPACITY
+            }
+            current = lifecycle.load_settings(path)
+            current["optimization_capacity"] = lifecycle.validate_optimization_capacity(values)
+            lifecycle.save_settings(path, current)
+        except UNAVAILABLE:
+            st.session_state[f"{prefix}_capacity_error"] = "Cache capacity settings could not be saved."
+            return
+        st.session_state[version_key] = version + 1
+        st.session_state[f"{prefix}_capacity_notice"] = ("Cache capacity defaults restored." if restore else "Cache capacity settings saved.") + " Applies to the next campaign."
+
+    with st.form(f"{prefix}_capacity_form_{version}"):
+        _optimization_capacity_inputs(st, settings, f"{prefix}_capacity", version)
+        st.form_submit_button("Save capacity settings", on_click=save_capacity)
+        st.form_submit_button("Restore capacity defaults", on_click=save_capacity, args=(True,))
+
+
 def _settings(st, manager):
     if message := st.session_state.pop("cache_settings_save_notice", None):
         st.success(message)
@@ -480,14 +534,7 @@ def _settings(st, manager):
         st.caption("The combined limit can be lower than the sum of layer limits.")
         st.markdown("**Execution-local optimization capacity**")
         st.caption("Applies to the next joint search. These limits are independent of persistent SQLite storage and are not a total RAM budget.")
-        local = {}
-        for name, label in (("entries", "Evidence relevance entries"),
-                            ("payload_bytes", "Maximum individual evidence input (bytes)"),
-                            ("registry_labels", "Technology registry labels")):
-            default, low, high = lifecycle.OPTIMIZATION_CAPACITY[name]
-            local[name] = st.number_input(label, min_value=low, max_value=high,
-                                          value=settings["optimization_capacity"][name],
-                                          key=f"optimization_capacity_{name}_{version}")
+        local = _optimization_capacity_inputs(st, settings, "optimization_capacity", version)
         limits, switches = {}, {}
         with st.expander("Advanced cache settings"):
             for layer, label in LAYERS.items():
@@ -716,6 +763,7 @@ def _render_application_cache(st, application_id, fit, database_path, *, job_tit
     with panel:
         st.caption("Recorded execution statistics and current reusable cache entries are separate.")
         st.caption(f"Selected saved generation: {generation_id or 'Unavailable'}. These measurements describe the execution that produced this document, not the latest Generate & Fit action. Restoring a cached document does not rerun optimization.")
+        _application_capacity_settings(st, database_path, prefix)
         _activity(st, receipt)
         actions, exports = st.columns(2)
         inspect_key = f"{prefix}_inspect"
