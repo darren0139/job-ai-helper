@@ -119,7 +119,7 @@ class QualityPreservationTests(unittest.TestCase):
         carmod = ModuleType('resume_builder.car_retention'); carmod.evaluate_car_retention = car
         merger = ModuleType('resume_builder.evidence_aware_fitting'); merger.fuse_project_bullets = fixture_merge
         with patch.dict('sys.modules', {'tailoring.b228h_evidence_pool': fake, 'resume_builder.car_retention': carmod, 'resume_builder.evidence_aware_fitting': merger}):
-            candidates, _ = propose_complete({'projects': []}, p, fit, {'canonical_requirements': []}, {}, settings)
+            candidates, diagnostic = propose_complete({'projects': []}, p, fit, {'canonical_requirements': []}, {}, settings)
         single = next(c for c in candidates if c.get('b239b_method') == 'literal_shared_clause_fusion' and c['strategy'] == 'general_project_narrative')
         changed = single['projects']['recommended_projects'][0]
         self.assertEqual(visible_literal_fusion_sources(r, changed), (a, b))
@@ -128,6 +128,10 @@ class QualityPreservationTests(unittest.TestCase):
         combined = next(c for c in candidates if c['strategy'] == 'merge_and_reinvest' and c.get('b239b_method') == 'literal_shared_clause_fusion')
         self.assertEqual(combined['projects']['recommended_projects'][0]['draft_bullets'], [*changed['draft_bullets'], extra])
         self.assertNotIn('b234_consolidation', combined)
+        counts = diagnostic['b35_literal_fusion_counts']
+        for kind in ('standalone', 'reinvestment'):
+            self.assertGreaterEqual(counts['shortlisted'][kind], 1)
+            self.assertGreaterEqual(counts['constructed'][kind], counts['shortlisted'][kind])
 
     def test_historical_quality_requires_exact_docx_and_native_floors(self):
         from docx import Document

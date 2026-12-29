@@ -151,6 +151,33 @@ def shared_deadline_valid(joint):
         return False
 
 
+def literal_fusion_readback(joint, docx_hash, pdf_hash):
+    """Report independent probe outcomes; never sum alternative space deltas."""
+    segments = []
+    for name, campaign in (("main", joint.get("campaign")),
+                           ("restoration", (joint.get("final_restoration") or {}).get("campaign"))):
+        if not campaign:
+            continue
+        rows = []
+        for probe in campaign.get("probes", []):
+            if probe.get("b239b_method") != "literal_shared_clause_fusion":
+                continue
+            verified = probe.get("status") in ("verified_feasible", "verified_intermediate")
+            exact = probe.get("b239b_exact_document_quality_verified") is True
+            delta = probe.get("space_consumed_vs_round_incumbent_pt")
+            measured = verified and exact and type(delta) in (int, float) and math.isfinite(delta)
+            rows.append({"signature": probe.get("signature"), "strategy": probe.get("strategy"),
+                         "status": probe.get("status"), "reason": probe.get("reason"),
+                         "exact_quality_verified": exact,
+                         "selected_artifact_match": bool(verified and exact and
+                             probe.get("docx_sha256") == docx_hash and probe.get("pdf_sha256") == pdf_hash),
+                         "net_recovered_pt": max(0, -delta) if measured else None,
+                         "net_consumed_pt": max(0, delta) if measured else None})
+        segments.append({"segment": name, "screenings": campaign.get("b35_literal_fusion_screenings"),
+                         "probes": rows})
+    return segments
+
+
 def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, artifacts=None,
            prior_checkpoint=None, execution_report=None):
     artifacts = dict(artifacts or {})
@@ -329,7 +356,15 @@ def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, ar
               'Existing exact Phase 8 approval floor and saved whole-resume policy binding; no scoring rerun')
     else:
         record('quality_and_approval_protections', NOT_EXERCISED, 'No current approval decision independently validated')
-    return {'application_id': state['application_id'], 'generation_id': state['generation_id'],
+    fusion = literal_fusion_readback(joint, docx_hash, pdf_hash)
+    fusion_probes = [p for segment in fusion for p in segment['probes']]
+    verified_fusion = [p for p in fusion_probes if p['status'] in ('verified_feasible', 'verified_intermediate')]
+    if verified_fusion:
+        check('literal_fusion_proof', all(p['exact_quality_verified'] for p in verified_fusion),
+              'Saved native exact-document proof flag for verified literal fusion probes')
+    else:
+        record('literal_fusion_proof', NOT_EXERCISED, 'No verified literal fusion probe; no improvement claim')
+    return {'literal_fusion': fusion, 'application_id': state['application_id'], 'generation_id': state['generation_id'],
             'historical': historical, 'docx': str(docx), 'pdf': str(pdf), 'docx_sha256': docx_hash,
             'pdf_sha256': pdf_hash, 'verification_id': receipt.get('verification_id'),
             'phase8_stored_path_currentness': currentness, 'approval_floor': floor, 'approval_ready': receipt.get('approval_ready'), 'verdict': receipt.get('verdict'),

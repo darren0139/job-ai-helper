@@ -698,6 +698,11 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
                     receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
                     receipt.setdefault("initial_pool", diagnostic)
+                    if "b35_literal_fusion_counts" in diagnostic:
+                        receipt.setdefault("b35_literal_fusion_screenings", []).append({
+                            "frontier_signature": queue_root_signature,
+                            "counts": diagnostic["b35_literal_fusion_counts"],
+                        })
                     if final_density:
                         receipt["density_frontiers_screened"] = receipt.get("density_frontiers_screened", 0) + 1
                         receipt["last_density_frontier_docx_sha256"] = (

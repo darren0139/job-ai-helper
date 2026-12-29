@@ -1079,6 +1079,14 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                 else "no_current_requirement_gain_or_base_recovery_signal" if not item["hits"]
                 else "no_move_within_constraints_or_combination_beam"
             )
+    # Counts are per screening pass, not unique campaign-wide candidates.
+    admission["b35_literal_fusion_counts"] = {
+        stage: {kind: sum(c.get("b239b_method") == "literal_shared_clause_fusion"
+                         and (c.get("strategy") == "merge_and_reinvest") == (kind == "reinvestment")
+                         for c in rows)
+                for kind in ("standalone", "reinvestment")}
+        for stage, rows in (("constructed", raw), ("shortlisted", useful), ("deferred", deferred))
+    }
     admission.update(constructed_candidate_count=len(raw), cheap_evaluation_count=len(raw),
                      duplicate_candidate_count=len(raw) - len(distinct), shortlisted_candidate_count=len(useful),
                      candidate_families=dict(shortlisted), combination_beam_width=BEAM_WIDTH,

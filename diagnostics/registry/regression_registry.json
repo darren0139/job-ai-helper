@@ -555,6 +555,36 @@
         "Ordinary controlled campaign confirmed promising checkpoint slate replacement; v29 requires exact context and native revalidation. Representative compatible checkpoint revisit remains pending.",
         "No whole-lifecycle totals. Historical restoration deadlines remain unknown. Bounded App 27 and App 162 shared envelope and App 27 browser readback pass; native compatible checkpoint continuation, App 163, stage-specific estimate calibration and full L4 acceptance remain pending."
       ]
+    },
+    {
+      "protection_id": "REG-B35-REDUNDANCY-017",
+      "defect_ids": [
+        "B35-REST-CLAIM-EQUIVALENCE",
+        "B35-LITERAL-FUSION-REINVESTMENT"
+      ],
+      "description": "Preserve authenticated consolidation and bounded native outcome readback.",
+      "source_paths": [
+        "tailoring/phase9f_bullet_redundancy.py",
+        "tailoring/project_narrative_b239b.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tools/b35_native_space_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_bullet_redundancy.py",
+        "tests/test_b254e_conceptual_redundancy.py",
+        "tests/test_project_narrative_b239b.py",
+        "tests/test_project_narrative_b239b1.py",
+        "tests/test_b35_native_space_acceptance.py"
+      ],
+      "depends_on": [
+        "REG-B35-SPACE-016"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled proposal regressions passed; native adoption and actual space recovery pending. Screening counts are per pass; missing historical counts remain unknown."
+      ]
     }
   ]
 }

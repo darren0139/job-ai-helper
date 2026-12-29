@@ -45,6 +45,23 @@ class NativeSpaceAcceptanceTests(unittest.TestCase):
     def assert_status(self, contract, status, historical=False):
         self.assertEqual(self.report(historical)[contract]['status'], status)
 
+
+    def test_literal_fusion_readback_keeps_alternatives_separate(self):
+        from tools.b35_native_space_acceptance import literal_fusion_readback
+        probe = dict(b239b_method='literal_shared_clause_fusion', status='verified_feasible',
+                     b239b_exact_document_quality_verified=True, docx_sha256='d', pdf_sha256='p',
+                     space_consumed_vs_round_incumbent_pt=-12)
+        joint = {'campaign': {'probes': [probe, dict(probe, status='rejected'),
+                                         dict(probe, pdf_sha256='other')]}}
+        segment, = literal_fusion_readback(joint, 'd', 'p')
+        self.assertIsNone(segment['screenings'])
+        first, rejected, alternative = segment['probes']
+        self.assertTrue(first['selected_artifact_match'])
+        self.assertEqual(first['net_recovered_pt'], 12)
+        self.assertIsNone(rejected['net_recovered_pt'])
+        self.assertFalse(alternative['selected_artifact_match'])
+        self.assertEqual(alternative['net_recovered_pt'], 12)
+
     def test_exact_selected_readback_and_artifact_changes(self):
         for contract in ('docx_identity', 'pdf_identity', 'phase8_binding', 'native_geometry', 'selected_artifact_binding', 'transition_continuity_and_totals'):
             self.assert_status(contract, PASS)
