@@ -162,6 +162,12 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         if _identity(incumbent) != base_id:
             raise RuntimeError('incumbent_artifact_changed')
         interrupted = result.get("stop_reason") in {"elapsed_time_budget_exhausted", "cancelled"}
+        from tailoring.b35_packing_telemetry import restoration_observation
+        def record_restoration(before):
+            if not settings.get("final_density_restoration"):
+                receipt["b35_restoration_observation"] = restoration_observation(
+                    result, receipt.get("final_restoration"), restore_render is not None,
+                    settings.get("page_density_mode"), before.get("page_density_mode"))
         best = result.get('best_feasible') or {}
         if result.get('status') != 'review_available' or not best:
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
@@ -180,13 +186,15 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                                    incumbent_docx_sha256=base_id[2],
                                    adopted_docx_sha256=restoration["adopted_docx_sha256"],
                                    adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
-                    return deepcopy(retained), receipt
+                    record_restoration(incumbent)
+                return deepcopy(retained), receipt
             if (not settings.get("final_density_restoration")
                     and requested not in (None, "none", incumbent.get("page_density_mode"))
                     and (interrupted or restore_render is None)):
                 receipt["final_restoration"] = _skipped_restoration(
                     incumbent, settings, result["stop_reason"] if interrupted
                     else "restoration_callback_unavailable")
+            record_restoration(incumbent)
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
         normal_comparison = (best.get('normal_fit_comparison') or {}).get('status')
@@ -214,6 +222,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                                else 'native_campaign_verified_strict_improvement'),
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
+        pre_restoration = winner
         if restore_render is not None and not interrupted:
             winner, restoration = restore_live_joint_winner(
                 source_projects=source_projects, incumbent_fit=winner, render=restore_render,
@@ -233,6 +242,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             receipt["final_restoration"] = _skipped_restoration(
                 winner, settings, result["stop_reason"] if interrupted
                 else "restoration_callback_unavailable")
+        record_restoration(pre_restoration)
         _progress(progress, 'Joint optimization: verified challenger selected for the saved draft')
         return deepcopy(winner), receipt
     except Exception as exc:

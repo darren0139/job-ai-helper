@@ -127,3 +127,12 @@ current segment. No historical verdict is imported. Changed-root warm starts
 are not stitched. Historical retention already returns the retained generation
 and its own fit result, not the attempted challenger ledger. Native acceptance
 and final restoration continuity remain pending.
+
+### B3.5c-3c-1cd packing and restoration observations
+
+`b35_packing_observation` compares verified probe endpoints with compatible body boxes.
+It reports net vertical change, whole-page horizontal utilization and category-line preservation;
+these are independent observations, not selected-path totals or proof of meaningful reinvestment.
+`b35_restoration_observation` records the outer campaign budget at return and the restoration outcome.
+The existing separate restoration budget is unchanged; shared deadline is unknown.
+Missing measurements remain unknown. No ranking or acceptance policy changes.

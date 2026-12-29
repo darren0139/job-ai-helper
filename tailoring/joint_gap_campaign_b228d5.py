@@ -856,6 +856,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                             raise ValueError('b2431_skill_native_floor')
                         if not tradeoff['allowed']:
                             raise ValueError('b2431_no_meaningful_skill_tradeoff')
+                if complete:
+                    from tailoring.b35_packing_telemetry import packing_observation
+                    p['b35_packing_observation'] = packing_observation(
+                        current, f, space_current, snapshot(f, digest))
                 if (complete and normal["status"] in {"equivalent", "improved"}
                         and previous["status"] == "equivalent" and bonus_safe(cb, b)
                         and (not automatic_consolidation or general_quality(f['tailored_projects_used'])[:5] >= general_quality(current['tailored_projects_used'])[:5])
