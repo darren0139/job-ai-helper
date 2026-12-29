@@ -543,6 +543,49 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertAlmostEqual(ledger["initial"]["free_pt"] + ledger["net_recovered_pt"] -
                                ledger["net_consumed_pt"], ledger["remaining_pt"], places=2)
 
+    def test_checkpoint_space_path_reverified_on_exact_revisit(self):
+        from unittest.mock import patch
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+        checkpoint = SearchCheckpoint(self.root / "space-search.db", "space-context")
+        def geometry(fit):
+            fit["layout_geometry"]["pages"][0].update(
+                page_size_pt=[600, 800], margins_pt=dict(left=40, top=40, right=40, bottom=40))
+            return fit
+        geometry(self.fit)
+        original = self.render
+        cached = {}
+        def render(projects, skills, header):
+            key = projects["recommended_projects"][0]["draft_bullets"][0]
+            if key not in cached:
+                cached[key] = geometry(original(projects, skills, header))
+            return cached[key]
+        def propose(pool, source, fit, *_):
+            return [self.proposal("layout", "compacted")] if fit is self.fit else [self.proposal("joint", "combined")]
+        with patch.object(self, "render", side_effect=render):
+            first = self.run_review(propose, maximum=2, checkpoint=checkpoint)
+            saved = checkpoint.load()["search"]["space_paths"]["best"]
+            self.assertEqual(saved, first["best_feasible_space_path"])
+            # Fresh screening replaces the restored queue at the original root.
+            # Explicitly re-admit the saved complete slate for this ledger test.
+            def revisit(*_):
+                return [self.proposal("joint", "combined")]
+            with patch.object(self, "verify", wraps=self.verify) as verified:
+                second = self.run_review(revisit, maximum=1, checkpoint=checkpoint)
+                self.assertEqual(second["best_feasible"]["signature"], "joint")
+                self.assertTrue(any(call.args[0] is cached["combined"]
+                                    for call in verified.call_args_list))
+            self.assertTrue(second["b35_checkpoint_space_path_reverified"])
+            self.assertEqual(second["best_feasible_space_path"], saved)
+            # A different PDF must not inherit the old two-edge path.
+            from pathlib import Path
+            Path(cached["combined"]["pdf_path"]).write_bytes(b"changed combined")
+            third = self.run_review(revisit, maximum=1, checkpoint=checkpoint)
+            self.assertEqual(third["best_feasible"]["signature"], "joint")
+            self.assertFalse(third.get("b35_checkpoint_space_path_reverified", False))
+            self.assertEqual(len(third["best_feasible_space_path"]["transitions"]), 1)
+            self.assertNotEqual(third["best_feasible_space_path"]["terminal"]["pdf_sha256"],
+                                saved["terminal"]["pdf_sha256"])
+
     def test_after_compaction_search_only_renders_proposals_screened_against_new_frontier(self):
         def propose(pool, source, fit, *_):
             if fit is self.fit:

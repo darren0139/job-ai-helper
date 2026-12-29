@@ -94,3 +94,34 @@ def bind_selected_campaign_path(fit):
                 'generation_id': fit.get('generation_id')}
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, OSError, OverflowError):
         return None
+
+
+def resume_path(saved, initial, target, fallback):
+    """Reuse a checkpoint path only after native re-verification of its endpoint.
+
+    The checkpoint is diagnostic evidence, never a selection authority. A changed
+    root (including a warm start) cannot authenticate the earlier segment.
+    """
+    try:
+        if (not isinstance(saved, dict) or saved.get('initial') != initial
+                or saved.get('terminal') != target or initial is None or target is None):
+            return fallback
+        edges = saved['transitions']
+        if not isinstance(edges, list) or not edges:
+            return fallback
+        seen = {(initial['docx_sha256'], initial['pdf_sha256'])}
+        for edge in edges:
+            child = edge['child']
+            identity = (child['docx_sha256'], child['pdf_sha256'])
+            if identity in seen:
+                return fallback
+            seen.add(identity)
+            if any(not isinstance(h, str) or len(h) != 64 or
+                   any(c not in '0123456789abcdef' for c in h) for h in identity):
+                return fallback
+            if type(child['free_pt']) not in (int, float) or not math.isfinite(child['free_pt']) or child['free_pt'] < 0:
+                return fallback
+        checked = summarize(edges, initial, target)
+        return edges if checked is not None else fallback
+    except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
+        return fallback

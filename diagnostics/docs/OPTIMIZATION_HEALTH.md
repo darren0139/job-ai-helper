@@ -116,3 +116,14 @@ Base, missing path or adopted restoration yields no selected segment. This
 is a diagnostic segment, not a full lifecycle ledger or Phase 8 approval.
 Historical selection retains its own saved fit; no challenger receipt is
 transferred. Dashboard totals and resumed/restoration continuity remain pending.
+
+### B3.5c-3c-1b-3: checkpoint path continuity
+
+Persist only the best/frontier diagnostic paths in the existing search checkpoint.
+Reuse a saved path only on an exact signature revisit with freshly verified root
+and endpoint DOCX/PDF identities and geometry. Recompute totals, reject cycles
+and discontinuities; missing or incompatible paths fall back to the observed
+current segment. No historical verdict is imported. Changed-root warm starts
+are not stitched. Historical retention already returns the retained generation
+and its own fit result, not the attempted challenger ledger. Native acceptance
+and final restoration continuity remain pending.
