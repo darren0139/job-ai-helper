@@ -99,7 +99,8 @@
         "B2.28a",
         "B2.49a",
         "SKILLS-ADMISSION",
-        "B3.5c-2"
+        "B3.5c-2",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
       ],
       "description": "Authenticated retained-project Skills admission and restoration retain only evidence-supported declared skills and preserve consistent skill/project support.",
       "source_paths": [
@@ -130,7 +131,8 @@
       "verification_status": "partially_verified",
       "known_limitations": [
         "Deterministic fixture tests do not exercise paid writer output or native layout geometry.",
-        "B3.5c-2 (398d84e): 91 focused/adjacent tests reported passing; native App 27 acceptance and all-path coverage remain unverified."
+        "B3.5c-2 (398d84e): 91 focused/adjacent tests reported passing; native App 27 acceptance and all-path coverage remain unverified.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
       ]
     },
     {
@@ -296,7 +298,8 @@
       "protection_id": "REG-SKILLS-UTILITY-010",
       "defect_ids": [
         "B3.5c-3a",
-        "B3.5c-3b-1"
+        "B3.5c-3b-1",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
       ],
       "description": "Separate authenticated admission from incremental selection utility; compare individual exchanges against retained context without changing native scoring.",
       "source_paths": [
@@ -311,7 +314,8 @@
         "tests/test_b35c3a_skill_utility.py",
         "tests/test_b228_skill_selection_relevance.py",
         "tests/test_b228h_complete_search.py",
-        "tests/test_b228d6_live_joint.py"
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b254d_technology_first_policy.py"
       ],
       "depends_on": [
         "REG-SKILLS-ADMISSION-004",
@@ -320,7 +324,8 @@
       "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "9d6e2cb and c0c51a8: owner reported 34 and 99 passing focused/adjacent tests respectively; whole-slate utility, fresh project-context binding, packing and native acceptance remain pending."
+        "9d6e2cb and c0c51a8: owner reported 34 and 99 passing focused/adjacent tests respectively; whole-slate utility, fresh project-context binding, packing and native acceptance remain pending.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
       ]
     },
     {
@@ -356,7 +361,8 @@
       "defect_ids": [
         "B35-SEARCH-IDENTITY",
         "B35-SCREENING-BUDGET",
-        "B35-EQUIVALENT-CONTEXTS"
+        "B35-EQUIVALENT-CONTEXTS",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
       ],
       "description": "Bind fitted results to the active complete-search policy and preserve bounded search diagnostics and slate context.",
       "source_paths": [
@@ -370,13 +376,15 @@
       "test_paths": [
         "tests/test_b228h_complete_search.py",
         "tests/test_b35c3a_skill_utility.py",
-        "tests/test_b35_search_identity.py"
+        "tests/test_b35_search_identity.py",
+        "tests/test_b254d_technology_first_policy.py"
       ],
       "depends_on": [],
       "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Repeated screening, ordering, cooperative deadline overrun and OOP eligibility remain pending native acceptance."
+        "Repeated screening, ordering, cooperative deadline overrun and OOP eligibility remain pending native acceptance.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
       ]
     },
     {
@@ -420,7 +428,8 @@
       "defect_ids": [
         "B35-HISTORICAL-TELEMETRY",
         "B35-SPACE-MEASUREMENT",
-        "B35-POSITIONAL-UI"
+        "B35-POSITIONAL-UI",
+        "B35-APP-SESSION-CAPACITY-CALLER"
       ],
       "description": "Expose selected execution health, missing metrics and capacity settings without inferring quality from fill.",
       "source_paths": [
@@ -428,19 +437,22 @@
         "tailoring/b35_health_dashboard.py",
         "tailoring/b35_screening_profile.py",
         "tailoring/evidence_cache_management_ui.py",
-        "tailoring/phase9f_navigation_state.py"
+        "tailoring/phase9f_navigation_state.py",
+        "tailoring/evidence_cache_management.py"
       ],
       "test_paths": [
         "tests/test_b35_health_dashboard.py",
         "tests/test_b35_optimization_health.py",
         "tests/test_b35_screening_profile.py",
-        "tests/test_evidence_cache_management_b252e.py"
+        "tests/test_evidence_cache_management_b252e.py",
+        "tests/test_b228h_complete_search.py"
       ],
       "depends_on": [],
       "required_validation_level": "L3",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Physical recovery/reinvestment metrics unavailable; representative browser and exact native comparison pending."
+        "Physical recovery/reinvestment metrics unavailable; representative browser and exact native comparison pending.",
+        "App Session previously omitted the settings editor. Caller-level AppTest and controlled campaign snapshot pass. Actual App 27 browser displayed and accepted typed values, but Save was not processed and sidecar remained absent during bounded full-render stall; browser persistence/default restore not verified."
       ]
     },
     {
@@ -476,7 +488,8 @@
       "protection_id": "REG-B35-QUALITY-015",
       "defect_ids": [
         "B35-OOP-ELIGIBILITY",
-        "B35-QUALITY-REINVESTMENT"
+        "B35-QUALITY-REINVESTMENT",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
       ],
       "description": "Preserve pending directly relevant authenticated Skills and require native geometry plus whole-resume quality evidence.",
       "source_paths": [
@@ -488,13 +501,15 @@
       "test_paths": [
         "tests/test_b35c2_joint_skill_admission.py",
         "tests/test_b228d5_space_reinvestment.py",
-        "tests/test_b35_optimization_health.py"
+        "tests/test_b35_optimization_health.py",
+        "tests/test_b254d_technology_first_policy.py"
       ],
       "depends_on": [],
       "required_validation_level": "L4",
       "verification_status": "under_investigation",
       "known_limitations": [
-        "OOP exclusion root cause unresolved; no exact artifact comparison proves improvement."
+        "OOP exclusion root cause unresolved; no exact artifact comparison proves improvement.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
       ]
     }
   ]
