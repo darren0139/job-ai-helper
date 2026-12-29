@@ -101,6 +101,34 @@ class QualityPreservationTests(unittest.TestCase):
         self.assertIn(INTEGRATION,combo['projects']['recommended_projects'][0]['draft_bullets'])
         self.assertIn('Scripted power-ups, environmental hazards, and high-score tracking.',combo['projects']['recommended_projects'][1]['draft_bullets'])
 
+    def test_literal_fusion_reinvestment_in_production_proposals(self):
+        from tailoring.b228h_candidate_search import propose_complete
+        from tailoring.project_narrative_b239b import visible_literal_fusion_sources
+        a = 'Developed REST APIs for request management and implemented schema validation.'
+        b = 'Implemented REST endpoints for request management and added retry handling.'
+        extra = 'Configured Prometheus monitoring for service availability.'
+        r = named('Service', a, b)
+        p = project(r)
+        source = items(r, extra)
+        source[-1]['metadata']['bullet_text'] = extra
+        source[-1]['hits'] = [{'requirement_id': 'req_monitor', 'importance': 'core', 'proposed_label': 'direct', 'restores_base': False, 'reason': 'retrieval_signal'}]
+        admission = {'skills': [], 'bullets': [{**i, 'current_project': r['title'], 'project': r['title']} for i in source], 'projects': []}
+        fit = {'tailored_projects_used': p, 'tailored_skills_used': {'skill_lines': []}, 'project_header_layout_used': 'stacked'}
+        settings = {'allow_bullet_fusion': True, 'adaptive_skills_mode': 'full_pool_optimized', 'max_bullets_per_project': 4}
+        fake = ModuleType('tailoring.b228h_evidence_pool'); fake.screen_pool = lambda *a, control=None: (deepcopy(admission), {})
+        carmod = ModuleType('resume_builder.car_retention'); carmod.evaluate_car_retention = car
+        merger = ModuleType('resume_builder.evidence_aware_fitting'); merger.fuse_project_bullets = fixture_merge
+        with patch.dict('sys.modules', {'tailoring.b228h_evidence_pool': fake, 'resume_builder.car_retention': carmod, 'resume_builder.evidence_aware_fitting': merger}):
+            candidates, _ = propose_complete({'projects': []}, p, fit, {'canonical_requirements': []}, {}, settings)
+        single = next(c for c in candidates if c.get('b239b_method') == 'literal_shared_clause_fusion' and c['strategy'] == 'general_project_narrative')
+        changed = single['projects']['recommended_projects'][0]
+        self.assertEqual(visible_literal_fusion_sources(r, changed), (a, b))
+        self.assertFalse(visible_literal_fusion_sources({**r, 'draft_bullets': [a]}, changed))
+        self.assertFalse(visible_literal_fusion_sources(r, {**changed, 'draft_bullets': [*changed['draft_bullets'], b]}))
+        combined = next(c for c in candidates if c['strategy'] == 'merge_and_reinvest' and c.get('b239b_method') == 'literal_shared_clause_fusion')
+        self.assertEqual(combined['projects']['recommended_projects'][0]['draft_bullets'], [*changed['draft_bullets'], extra])
+        self.assertNotIn('b234_consolidation', combined)
+
     def test_historical_quality_requires_exact_docx_and_native_floors(self):
         from docx import Document
         with TemporaryDirectory() as tmp:

@@ -14,7 +14,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v31-evidence-preserving-prefix-fusion"
+VERSION = "b228h-complete-pool-search-v32-literal-fusion-reinvestment"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -532,8 +532,21 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         # Same-project merge-and-reinvest: combine a proof-bearing consolidation
         # with one authenticated complementary bullet before any native render.
         from tailoring.candidate_quality_b241b_b239g import reinvest_items
+        from tailoring.project_narrative_b239b import visible_literal_fusion_sources
+        literal_sources = {}
+        for move in consolidation_moves:
+            if move.get('b239b_method') != 'literal_shared_clause_fusion':
+                continue
+            title = move.get('project')
+            originals = [r for r in rows if full_title(r) == title]
+            changed = [r for r in move['projects']['recommended_projects'] if full_title(r) == title]
+            if len(originals) == len(changed) == 1:
+                sources = visible_literal_fusion_sources(originals[0], changed[0])
+                if sources:
+                    literal_sources[move['signature']] = sources
         for move in sorted((c for c in consolidation_moves
-                            if c.get('b234_consolidation') and c.get('project')), key=order)[:4]:
+                            if (c.get('b234_consolidation') or c['signature'] in literal_sources)
+                            and c.get('project')), key=order)[:4]:
             changed_rows = move['projects']['recommended_projects']
             positions = [i for i, r in enumerate(changed_rows) if full_title(r) == move['project']]
             if len(positions) != 1:
@@ -544,7 +557,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
             if not metadata or len(changed['draft_bullets']) >= max_bullets:
                 continue
             visible = changed['draft_bullets']
-            removed = {text for proof in move['b234_consolidation'] for text in proof.get('sources', [])}
+            removed = {text for proof in move.get('b234_consolidation', []) for text in proof.get('sources', [])}
+            removed.update(literal_sources.get(move['signature'], ()))
             items = [item for item in admission['bullets'] if item.get('current_project') == move['project']]
             for item, facets in reinvest_items(items, visible, removed, normal['canonical_requirements']):
                 text = item['text']
@@ -554,7 +568,8 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                                      {**metadata, text: item['metadata']}, [*visible, text], [item])
                 jointly.append(trial('merge_and_reinvest', p=p,
                     hits=move['gap_hits']+item.get('hits', []), project=move['project'],
-                    b234_consolidation=move['b234_consolidation'],
+                    **({'b234_consolidation': move['b234_consolidation']} if move.get('b234_consolidation') else
+                       {'b239b_method': 'literal_shared_clause_fusion'}),
                     b239g_distinct_activity_hints=sorted(facets), bullet_added=text,
                     bullets_added=[text], density_improvement=True, edit_count=2))
         quality_moves = [c for c in consolidation_moves if c.get('project')]

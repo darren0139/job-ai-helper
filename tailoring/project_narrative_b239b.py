@@ -113,6 +113,26 @@ def literal_credit(projects):
     return total
 
 
+def visible_literal_fusion_sources(before, after):
+    """Exact two-visible-source consolidation for bounded reinvestment only."""
+    old = before.get('draft_bullets', [])
+    new = after.get('draft_bullets', [])
+    for proof in after.get(PROOF, []):
+        src = proof.get('replaced', [])
+        retained = proof.get('retained')
+        if (proof.get('version') != VERSION or proof.get('method') != 'literal_shared_clause_fusion'
+                or len(src) != 2 or not all(isinstance(t, str) for t in src)
+                or src[0] == src[1] or not all(old.count(t) == 1 for t in src)
+                or any(t in new for t in src) or new.count(retained) != 1
+                or not (proof.get('car_retention') or {}).get('preserves_minimum')
+                or literal_fusion(*src) != retained):
+            continue
+        expected = [retained if t == src[0] else t for t in old if t != src[1]]
+        if expected == new:
+            return tuple(src)
+    return ()
+
+
 def compact_integration_wording(lead, setup, feature):
     rich = query_detail_wording(lead,setup,feature)
     if not rich: return None
