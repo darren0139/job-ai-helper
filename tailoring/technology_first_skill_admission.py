@@ -9,7 +9,7 @@ from __future__ import annotations
 from typing import Any
 from functools import lru_cache
 
-VERSION = "technology-first-visible-skills-v3-visible-coverage"
+VERSION = "technology-first-visible-skills-v4-compound-coverage"
 PRIMARY_TECHNOLOGY_CATEGORIES = frozenset({
     "Programming",
     "Frameworks & Libraries",
@@ -60,24 +60,47 @@ def _already_communicated_requirement_ids(
     *,
     current_key: str,
     currently_visible_skill_keys: set[str] | None = None,
+    current_row: dict[str, Any] | None = None,
 ) -> set[str]:
     """Return requirements already conveyed by non-Skills evidence or tech."""
     communicated: set[str] = set()
+    # A non-atomic requirement can name multiple independent competencies. A
+    # different named skill's match to that parent does not establish this facet.
+    from tailoring.capability_taxonomy import _contains
+    from tailoring.technology_display import intrinsic_category
     analysis = stable_analysis if isinstance(stable_analysis, dict) else {}
+    current_row = current_row or {}
+    label = str(current_row.get("skill") or "")
+    direct_ids = {str(detail["requirement_id"]) for detail in _requirement_details(current_row)
+                  if detail.get("match_label") == "direct"}
+    explicit_compound_ids = set()
+    if label and direct_ids and not has_explicit_technology_source(current_row) and intrinsic_category(label) not in PRIMARY_TECHNOLOGY_CATEGORIES:
+        for requirement in analysis.get("canonical_requirements", []) or []:
+            if not isinstance(requirement, dict):
+                continue
+            rid = str(requirement.get("requirement_id") or requirement.get("id") or "")
+            text = str(requirement.get("text") or "")
+            if rid in direct_ids and requirement.get("is_atomic") is False and _contains(text, label) and any(
+                _key(other) != current_key and rid in _matched_requirement_ids(other)
+                and _contains(text, str(other.get("skill") or ""))
+                for other in rows if isinstance(other, dict)
+            ):
+                explicit_compound_ids.add(rid)
     for requirement in analysis.get("canonical_requirements", []) or []:
         if not isinstance(requirement, dict):
             continue
-        label = str(requirement.get("match_label") or "").casefold()
-        if label not in {"direct", "transferable"}:
+        match_label = str(requirement.get("match_label") or "").casefold()
+        if match_label not in {"direct", "transferable"}:
             continue
         evidence = requirement.get("evidence") or []
+        req_id = str(requirement.get("requirement_id") or requirement.get("id") or "").strip()
         if any(
             isinstance(item, dict)
             and str(item.get("section") or "").casefold() != "skills"
             and str(item.get("source") or "").strip()
+            and (req_id not in explicit_compound_ids or (label and _contains(str(item.get("text") or ""), label)))
             for item in evidence
         ):
-            req_id = str(requirement.get("requirement_id") or requirement.get("id") or "").strip()
             if req_id:
                 communicated.add(req_id)
 
@@ -87,7 +110,10 @@ def _already_communicated_requirement_ids(
             continue
         if _key(other) not in visible_keys:
             continue
-        communicated.update(_matched_requirement_ids(other))
+        matched = _matched_requirement_ids(other)
+        if not _contains(str(other.get("skill") or ""), label):
+            matched -= explicit_compound_ids
+        communicated.update(matched)
     return communicated
 
 
@@ -167,7 +193,7 @@ def assess_visible_skill_admission(
         stable_analysis,
         candidate_rows or [],
         current_key=_key(row),
-        currently_visible_skill_keys=currently_visible_skill_keys,
+        currently_visible_skill_keys=currently_visible_skill_keys, current_row=row,
     )
     eligible_ids = valid_requirement_ids
     own_ids.intersection_update(eligible_ids)

@@ -329,6 +329,28 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                                                      "joint_checkpoint": checkpoint, **settings},
                           limit=maximum)
 
+    def test_campaign_capacity_settings_snapshot_survives_saved_change(self):
+        from unittest.mock import patch
+        from tailoring import evidence_cache_lifecycle as lifecycle
+        from tailoring.b35_capacity_settings import capacity_limit, capacity_source
+        from pathlib import Path
+        path = Path(self.fit["docx_path"]).parent / "capacity-test.sqlite"
+        initial = {"entries": 640, "payload_bytes": 786432, "registry_labels": 5120}
+        updated = {"entries": 256, "payload_bytes": 524288, "registry_labels": 2048}
+        keys = tuple(initial)
+        lifecycle.save_settings(path, {"optimization_capacity": initial})
+        seen = []
+        def scan(*args):
+            seen.append(({key: capacity_limit(key, 0) for key in keys}, capacity_source()))
+            lifecycle.save_settings(path, {"optimization_capacity": updated})
+            seen.append(({key: capacity_limit(key, 0) for key in keys}, capacity_source()))
+            return []
+        with patch("resume_builder.native_render_cache_b230.CACHE_PATH", path):
+            self.run_review(scan)
+            self.run_review(scan)
+        self.assertEqual(seen, [(initial, "workspace_settings"), (initial, "workspace_settings"),
+                                (updated, "workspace_settings"), (updated, "workspace_settings")])
+
     def test_b35c2_exact_review_rejects_unsupported_skill_even_with_forged_receipt(self):
         from docx import Document
         from unittest.mock import patch

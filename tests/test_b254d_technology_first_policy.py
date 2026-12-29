@@ -107,6 +107,38 @@ class TechnologyFirstPolicyTests(unittest.TestCase):
         self.assertTrue(unselected["eligible"])
         self.assertFalse(visible["eligible"])
 
+    def test_compound_requirement_does_not_treat_other_names_as_demonstrated_competency(self):
+        from tailoring.adaptive_skill_selection_v2 import apply_adaptive_skill_selection
+        from tailoring.b35_skill_utility import assess_skill_utility
+        from tailoring.skill_selection_relevance import VERSION as relevance_version
+        requirement = {"requirement_id": "req-compound", "text": "Test-driven development, Python and SQL",
+                       "is_atomic": False, "importance": "core", "match_label": "transferable", "evidence": []}
+        analysis = _analysis(requirement)
+        def row(label, source, match):
+            return {"skill": label, "skill_key": label, "category": "Technical Skills",
+                    "skill_sources": [source], "jd_relevance": 5,
+                    "requirement_match_details": [{"requirement_id": "req-compound", "match_label": match}],
+                    "relevance_classification": "exact_named_jd_technology", "skill_relevance_policy_version": relevance_version}
+        competency = row("Test-driven development", "evidence_library.skill", "direct")
+        python = row("Python", "resume.languages", "transferable")
+        sql = row("SQL", "resume.tools", "direct")
+        rows = [competency, python, sql]
+        visible = {"python", "sql"}
+        self.assertTrue(assess_visible_skill_admission(competency, stable_analysis=analysis, candidate_rows=rows, currently_visible_skill_keys=visible)["eligible"])
+        self.assertIn("req-compound", assess_skill_utility(competency, stable_analysis=analysis, candidate_rows=rows, visible_skill_keys=visible)["incremental_requirement_ids"])
+        skills = {"skill_lines": [{"category": "Programming", "items": ["Python", "SQL"]}], "deterministic_skill_ranking": rows}
+        selection = apply_adaptive_skill_selection(skills, mode="full_pool_optimized", stable_analysis=analysis)
+        self.assertIn("testdrivendevelopment", selection["adaptive_fit_selection"]["eligible_skill_keys"])
+        requirement["match_label"] = "direct"
+        requirement["evidence"] = [{"section": "projects", "source": "project.bullets", "text": "Built Python and SQL services"}]
+        self.assertTrue(assess_visible_skill_admission(competency, stable_analysis=analysis, candidate_rows=rows, currently_visible_skill_keys=visible)["eligible"])
+        requirement["evidence"] = [{"section": "projects", "source": "project.bullets", "text": "Used test-driven development for service regression tests"}]
+        self.assertFalse(assess_visible_skill_admission(competency, stable_analysis=analysis, candidate_rows=rows, currently_visible_skill_keys=visible)["eligible"])
+        rejected = apply_adaptive_skill_selection(skills, mode="full_pool_optimized", stable_analysis=analysis)
+        self.assertNotIn("testdrivendevelopment", rejected["adaptive_fit_selection"]["eligible_skill_keys"])
+        unauthenticated = {**competency, "skill_sources": []}
+        self.assertFalse(assess_visible_skill_admission(unauthenticated, stable_analysis=_analysis({**requirement, "evidence": []}), candidate_rows=rows, currently_visible_skill_keys=visible)["eligible"])
+
     def test_primary_category_membership_does_not_make_generic_capability_concrete(self):
         generic = {
             "skill": "UI implementation", "category": "Tools & Platforms",

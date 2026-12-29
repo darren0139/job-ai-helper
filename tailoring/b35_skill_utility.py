@@ -9,7 +9,7 @@ from tailoring.technology_first_skill_admission import (
 )
 from tailoring.skill_selection_relevance import VERSION as RELEVANCE_VERSION, _LEVELS
 
-VERSION = "b35-skill-utility-v1"
+VERSION = "b35-skill-utility-v2-compound-coverage"
 
 
 def assess_skill_utility(row, *, stable_analysis, candidate_rows, visible_skill_keys):
@@ -38,7 +38,7 @@ def assess_skill_utility(row, *, stable_analysis, candidate_rows, visible_skill_
     matched = _matched_requirement_ids(row) & eligible_ids
     covered = _already_communicated_requirement_ids(
         stable_analysis, candidate_rows, current_key=key,
-        currently_visible_skill_keys=visible) & eligible_ids
+        currently_visible_skill_keys=visible, current_row=row) & eligible_ids
     incremental = matched - covered
     classification = row.get("relevance_classification")
     current = (row.get("skill_relevance_policy_version") == RELEVANCE_VERSION
