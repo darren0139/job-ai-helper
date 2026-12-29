@@ -85,5 +85,15 @@ def render_health(st, health):
                  ('Space reinvested', layout.get('reinvested_space_pt'), ' pt')])
     meter(st, 'Eligible / ranked Skills pool', layout.get('admitted_pool_count'), layout.get('ranked_pool_count'), 'items')
     st.caption('Page fill is not a quality score. Restored changes do not establish physical space reinvestment.')
+    observations = health.get('probe_space')
+    if observations is not None:
+        with st.expander('Native probe space observations', expanded=False):
+            st.caption('Independent comparisons against each round incumbent; alternatives must not be summed. Verified probes are not necessarily adopted. Net geometry changes do not establish meaningful evidence reinvestment.')
+            st.caption(f"Measured probes: {observations['measured_count']} / {len(observations['probes'])}")
+            for probe in observations['probes']:
+                st.caption(f"{probe['strategy'] or 'Unknown strategy'} · {probe['status'] or 'Unknown status'}")
+                metrics(st, [('Net recovered', probe['net_recovered_pt'], ' pt'),
+                             ('Net consumed', probe['net_consumed_pt'], ' pt'),
+                             ('Remaining space', probe['remaining_pt'], ' pt')])
     with st.expander('Advanced optimization diagnostics', expanded=False):
         st.json(health)

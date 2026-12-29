@@ -84,3 +84,13 @@ Separate controlled existing App 163 fixed-slate native evidence (`.validation-w
 Full packing/reinvestment acceptance **PARTIAL**. Audit findings do not authorize new optimizer behavior.
 
 Callback and source-pool interpretation: the current production manager (`database/phase9f_tailoring_execution_manager.py`) passes `restore_render=render_exact_slate` into `run_live_joint`. None of the inspected saved receipts reports `restoration_callback_unavailable`, `authenticated_source_pool_unavailable`, `invalid_final_restoration_budget` or a final-density candidate eligibility rejection. The latest adopted runs explicitly report elapsed exhaustion instead. Historical null entries cannot authenticate callback presence or candidate exhaustion. Normal restoration overflow is a candidate-specific geometric result, and the final pass was never reached to test whether its authenticated candidate pool would be empty.
+
+### B3.5c-3c-1a — historical probe observations
+
+The selected execution health projects existing verified native probe signed
+geometry deltas as independent net recovery/consumption observations. These
+are not additive across alternatives, not proof of adoption, and not a
+selected-document reinvestment ledger. Missing or rejected measurements remain
+unknown. No search, scoring, cache identity or acceptance policy changes.
+A subsequent milestone must bind accepted transitions and final restoration
+to exact artifact identities before reporting cumulative selected-fit totals.

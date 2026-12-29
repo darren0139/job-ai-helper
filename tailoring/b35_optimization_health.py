@@ -15,6 +15,29 @@ def _ratio(hits, requests):
     return h / r if h is not None and r and h <= r else None
 
 
+def probe_space_observations(campaign):
+    """Independent native probe deltas, never a cumulative selected-fit ledger."""
+    probes = campaign.get('probes')
+    if not isinstance(probes, list):
+        return None
+    rows = []
+    for probe in probes:
+        probe = _mapping(probe)
+        delta = probe.get('space_consumed_vs_round_incumbent_pt')
+        measured = (probe.get('status') in ('verified_feasible', 'verified_intermediate')
+                    and type(delta) in (int, float) and math.isfinite(delta)
+                    and _number(probe.get('unused_bottom_body_pt')) is not None)
+        rows.append({'strategy': probe.get('strategy'), 'status': probe.get('status'),
+                     'reason': probe.get('reason'), 'docx_sha256': probe.get('docx_sha256'),
+                     'pdf_sha256': probe.get('pdf_sha256'),
+                     'remaining_pt': probe.get('unused_bottom_body_pt') if measured else None,
+                     'net_recovered_pt': max(0, -delta) if measured else None,
+                     'net_consumed_pt': max(0, delta) if measured else None})
+    return {'scope': 'independent_round_incumbent_comparisons', 'probes': rows,
+            'measured_count': sum(row['remaining_pt'] is not None for row in rows),
+            'stop_reason': campaign.get('stop_reason')}
+
+
 def optimization_health(fit):
     fit = _mapping(fit)
     joint = _mapping(fit.get('b228_live_joint'))
@@ -42,7 +65,7 @@ def optimization_health(fit):
     pages = geometry.get('pages') or []
     page = _mapping(pages[0]) if geometry.get('status') == 'measured' and len(pages) == 1 else {}
     packing = _mapping(fit.get('b231a_horizontal_packing'))
-    return {'version': 1, 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
+    return {'version': 1, 'probe_space': probe_space_observations(campaign), 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
             'search': {key: campaign.get(key) for key in ('stop_reason', 'elapsed_limit_seconds', 'elapsed_seconds',
                        'screening_seconds', 'constructed_candidate_count', 'cheap_evaluation_count', 'actual_renders',
                        'challenger_native_verifications', 'unexplored_shortlist_count', 'space_reinvestment_requests')},
