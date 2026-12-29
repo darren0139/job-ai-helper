@@ -3995,7 +3995,7 @@ def _compatible_warm_start(*, execution, target, projects, skills, settings, art
             categories = [line["category"] for line in previous["tailored_skills_used"]["skill_lines"]]
             previous["layout_geometry"] = measure_resume_layout(pdf, destination, skill_categories=categories)
             previous["generation_id"] = target["generation_id"]
-            for key in ("b228_live_joint", "b228_base_preservation", "b230_native_render_cache"):
+            for key in ("b228_live_joint", "b228_base_preservation", "b230_native_render_cache", "b35_selected_space_path"):
                 previous.pop(key, None)
             verification, raw_jd = verify(previous)
             decision = assess_normal_candidate(
@@ -5125,6 +5125,12 @@ def _run_phase9f_normal_fit(
             projects, fit_result
         )
     fit_result["b233_base_witness_protection"] = base_witness_protection
+    from tailoring.b35_space_ledger import bind_selected_campaign_path
+
+    fit_result.pop("b35_selected_space_path", None)
+    selected_space_path = bind_selected_campaign_path(fit_result)
+    if selected_space_path is not None:
+        fit_result["b35_selected_space_path"] = selected_space_path
     lifecycle["fit"] = {
         "status": "completed",
         "input_fingerprint": fit_input_fingerprint,

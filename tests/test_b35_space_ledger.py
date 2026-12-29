@@ -26,3 +26,36 @@ class SpaceLedgerTests(unittest.TestCase):
         self.assertIsNone(extend([], a, None, 'merge', 'best_feasible'))
         self.assertIsNone(summarize([], a, b))
         self.assertIsNone(summarize(None, a, a))
+
+
+    def test_selected_binding_rejects_stale_and_unadopted_artifacts(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from copy import deepcopy
+        from tailoring.b35_space_ledger import snapshot, bind_selected_campaign_path
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            doc, pdf = Path(tmp)/'a.docx', Path(tmp)/'a.pdf'
+            doc.write_bytes(b'doc'); pdf.write_bytes(b'pdf')
+            fit = {'docx_path': str(doc), 'pdf_path': str(pdf), 'fit_one_page': True,
+                   'page_count': 1, 'generation_id': 'g', 'layout_geometry': {'pages': [
+                       {'page_size_pt': [600, 800], 'margins_pt': dict.fromkeys(('left','top','right','bottom'),40),
+                        'unused_bottom_body_pt': 19.08}]}}
+            b = snapshot(fit, sha256(b'doc').hexdigest())
+            a = {**b, 'docx_sha256': 'a'*64, 'pdf_sha256': 'b'*64, 'free_pt': 5.88}
+            path = summarize(extend([], a, b, 'merge', 'best_feasible'), a, b)
+            fit['b228_live_joint'] = {'adopted': True, 'incumbent_docx_sha256': a['docx_sha256'],
+                'adopted_docx_sha256': b['docx_sha256'], 'adopted_pdf_sha256': b['pdf_sha256'],
+                'campaign': {'best_feasible_space_path': path, 'best_feasible': {**b, 'status': 'verified_feasible'}}}
+            self.assertEqual(bind_selected_campaign_path(fit)['net_recovered_pt'], 13.2)
+            for changes in ({'adopted': False}, {'final_restoration': {'adopted': True}},
+                            {'adopted_pdf_sha256': 'c'*64}):
+                other = deepcopy(fit); other['b228_live_joint'].update(changes)
+                self.assertIsNone(bind_selected_campaign_path(other))
+            other = deepcopy(fit); other['retained_selected_base'] = True
+            self.assertIsNone(bind_selected_campaign_path(other))
+            path['transitions'][0]['parent'] = b
+            self.assertIsNone(bind_selected_campaign_path(fit))
+            path['transitions'][0]['parent'] = a
+            pdf.write_bytes(b'changed')
+            self.assertIsNone(bind_selected_campaign_path(fit))

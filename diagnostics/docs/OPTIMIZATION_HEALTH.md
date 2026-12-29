@@ -106,3 +106,13 @@ A resumed invocation starts at its freshly verified incumbent, not a presumed
 historical path. Final selected-artifact binding, cross-invocation continuity,
 restoration attribution and dashboard totals remain pending. No quality gain
 is inferred from physical consumption.
+
+### B3.5c-3c-1b-2 — selected campaign segment binding
+
+Before saving a fresh normal fit, recompute `b35_selected_space_path` only
+when the adopted campaign winner, terminal geometry and actual DOCX/PDF
+hashes agree. Warm starts discard this receipt. A changed artifact, retained
+Base, missing path or adopted restoration yields no selected segment. This
+is a diagnostic segment, not a full lifecycle ledger or Phase 8 approval.
+Historical selection retains its own saved fit; no challenger receipt is
+transferred. Dashboard totals and resumed/restoration continuity remain pending.

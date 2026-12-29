@@ -47,3 +47,50 @@ def summarize(path, initial, target):
     return {'scope': 'current_campaign_best_feasible_path', 'initial': initial, 'terminal': target,
             'transitions': path, 'net_recovered_pt': round(recovered, 2),
             'net_consumed_pt': round(consumed, 2), 'remaining_pt': target['free_pt']}
+
+
+def bind_selected_campaign_path(fit):
+    """Recompute a diagnostic path only for the exact adopted, saved artifact.
+
+    Restoration and historical continuity are deliberately not stitched here.
+    No diagnostic failure may alter selection or approval.
+    """
+    try:
+        joint = fit.get('b228_live_joint') or {}
+        if (joint.get('adopted') is not True or fit.get('retained_selected_base')
+                or fit.get('fit_one_page') is not True or fit.get('page_count') != 1
+                or (joint.get('final_restoration') or {}).get('adopted')):
+            return None
+        campaign = joint.get('campaign') or {}
+        path = campaign.get('best_feasible_space_path') or {}
+        if path.get('scope') != 'current_campaign_best_feasible_path':
+            return None
+        target = snapshot(fit, sha256(Path(fit['docx_path']).read_bytes()).hexdigest())
+        if target is None or target != path.get('terminal'):
+            return None
+        if (joint.get('adopted_docx_sha256') != target['docx_sha256']
+                or joint.get('adopted_pdf_sha256') != target['pdf_sha256']
+                or joint.get('incumbent_docx_sha256') != path['initial']['docx_sha256']):
+            return None
+        best = campaign.get('best_feasible') or {}
+        if (best.get('status') != 'verified_feasible'
+                or best.get('docx_sha256') != target['docx_sha256']
+                or best.get('pdf_sha256') != target['pdf_sha256']):
+            return None
+        transitions = path['transitions']
+        if not isinstance(transitions, list) or not transitions:
+            return None
+        for node in [path['initial'], target, *(edge['child'] for edge in transitions)]:
+            if any(type(node[k]) is not str or len(node[k]) != 64
+                   or any(c not in '0123456789abcdef' for c in node[k])
+                   for k in ('docx_sha256', 'pdf_sha256')):
+                return None
+            if type(node['free_pt']) not in (int, float) or not math.isfinite(node['free_pt']) or node['free_pt'] < 0:
+                return None
+        result = summarize(transitions, path['initial'], target)
+        if result is None:
+            return None
+        return {**result, 'scope': 'selected_fit_current_campaign_segment',
+                'generation_id': fit.get('generation_id')}
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError, OSError, OverflowError):
+        return None
