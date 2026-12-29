@@ -132,6 +132,38 @@ class GeneralNarrativeTests(unittest.TestCase):
         self.assertEqual(r,before)
         c['draft_bullets'].append(LITERAL_A);self.assertTrue(reintroduced(project(c)));self.assertEqual(literal_credit(project(c)),0)
 
+    def test_equivalent_prefix_fusion_preserves_both_actions(self):
+        for a,b in (
+            (LITERAL_A, LITERAL_B.replace('Built', 'Developed', 1)),
+            ('Developed REST APIs for request management and implemented schema validation.',
+             'Implemented REST endpoints for request management and added retry handling.'),
+        ):
+            with self.subTest(a=a):
+                r=row(a,b); before=deepcopy(r)
+                merged=literal_fusion(a,b)
+                self.assertIsNotNone(merged)
+                self.assertIn('implemented schema validation',merged)
+                self.assertIn('added retry handling',merged)
+                self.assertLess(len(merged),len(a)+len(b))
+                candidates=propose(r,items(r),fuse=fixture_merge,car=evaluate_car_retention)
+                c=next(c for c,m,*_ in candidates if m=='literal_shared_clause_fusion')
+                self.assertEqual(c['draft_bullets'],[merged])
+                self.assertEqual(set(c['bullet_evidence_priorities'][0]['protected_requirement_ids']),{'req_0','req_1'})
+                self.assertEqual(literal_credit(project(c)),1)
+                self.assertEqual(r,before)
+                self.assertFalse(any(m=='literal_shared_clause_fusion' for _,m,*_ in proposals(r,sources=items(r)[:1])))
+
+    def test_equivalent_prefix_fusion_abstains_on_distinct_claims(self):
+        a='Developed REST APIs for request management and implemented schema validation.'
+        for b in (
+            'Tested REST endpoints for request management and added retry handling.',
+            'Implemented REST endpoints for user management and added retry handling.',
+            'Implemented REST endpoints for request management using FastAPI and added retry handling.',
+            'Implemented REST endpoints for request management and added retry handling only.',
+        ):
+            self.assertIsNone(literal_fusion(a,b))
+        self.assertIsNone(literal_fusion(LITERAL_A,LITERAL_B.replace('Built','Designed',1)))
+
     def test_literal_fusion_different_context_or_objects_held(self):
         self.assertIsNone(literal_fusion(LITERAL_A,LITERAL_B.replace('Python','Go')))
         self.assertIsNone(literal_fusion(LITERAL_A,LITERAL_B.replace('retry handling','schema validation')))

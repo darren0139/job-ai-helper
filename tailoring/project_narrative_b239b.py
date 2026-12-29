@@ -11,7 +11,7 @@ from functools import lru_cache
 import re
 
 from tailoring.evidence_redundancy_audit_b239a import first_verb, terms, GENERIC
-from tailoring.phase9f_bullet_redundancy import same_achievement, group_coverage_relationship
+from tailoring.phase9f_bullet_redundancy import same_achievement, group_coverage_relationship, _rest_delivery
 from tailoring.claim_observations_b250a import is_broad_summary
 from tailoring.canonical_achievement_b235 import canonical_covers
 from tailoring.optimizer_consolidation_b234 import (
@@ -66,12 +66,29 @@ _ADDITION = re.compile(r' and (?P<action>implemented|added|configured|integrated
 _UNCERTAIN = re.compile(r'\b(?:not|never|without|instead|only|except|replaced|removed|before|after|rather than|if|unless)\b', re.I)
 
 
+def _equivalent_fusion_prefix(a, b):
+    """Only existing closed REST claims or literal style-verb variants.
+
+    Do not infer shared work from common terms, or combine distinct contexts.
+    """
+    if a == b:
+        return True
+    if any(re.search(r"[;:,.]|\band\b|\bor\b", t, re.I) for t in (a, b)):
+        return False
+    left, right = a.split(maxsplit=1), b.split(maxsplit=1)
+    if (len(left) == len(right) == 2 and left[0].casefold() in _STYLE
+            and right[0].casefold() in _STYLE and left[1] == right[1]):
+        return True
+    rest = _rest_delivery(a)
+    return bool(rest and rest == _rest_delivery(b))
+
+
 def literal_fusion(a,b):
     if a == b or _UNCERTAIN.search(a+' '+b): return None
     x,y = _ADDITION.search(a), _ADDITION.search(b)
     if not x or not y: return None
     prefix = a[:x.start()]
-    if prefix != b[:y.start()] or len(prefix.split()) < 5 or first_verb(prefix) not in {'built','developed','created','designed','implemented','configured','integrated','engineered'}:
+    if not _equivalent_fusion_prefix(prefix, b[:y.start()]) or len(prefix.split()) < 5 or first_verb(prefix) not in {'built','developed','created','designed','implemented','configured','integrated','engineered'}:
         return None
     if any(re.search(r'\band\b',m['object'],re.I) for m in (x,y)): return None
     if not terms(x['object']) or not terms(y['object']) or terms(x['object']) & terms(y['object']): return None
