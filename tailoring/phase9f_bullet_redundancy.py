@@ -10,7 +10,7 @@ from functools import lru_cache
 from itertools import combinations
 import re
 
-VERSION = "project-achievement-relationships-v8"
+VERSION = "project-achievement-relationships-v9"
 
 
 def _has(pattern: str, text: str) -> bool:
@@ -166,11 +166,28 @@ def _navigation_clauses(text):
     return ()
 
 
+# Closed REST delivery grammar. No inferred technology, method, outcome or
+# additional action: both claims must name exactly the same bounded object.
+_REST_DELIVERY = re.compile(
+    r"(?:built|created|developed|implemented) (?:rest apis?|rest api endpoints?|rest endpoints) "
+    r"for (?P<object>request management|user management|account management|order management)"
+)
+
+
+def _rest_delivery(text: str) -> str:
+    # Match raw wording rather than punctuation-stripped tokens, so qualifiers
+    # and compound clauses cannot accidentally become an exact claim.
+    match = _REST_DELIVERY.fullmatch(" ".join(text.casefold().strip().removesuffix(".").split()))
+    return match["object"] if match else ""
+
+
 def _confirmed_relationship(left: str, right: str) -> str:
     a, b = _norm(left), _norm(right)
     if not a or not b:
         return ''
     if a == b or ((integration := _setup_integration(a)) and integration == _setup_integration(b)):
+        return 'equivalent'
+    if (rest := _rest_delivery(left)) and rest == _rest_delivery(right):
         return 'equivalent'
     left_gameplay = _gameplay_feature_claim(left)
     right_gameplay = _gameplay_feature_claim(right)
