@@ -28,7 +28,7 @@ def probe_space_observations(campaign):
                     and type(delta) in (int, float) and math.isfinite(delta)
                     and _number(probe.get('unused_bottom_body_pt')) is not None)
         rows.append({'strategy': probe.get('strategy'), 'status': probe.get('status'),
-                     'reason': probe.get('reason'), 'docx_sha256': probe.get('docx_sha256'),
+                     'packing': packing_readback(probe), 'reason': probe.get('reason'), 'docx_sha256': probe.get('docx_sha256'),
                      'pdf_sha256': probe.get('pdf_sha256'),
                      'remaining_pt': probe.get('unused_bottom_body_pt') if measured else None,
                      'net_recovered_pt': max(0, -delta) if measured else None,
@@ -36,6 +36,27 @@ def probe_space_observations(campaign):
     return {'scope': 'independent_round_incumbent_comparisons', 'probes': rows,
             'measured_count': sum(row['remaining_pt'] is not None for row in rows),
             'stop_reason': campaign.get('stop_reason')}
+
+
+def selected_space_readback(fit):
+    from tailoring.b35_space_ledger import bind_selected_campaign_path
+    saved = fit.get('b35_selected_space_path')
+    if not isinstance(saved, dict):
+        return None
+    checked = bind_selected_campaign_path(fit)
+    return checked if checked is not None and checked == saved else None
+
+
+def packing_readback(probe):
+    observation = _mapping(probe.get('b35_packing_observation'))
+    child = _mapping(observation.get('child'))
+    if (probe.get('status') not in ('verified_feasible', 'verified_intermediate')
+            or observation.get('scope') != 'independent_verified_probe'
+            or not child.get('docx_sha256') or not child.get('pdf_sha256')
+            or child.get('docx_sha256') != probe.get('docx_sha256')
+            or child.get('pdf_sha256') != probe.get('pdf_sha256')):
+        return None
+    return observation
 
 
 def optimization_health(fit):
@@ -65,7 +86,8 @@ def optimization_health(fit):
     pages = geometry.get('pages') or []
     page = _mapping(pages[0]) if geometry.get('status') == 'measured' and len(pages) == 1 else {}
     packing = _mapping(fit.get('b231a_horizontal_packing'))
-    return {'version': 1, 'probe_space': probe_space_observations(campaign), 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
+    return {'version': 2, 'selected_space': selected_space_readback(fit),
+            'restoration': _mapping(joint.get('b35_restoration_observation')) or None, 'probe_space': probe_space_observations(campaign), 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
             'search': {key: campaign.get(key) for key in ('stop_reason', 'elapsed_limit_seconds', 'elapsed_seconds',
                        'screening_seconds', 'constructed_candidate_count', 'cheap_evaluation_count', 'actual_renders',
                        'challenger_native_verifications', 'unexplored_shortlist_count', 'space_reinvestment_requests')},

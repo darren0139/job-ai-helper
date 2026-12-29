@@ -136,3 +136,9 @@ these are independent observations, not selected-path totals or proof of meaning
 `b35_restoration_observation` records the outer campaign budget at return and the restoration outcome.
 The existing separate restoration budget is unchanged; shared deadline is unknown.
 Missing measurements remain unknown. No ranking or acceptance policy changes.
+
+### Selected segment readback and scheduling backlog (1e)
+
+The dashboard recomputes the saved selected segment binding from the current DOCX/PDF bytes and compares the entire receipt. Missing or changed artifacts remain unknown. Probe packing is historical receipt evidence, not a fresh verification of probe files; only matching verified probe endpoints are displayed. Never sum alternatives. Restoration observations are historical and do not imply a shared deadline.
+
+REG-B35-SPACE-016 retains L4 native acceptance. B3.5c-3c-2 must reproduce the suspected fresh-screening replacement of restored pending candidates through ordinary scheduling, preserve valid revisit opportunities within the existing budget, reject stale contexts, preserve cancellation and native acceptance floors, and compare verified outcomes before changing priorities. This is not a confirmed production failure.

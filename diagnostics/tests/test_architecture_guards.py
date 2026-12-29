@@ -101,6 +101,22 @@ class ArchitectureGuardTests(GuardFixtureMixin, unittest.TestCase):
                 self.assertEqual(result["status"], "failed", result)
                 self.assertTrue(any("REG-SKILLS-UTILITY-010" in issue for issue in result["issues"]))
 
+    def test_b35_space_contract_cannot_be_weakened(self):
+        import copy
+        entries = [base_entry(pid, **copy.deepcopy(contract))
+                   for pid, contract in guards.MANDATORY_B35_CONTRACTS.items()]
+        _, registry = self.make_registry_fixture(entries)
+        self.assertEqual(guards.guard_mandatory_b35_contracts(registry)['status'], 'passed')
+        for field in ('source_paths', 'test_paths', 'defect_ids', 'required_validation_level'):
+            altered = copy.deepcopy(entries)
+            target = next(e for e in altered if e['protection_id'] == 'REG-B35-SPACE-016')
+            if field == 'required_validation_level':
+                target[field] = 'L2'
+            else:
+                target[field].pop()
+            _, registry = self.make_registry_fixture(altered)
+            self.assertEqual(guards.guard_mandatory_b35_contracts(registry)['status'], 'failed')
+
     def test_registry_integrity_passes_valid_registry(self):
         root, registry_path = self.make_registry_fixture([base_entry()])
         result = guards.guard_registry_integrity(root, registry_path)

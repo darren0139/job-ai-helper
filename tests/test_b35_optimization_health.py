@@ -37,3 +37,23 @@ class HealthTests(unittest.TestCase):
         self.assertIsNone(report['probes'][3]['net_consumed_pt'])
         self.assertIsNone(health['layout']['reinvested_space_pt'])
         self.assertIsNone(optimization_health({})['probe_space'])
+
+    def test_packing_requires_matching_verified_probe(self):
+        from tailoring.b35_optimization_health import packing_readback
+        observation = {'scope': 'independent_verified_probe', 'child': {'docx_sha256': 'a', 'pdf_sha256': 'b'}}
+        probe = {'status': 'verified_feasible', 'docx_sha256': 'a', 'pdf_sha256': 'b', 'b35_packing_observation': observation}
+        self.assertEqual(packing_readback(probe), observation)
+        self.assertIsNone(packing_readback(dict(probe, status='held')))
+        self.assertIsNone(packing_readback(dict(probe, pdf_sha256='changed')))
+
+    def test_selected_readback_requires_saved_receipt_and_exact_binding(self):
+        from unittest.mock import patch
+        from tailoring.b35_optimization_health import selected_space_readback
+        receipt = {'net_recovered_pt': 11, 'net_consumed_pt': 11}
+        with patch('tailoring.b35_space_ledger.bind_selected_campaign_path', return_value=receipt) as bind:
+            self.assertIsNone(selected_space_readback({}))
+            bind.assert_not_called()
+            self.assertEqual(selected_space_readback({'b35_selected_space_path': receipt}), receipt)
+            self.assertIsNone(selected_space_readback({'b35_selected_space_path': dict(receipt, net_recovered_pt=99)}))
+            bind.return_value = None
+            self.assertIsNone(selected_space_readback({'b35_selected_space_path': receipt}))

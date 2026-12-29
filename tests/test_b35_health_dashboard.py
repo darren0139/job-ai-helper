@@ -46,3 +46,10 @@ render_health(st, optimization_health({'b228_live_joint': {'campaign': {'elapsed
 ''').run()
         self.assertFalse(app.exception)
         self.assertTrue(any('exceeded limit' in w.value for w in app.warning))
+
+    def test_restoration_without_other_measurements(self):
+        st = MagicMock()
+        health = optimization_health({'b228_live_joint': {'b35_restoration_observation': {'outcome': 'skipped', 'reason': 'deadline'}}})
+        render_health(st, health)
+        st.caption.assert_any_call('skipped · deadline')
+        st.caption.assert_any_call('Historical campaign observation; no shared restoration deadline established.')

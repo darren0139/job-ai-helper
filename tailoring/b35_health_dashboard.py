@@ -33,7 +33,7 @@ def render_health(st, health):
     st.markdown('**Optimization health — selected execution**')
     st.caption('Historical measurements, not live inventory. Cache reuse alone does not prove time saved or quality.')
     search, layout = health['search'], health['layout']
-    if not health['attempts'] and not any(value is not None for value in (*search.values(), *layout.values())):
+    if not health.get('selected_space') and not health.get('restoration') and not health['attempts'] and not any(value is not None for value in (*search.values(), *layout.values())):
         st.caption('No optimization measurements available for this execution.')
         with st.expander('Advanced optimization diagnostics', expanded=False):
             st.json(health)
@@ -85,6 +85,24 @@ def render_health(st, health):
                  ('Space reinvested', layout.get('reinvested_space_pt'), ' pt')])
     meter(st, 'Eligible / ranked Skills pool', layout.get('admitted_pool_count'), layout.get('ranked_pool_count'), 'items')
     st.caption('Page fill is not a quality score. Restored changes do not establish physical space reinvestment.')
+    st.markdown('**Selected campaign segment — exact artifact readback**')
+    selected = health.get('selected_space')
+    if selected is None:
+        st.caption('Selected space ledger: Not measured or not authenticated')
+    else:
+        metrics(st, [('Selected net recovered', selected['net_recovered_pt'], ' pt'),
+                     ('Selected net consumed', selected['net_consumed_pt'], ' pt'),
+                     ('Selected remaining', selected['remaining_pt'], ' pt')])
+        st.caption('Verified endpoint and saved chain; current campaign segment only, not whole lifecycle or meaningful evidence gain.')
+    restoration = health.get('restoration')
+    st.markdown('**Recorded restoration outcome**')
+    if restoration is None:
+        st.caption('Restoration: Not recorded')
+    else:
+        st.caption(str(restoration.get('outcome') or 'Not recorded') + ' · ' + str(restoration.get('reason') or 'Reason not recorded'))
+        metrics(st, [('Campaign remaining at return', restoration.get('campaign_remaining_at_return_seconds'), ' s'),
+                     ('Restoration render requests', restoration.get('render_requests'), '')])
+        st.caption('Historical campaign observation; no shared restoration deadline established.')
     observations = health.get('probe_space')
     if observations is not None:
         with st.expander('Native probe space observations', expanded=False):
@@ -95,5 +113,14 @@ def render_health(st, health):
                 metrics(st, [('Net recovered', probe['net_recovered_pt'], ' pt'),
                              ('Net consumed', probe['net_consumed_pt'], ' pt'),
                              ('Remaining space', probe['remaining_pt'], ' pt')])
+                packing = probe.get('packing')
+                if packing:
+                    metrics(st, [('Skills added', packing.get('skills_added'), ''),
+                                 ('Skills removed', packing.get('skills_removed'), ''),
+                                 ('Line-neutral additions', packing.get('line_neutral_added_skills'), '')])
+                    for label, key in [('Before horizontal utilization', 'horizontal_utilization_before'),
+                                       ('After horizontal utilization', 'horizontal_utilization_after')]:
+                        value = packing.get(key)
+                        meter(st, label, value*100 if number(value) else None, 100, '%')
     with st.expander('Advanced optimization diagnostics', expanded=False):
         st.json(health)
