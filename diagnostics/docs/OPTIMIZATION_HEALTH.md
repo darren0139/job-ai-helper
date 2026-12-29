@@ -94,3 +94,15 @@ selected-document reinvestment ledger. Missing or rejected measurements remain
 unknown. No search, scoring, cache identity or acceptance policy changes.
 A subsequent milestone must bind accepted transitions and final restoration
 to exact artifact identities before reporting cumulative selected-fit totals.
+
+### B3.5c-3c-1b-1 — campaign best-feasible path capture
+
+`best_feasible_space_path` records the current invocation's verified geometry
+path to the campaign's best feasible candidate, including neutral search
+frontiers actually entered. Competing alternatives are not summed. Exact
+DOCX/PDF hashes and matching page dimensions/margins are required; unavailable
+geometry yields null. The receipt is diagnostic, not adoption authority.
+A resumed invocation starts at its freshly verified incumbent, not a presumed
+historical path. Final selected-artifact binding, cross-invocation continuity,
+restoration attribution and dashboard totals remain pending. No quality gain
+is inferred from physical consumption.

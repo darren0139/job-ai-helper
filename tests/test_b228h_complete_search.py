@@ -518,6 +518,31 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                          "verified_requirement_evidence_gain")
         self.assertEqual(receipt["probes"][0]["status"], "held")
 
+    def test_space_path_tracks_neutral_frontier_to_best_feasible(self):
+        from unittest.mock import patch
+
+        def geometry(fit):
+            fit["layout_geometry"]["pages"][0].update(
+                page_size_pt=[600, 800], margins_pt=dict(left=40, top=40, right=40, bottom=40))
+            return fit
+
+        geometry(self.fit)
+        original = self.render
+
+        def render(*args, **kwargs):
+            return geometry(original(*args, **kwargs))
+
+        def propose(pool, source, fit, *_):
+            return [self.proposal("layout", "compacted")] if fit is self.fit else [self.proposal("joint", "combined")]
+
+        with patch.object(self, "render", side_effect=render):
+            receipt = self.run_review(propose)
+        ledger = receipt["best_feasible_space_path"]
+        self.assertEqual([e["kind"] for e in ledger["transitions"]], ["neutral_frontier", "best_feasible"])
+        self.assertEqual(ledger["terminal"]["docx_sha256"], receipt["best_feasible"]["docx_sha256"])
+        self.assertAlmostEqual(ledger["initial"]["free_pt"] + ledger["net_recovered_pt"] -
+                               ledger["net_consumed_pt"], ledger["remaining_pt"], places=2)
+
     def test_after_compaction_search_only_renders_proposals_screened_against_new_frontier(self):
         def propose(pool, source, fit, *_):
             if fit is self.fit:

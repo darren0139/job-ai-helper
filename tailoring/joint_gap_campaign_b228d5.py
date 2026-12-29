@@ -507,6 +507,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         receipt['b243_incumbent_content_audit'] = content_audit(
             incumbent_fit['tailored_projects_used'],incumbent_fit['tailored_skills_used'],
             basev['after_stable_analysis'],resume_profile=quality_profile)
+    from tailoring.b35_space_ledger import snapshot, extend, summarize
+    space_initial = space_current = snapshot(incumbent_fit, basehash)
+    space_path = []
     receipt['incumbent_docx_sha256']=basehash
     receipt['normal_fit_vs_selected_base'] = compare_phase8_to_base(basev)
     receipt['incumbent_search_eligible'] = True
@@ -698,6 +701,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                                       if complete else "no_unseen_eligible_candidates")
             break
         winner = neutral = None
+        winner_space = neutral_space = None
         for c in wave:
             try:
                 control.check()
@@ -844,6 +848,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         and _geometry(f) > _geometry(current) + 1
                         and (neutral is None or _geometry(f) > _geometry(neutral[0]))):
                     neutral = (f, v, s, b)
+                    neutral_space = (snapshot(f, digest), c["strategy"])
                     checkpoint_frontier = c
                 if automatic_consolidation and normal["status"] == "equivalent":
                     from tailoring.space_aware_marginal_b239g1 import scope as marginal_scope, quality as marginal_quality
@@ -965,11 +970,16 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     receipt['best_feasible'] = {**p, 'docx_path': str(Path(f['docx_path']).resolve()),
                                                 'pdf_path': str(Path(f['pdf_path']).resolve())}
                     receipt['status']='review_available'
+                    target_space = snapshot(f, digest)
+                    receipt['best_feasible_space_path'] = summarize(
+                        extend(space_path, space_current, target_space, c['strategy'], 'best_feasible'),
+                        space_initial, target_space)
                     checkpoint_best = c
                 if (previous['status'] == 'improved'
                         or (score_neutral_quality and previous['status'] == 'equivalent')
                         ) and bonus_safe(cb,b) and candidate_rank > best_rank:
                     best_rank=candidate_rank;winner=(f,v,s,b)
+                    winner_space = (snapshot(f, digest), c["strategy"])
                     if final_density:
                         winner_density_credits = candidate_credits
                     checkpoint_frontier = c
@@ -988,7 +998,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 if complete and str(exc) in {"phase8_identity_or_claim_gate", "live_phase8_document_identity_failed",
                                             "native_bonus_identity_unavailable", "incumbent_artifact_changed"}:
                     receipt["stop_reason"] = "verification_or_artifact_integrity_failure"
-                    receipt.update(status="hold_incumbent", best_feasible=None)
+                    receipt.update(status="hold_incumbent", best_feasible=None, best_feasible_space_path=None)
                     break
             finally:
                 if complete:
@@ -1024,11 +1034,15 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if winner:
             stagnant=0
             current,cv,cs,cb=winner
+            space_path = extend(space_path, space_current, winner_space[0], winner_space[1], "quality_frontier")
+            space_current = winner_space[0]
             if final_density:
                 density_credits = winner_density_credits
         elif complete:
             if neutral and not final_density:
                 current,cv,cs,cb=neutral
+                space_path = extend(space_path, space_current, neutral_space[0], neutral_space[1], "neutral_frontier")
+                space_current = neutral_space[0]
                 stagnant=0
                 receipt["neutral_frontiers_explored"] = receipt.get("neutral_frontiers_explored", 0) + 1
             else:
