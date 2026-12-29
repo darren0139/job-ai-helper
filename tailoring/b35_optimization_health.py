@@ -86,7 +86,7 @@ def optimization_health(fit):
     pages = geometry.get('pages') or []
     page = _mapping(pages[0]) if geometry.get('status') == 'measured' and len(pages) == 1 else {}
     packing = _mapping(fit.get('b231a_horizontal_packing'))
-    return {'version': 2, 'selected_space': selected_space_readback(fit),
+    return {'version': 2, 'scheduling': _mapping(joint.get('joint_scheduling')) or None, 'checkpoint_revisit': _mapping(campaign.get('checkpoint_revisit')) or None, 'selected_space': selected_space_readback(fit),
             'restoration': _mapping(joint.get('b35_restoration_observation')) or None, 'probe_space': probe_space_observations(campaign), 'attempts': attempts, 'omitted_attempts': report.get('omitted_attempts'),
             'search': {key: campaign.get(key) for key in ('stop_reason', 'elapsed_limit_seconds', 'elapsed_seconds',
                        'screening_seconds', 'constructed_candidate_count', 'cheap_evaluation_count', 'actual_renders',

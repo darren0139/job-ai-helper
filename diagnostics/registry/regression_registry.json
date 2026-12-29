@@ -362,11 +362,14 @@
         "B35-SEARCH-IDENTITY",
         "B35-SCREENING-BUDGET",
         "B35-EQUIVALENT-CONTEXTS",
-        "B35-COMPOUND-COMPETENCY-COVERAGE"
+        "B35-COMPOUND-COMPETENCY-COVERAGE",
+        "B35-CHECKPOINT-REVISIT",
+        "B35-OPERATION-ADMISSION"
       ],
       "description": "Bind fitted results to the active complete-search policy and preserve bounded search diagnostics and slate context.",
       "source_paths": [
         "tailoring/b228h_candidate_search.py",
+        "tailoring/optimizer_quality_b233.py",
         "tailoring/joint_gap_campaign_b228d5.py",
         "tailoring/b35_skill_utility.py",
         "tailoring/b35_joint_skill_admission.py",
@@ -522,6 +525,7 @@
         "tailoring/b35_health_dashboard.py",
         "tailoring/joint_gap_campaign_b228d5.py",
         "tailoring/b228_live_joint.py",
+        "tailoring/fit_execution_control.py",
         "database/phase9f_tailoring_execution_manager.py"
       ],
       "test_paths": [
@@ -536,7 +540,9 @@
       "defect_ids": [
         "B35-SPACE-PATH-IDENTITY",
         "B35-PROBE-AGGREGATION",
-        "B35-RESTORATION-DEADLINE"
+        "B35-RESTORATION-DEADLINE",
+        "B35-CHECKPOINT-REVISIT",
+        "B35-OPERATION-ADMISSION"
       ],
       "required_validation_level": "L4",
       "description": "Preserve exact selected segment readback, independent probe scope and restoration deadline limitations.",
@@ -546,8 +552,8 @@
       "verification_status": "partially_verified",
       "known_limitations": [
         "Bounded native selected paths and exact packing readback passed for Apps 27/162. App 163 isolated fresh fit, checkpoint continuation, historical/browser comparison and full L4 acceptance pending; historical missing artifacts remain unknown.",
-        "Checkpoint scheduling concern: fresh screening can replace restored pending candidates; reproduce production revisit and preserve exact context, bounded budget, cancellation and acceptance floors in B3.5c-3c-2.",
-        "No whole-lifecycle totals or shared restoration deadline."
+        "Ordinary controlled campaign confirmed promising checkpoint slate replacement; v29 requires exact context and native revalidation. Representative compatible checkpoint revisit remains pending.",
+        "No whole-lifecycle totals. Historical restoration deadlines remain unknown. Bounded App 27 and App 162 shared envelope and App 27 browser readback pass; native compatible checkpoint continuation, App 163, stage-specific estimate calibration and full L4 acceptance remain pending."
       ]
     }
   ]

@@ -56,14 +56,27 @@ def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify,
     limit = settings.get("final_density_render_limit", INITIAL_PROBES * (2 if mode == "maximize" else 1))
     if type(limit) is not int or not 1 <= limit <= 24:
         return incumbent_fit, {**receipt, "reason": "invalid_final_restoration_budget", "render_requests": 0}
+    budget = settings.get("joint_execution_budget")
+    if budget is not None:
+        from tailoring.fit_execution_control import FitInterrupted
+        try:
+            if not budget.admit("screening") or budget.remaining() < budget.estimate("incumbent_verification") + budget.estimate("screening") + budget.trial_cost():
+                budget.reserve(False)
+                return incumbent_fit, _skipped_restoration(incumbent_fit, settings, "insufficient_restoration_time")
+        except FitInterrupted as exc:
+            budget.reserve(False)
+            return incumbent_fit, _skipped_restoration(incumbent_fit, settings, exc.reason)
+        budget.begin_restoration()
     final_settings = {**settings, "joint_screening_mode": "complete", "joint_checkpoint": None,
                       "joint_initial_render_limit": min(INITIAL_PROBES, limit), "joint_max_render_limit": limit,
-                      "joint_elapsed_limit_seconds": max(180, limit * 30), "final_density_restoration": True}
+                      "joint_elapsed_limit_seconds": (budget.limit if budget is not None else max(180, limit * 30)), "final_density_restoration": True}
     winner, review = run_live_joint(
         source_projects=source_projects, incumbent_fit=incumbent_fit,
         render=lambda projects, skills, header, **kwargs: render(projects, skills, header, mode, **kwargs),
         verify=verify, bonus=bonus, settings=final_settings, effort="custom", progress=progress,
     )
+    if budget is not None:
+        budget.finish_restoration()
     receipt = {**review, **receipt, "adopted": review["adopted"], "render_requests": review.get("render_requests", 0),
                "effective_render_mode": winner.get("page_density_mode"),
                "pre_restoration_docx_sha256": _digest(incumbent_fit["docx_path"]),
@@ -122,6 +135,12 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         return incumbent, receipt
     count = 0
     base_id = None
+    if complete and settings.get("joint_elapsed_limit_seconds") is not None:
+        from tailoring.fit_execution_control import JointExecutionBudget
+        if settings.get("joint_execution_budget") is None:
+            settings = {**settings, "joint_execution_budget": JointExecutionBudget(
+                settings["joint_elapsed_limit_seconds"], settings.get("cancel_requested"))}
+    budget = settings.get("joint_execution_budget")
     try:
         base_id = _identity(incumbent)
         def render_trial(projects, skills, header, *, control=None):
@@ -148,15 +167,21 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
             rendered[identity] = fit
             return deepcopy(fit)
         _progress(progress, 'Joint optimization: verifying the exact fitted incumbent')
-        shared = {"cancel_requested", "relationship_cache", "requirement_screening_cache"}
+        shared = {"cancel_requested", "relationship_cache", "requirement_screening_cache", "joint_execution_budget"}
         search_settings = deepcopy({key: value for key, value in settings.items() if key not in shared})
         search_settings.update({key: settings[key] for key in shared if key in settings})
         if complete:
+            search_settings["joint_restoration_available"] = bool(
+                restore_render is not None and settings.get("joint_source_pool") and
+                settings.get("page_density_mode") in ("balanced", "maximize") and
+                not settings.get("final_density_restoration"))
             search_settings["joint_search_progress"] = lambda message: _progress(progress, message)
         result = campaign(source_projects=deepcopy(source_projects),
                           incumbent_fit=deepcopy(incumbent), render=render_trial,
                           verify=verify, bonus=bonus, settings=search_settings, limit=limit)
         receipt['campaign'] = result
+        if budget is not None and not settings.get("final_density_restoration"):
+            receipt["joint_scheduling"] = budget.receipt()
         receipt['render_requests'] = count
         receipt['adopted_candidates'] = 0
         if _identity(incumbent) != base_id:
@@ -164,20 +189,30 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         interrupted = result.get("stop_reason") in {"elapsed_time_budget_exhausted", "cancelled"}
         from tailoring.b35_packing_telemetry import restoration_observation
         def record_restoration(before):
+            if budget is not None and not settings.get("final_density_restoration"):
+                if budget.restoration_started is None:
+                    budget.reserve(False)
+                receipt["joint_scheduling"] = budget.receipt()
             if not settings.get("final_density_restoration"):
                 receipt["b35_restoration_observation"] = restoration_observation(
                     result, receipt.get("final_restoration"), restore_render is not None,
                     settings.get("page_density_mode"), before.get("page_density_mode"))
+        def restoration_settings():
+            from resume_builder.adaptive_skill_restoration import INITIAL_PROBES
+            configured = settings.get("final_density_render_limit", INITIAL_PROBES * (2 if settings.get("page_density_mode") == "maximize" else 1))
+            if type(configured) is not int or not 1 <= configured <= 24:
+                return settings  # The restoration authority reports the invalid setting.
+            return {**settings, "final_density_render_limit": min(configured, limit - count)}
         best = result.get('best_feasible') or {}
         if result.get('status') != 'review_available' or not best:
             receipt['reason'] = result.get('stop_reason') or 'no_verified_challenger'
             # A reverified historical winner can be the incumbent without
             # having received the current requested density pass.
             requested = settings.get("page_density_mode")
-            if not interrupted and restore_render is not None and requested not in (None, "none", incumbent.get("page_density_mode")):
+            if not interrupted and restore_render is not None and count < limit and requested not in (None, "none", incumbent.get("page_density_mode")):
                 retained, restoration = restore_live_joint_winner(
                     source_projects=source_projects, incumbent_fit=incumbent, render=restore_render,
-                    verify=verify, bonus=bonus, settings=settings, progress=progress,
+                    verify=verify, bonus=bonus, settings=restoration_settings(), progress=progress,
                 )
                 receipt["final_restoration"] = restoration
                 if restoration["adopted"]:
@@ -186,14 +221,14 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                                    incumbent_docx_sha256=base_id[2],
                                    adopted_docx_sha256=restoration["adopted_docx_sha256"],
                                    adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
-                    record_restoration(incumbent)
+                record_restoration(incumbent)
                 return deepcopy(retained), receipt
             if (not settings.get("final_density_restoration")
                     and requested not in (None, "none", incumbent.get("page_density_mode"))
-                    and (interrupted or restore_render is None)):
+                    and (interrupted or restore_render is None or count >= limit)):
                 receipt["final_restoration"] = _skipped_restoration(
                     incumbent, settings, result["stop_reason"] if interrupted
-                    else "restoration_callback_unavailable")
+                    else "render_budget_exhausted" if count >= limit else "restoration_callback_unavailable")
             record_restoration(incumbent)
             _progress(progress, 'Joint optimization: retained the normal fit')
             return incumbent, receipt
@@ -223,10 +258,10 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                        incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
         pre_restoration = winner
-        if restore_render is not None and not interrupted:
+        if restore_render is not None and not interrupted and count < limit:
             winner, restoration = restore_live_joint_winner(
                 source_projects=source_projects, incumbent_fit=winner, render=restore_render,
-                verify=verify, bonus=bonus, settings=settings, progress=progress,
+                verify=verify, bonus=bonus, settings=restoration_settings(), progress=progress,
             )
             receipt["final_restoration"] = restoration
             if restoration["adopted"]:
@@ -241,7 +276,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         elif not settings.get("final_density_restoration"):
             receipt["final_restoration"] = _skipped_restoration(
                 winner, settings, result["stop_reason"] if interrupted
-                else "restoration_callback_unavailable")
+                else "render_budget_exhausted" if count >= limit else "restoration_callback_unavailable")
         record_restoration(pre_restoration)
         _progress(progress, 'Joint optimization: verified challenger selected for the saved draft')
         return deepcopy(winner), receipt

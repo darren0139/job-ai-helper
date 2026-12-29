@@ -14,7 +14,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v28-compound-coverage"
+VERSION = "b228h-complete-pool-search-v29-deadline-revisit-v2"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16

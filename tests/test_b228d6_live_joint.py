@@ -79,6 +79,52 @@ class LiveJoint(unittest.TestCase):
         self.assertEqual(receipt["adopted_docx_sha256"], sha256(Path(fit["docx_path"]).read_bytes()).hexdigest())
         self.assertEqual(receipt["final_restoration"]["effective_render_mode"], "maximize")
 
+    def test_nested_restoration_inherits_shared_deadline(self):
+        from tailoring.fit_execution_control import JointExecutionBudget
+        from unittest.mock import patch
+        clock = [100.0]
+        with patch("tailoring.fit_execution_control.perf_counter", side_effect=lambda: clock[0]):
+            budget = JointExecutionBudget(120)
+            def outer(**kwargs):
+                self.assertIs(kwargs["settings"]["joint_execution_budget"], budget)
+                result = self.campaign(**kwargs)
+                clock[0] += 35
+                return result
+            def restoration(**kwargs):
+                self.assertIs(kwargs["settings"]["joint_execution_budget"], budget)
+                self.assertEqual(budget.control.deadline, 220)
+                self.assertEqual(kwargs["settings"]["joint_elapsed_limit_seconds"], 120)
+                clock[0] += 5
+                return {"status": "hold_incumbent", "stop_reason": "no_promising_candidates"}
+            settings = {**self.settings, "joint_screening_mode": "complete", "joint_max_render_limit": 9,
+                        "joint_elapsed_limit_seconds": 120, "joint_execution_budget": budget,
+                        "page_density_mode": "maximize", "joint_source_pool": {"base_sha256": "source"}}
+            with patch("tailoring.joint_gap_campaign_b228d5.review", side_effect=restoration) as nested:
+                fit, receipt = self.run_joint(outer, settings=settings, restore_render=self.render)
+        self.assertEqual(nested.call_count, 1)
+        self.assertEqual(fit, self.challenger)
+        self.assertEqual(receipt["joint_scheduling"]["elapsed_seconds"], 40)
+        self.assertEqual(receipt["joint_scheduling"]["restoration_elapsed_seconds"], 5)
+
+    def test_shared_deadline_cancellation_prevents_restoration(self):
+        from threading import Event
+        from unittest.mock import patch
+        from tailoring.fit_execution_control import JointExecutionBudget
+        cancelled = Event()
+        budget = JointExecutionBudget(120, cancelled.is_set)
+        def outer(**kwargs):
+            result = self.campaign(**kwargs)
+            cancelled.set()
+            return result
+        settings = {**self.settings, "joint_screening_mode": "complete", "joint_max_render_limit": 9,
+                    "joint_elapsed_limit_seconds": 120, "joint_execution_budget": budget,
+                    "page_density_mode": "maximize", "joint_source_pool": {"base_sha256": "source"}}
+        with patch("tailoring.joint_gap_campaign_b228d5.review") as nested:
+            fit, receipt = self.run_joint(outer, settings=settings, restore_render=self.render)
+        nested.assert_not_called()
+        self.assertEqual(fit, self.challenger)
+        self.assertEqual(receipt["final_restoration"]["reason"], "cancelled")
+
     def test_intentionally_disabled_density_keeps_exact_joint_document(self):
         def unexpected(*args):
             self.fail("Disabled density must not render again")

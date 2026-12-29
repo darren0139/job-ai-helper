@@ -125,6 +125,32 @@ def checkpoint_prefix_valid(path, prior):
         return False
 
 
+def shared_deadline_valid(joint):
+    """Verify parent elapsed accounting and the nested pass's inherited envelope."""
+    try:
+        scheduling = joint['joint_scheduling']
+        campaign = joint['campaign']
+        limit, elapsed = scheduling['envelope_seconds'], scheduling['elapsed_seconds']
+        remaining, overrun = scheduling['remaining_seconds'], scheduling['overrun_seconds']
+        if not all(type(value) in (int, float) and math.isfinite(value) and value >= 0
+                   for value in (limit, elapsed, remaining, overrun)):
+            return False
+        if (limit != campaign['elapsed_limit_seconds'] or campaign['joint_scheduling']['envelope_seconds'] != limit
+                or not math.isclose(remaining, max(0, limit - elapsed), abs_tol=0.002)
+                or not math.isclose(overrun, max(0, elapsed - limit), abs_tol=0.002)
+                or (overrun > 0 and not scheduling.get('overrun_reason'))):
+            return False
+        restoration = (joint.get('final_restoration') or {}).get('campaign')
+        if restoration:
+            return (restoration['elapsed_limit_seconds'] == limit
+                    and restoration['joint_scheduling']['envelope_seconds'] == limit
+                    and restoration['joint_scheduling']['elapsed_seconds'] <= elapsed + 0.002
+                    and campaign['elapsed_seconds'] + restoration['elapsed_seconds'] <= elapsed + 0.002)
+        return True
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, artifacts=None,
            prior_checkpoint=None, execution_report=None):
     artifacts = dict(artifacts or {})
@@ -265,9 +291,16 @@ def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, ar
     if restoration:
         check('restoration_and_deadline', restoration == restoration_observation(campaign, joint.get('final_restoration'),
               restoration.get('callback_available'), restoration.get('requested_mode'), restoration.get('effective_mode_before')),
-              'Recomputed outcome and campaign time; shared deadline unknown')
+              'Recomputed outcome and campaign time; shared deadline recorded' if campaign.get('joint_scheduling') else
+              'Recomputed outcome and campaign time; historical shared deadline unknown')
     else:
         missing('restoration_and_deadline', bool(campaign), 'No restoration observation')
+    if joint.get('joint_scheduling'):
+        check('shared_deadline', shared_deadline_valid(joint), 'Parent deadline and nested restoration accounting independently validated')
+    elif str(campaign.get('version') or '').startswith('b228h-complete-pool-search-v29'):
+        missing('shared_deadline', True, 'Current scheduling execution missing joint envelope receipt')
+    else:
+        record('shared_deadline', NOT_APPLICABLE, 'Execution predates shared deadline instrumentation')
     if execution_report and execution_report.get('cache_status') == 'compatible_verified_draft_retained':
         attempted = execution_report.get('attempted_fit') or {}
         selected = execution_report.get('selected_fit') or {}

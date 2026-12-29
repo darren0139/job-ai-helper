@@ -4897,6 +4897,10 @@ def _run_phase9f_normal_fit(
                             "render_requests": 0,
                         }
                     else:
+                        if complete_search:
+                            from tailoring.fit_execution_control import JointExecutionBudget
+                            joint_settings["joint_execution_budget"] = JointExecutionBudget(
+                                joint_settings["joint_elapsed_limit_seconds"], cancel_requested)
                         with (relationship_cache.execution() if relationship_cache is not None else nullcontext(),
                               candidate_keyword_cache.execution() if candidate_keyword_cache is not None else nullcontext()):
                             chosen_joint, joint_receipt = run_live_joint(

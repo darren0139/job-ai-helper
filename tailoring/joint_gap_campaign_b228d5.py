@@ -324,7 +324,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         from tailoring.project_narrative_b239b import quality as general_quality, reintroduced as general_reintroduced, PROOF as GENERAL_PROOF, literal_credit, component_floors, overlap_regression, specific_integration_credit
     started = perf_counter()
     if complete:
-        from tailoring.b228h_candidate_search import VERSION as complete_version, propose_complete
+        from tailoring.b228h_candidate_search import VERSION as complete_version, propose_complete, signature
         from tailoring.technology_first_skill_admission import VERSION as admission_policy_version
         from tailoring.b35_joint_skill_admission import assess_verified_additions
 
@@ -358,10 +358,31 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                        overlap_screen_seconds=0.0,
                        candidate_evaluation_seconds=0.0, queue_maintenance_seconds=0.0,
                        checkpoint_payload_seconds=0.0, construction_timing={})
-    control = FitExecutionControl(
+    budget = settings.get("joint_execution_budget") if complete else None
+    control = budget.control if budget is not None else FitExecutionControl(
         deadline=started + elapsed_limit if complete else None,
         cancel_requested=settings.get("cancel_requested"),
     )
+
+    def interruption_reason(exc):
+        if (budget is not None and exc.reason == "elapsed_time_budget_exhausted"
+                and budget.remaining() > 0 and control.deadline < budget.control.deadline):
+            return "restoration_time_reserved"
+        return exc.reason
+
+    def admit(stage):
+        nonlocal control
+        if budget is None:
+            return True
+        restoration_eligible = bool(settings.get("joint_restoration_available") and
+            (receipt.get("best_feasible") or incumbent_fit.get("page_density_mode") != settings.get("page_density_mode")))
+        reserved = budget.reserve(restoration_eligible)
+        if budget.admit(stage, reserve_restoration=reserved):
+            control = FitExecutionControl(budget.control.deadline - budget.reservation,
+                                          budget.control.cancel_requested)
+            return True
+        receipt["stop_reason"] = "restoration_time_reserved" if reserved else "insufficient_operation_time"
+        return False
 
     def bound(f):
         control.check()
@@ -487,7 +508,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         basev,bases,baseb,basehash=bound(incumbent_fit)
         control.check()
     except FitInterrupted as exc:
-        receipt.update(stop_reason=exc.reason, elapsed_seconds=round(perf_counter()-started, 3),
+        receipt.update(stop_reason=interruption_reason(exc), elapsed_seconds=round(perf_counter()-started, 3),
                        render_requests_used=0)
         return receipt
     except Exception as exc:
@@ -497,6 +518,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     finally:
         if complete:
             receipt["incumbent_verification_seconds"] = perf_counter() - incumbent_started
+            if budget is not None:
+                budget.observe("incumbent_verification", receipt["incumbent_verification_seconds"])
     incumbent_rank_started = perf_counter()
     current=incumbent_fit;cv,cs,cb=basev,bases,baseb;seen=set();stagnant=0;best_rank=rank(cs, incumbent_fit)
     receipt['incumbent_rank']=best_rank
@@ -516,14 +539,17 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
     if complete:
         receipt["incumbent_ranking_seconds"] = perf_counter() - incumbent_rank_started
     pending_complete = {}
+    queue_root_signature = signature(incumbent_fit['tailored_projects_used'], incumbent_fit['tailored_skills_used'],
+                                     incumbent_fit.get('project_header_layout_used')) if complete else None
     checkpoint = settings.get("joint_checkpoint") if complete else None
     checkpoint_before = checkpoint.diagnostics() if checkpoint is not None else {}
     saved_search = {}
     conclusive = {}
+    promising_revisits = {}
     try:
         control.check()
     except FitInterrupted as exc:
-        receipt.update(stop_reason=exc.reason, elapsed_seconds=round(perf_counter()-started, 3),
+        receipt.update(stop_reason=interruption_reason(exc), elapsed_seconds=round(perf_counter()-started, 3),
                        render_requests_used=0)
         return receipt
     if checkpoint is not None:
@@ -564,7 +590,21 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             item["signature"]: item for item in (saved_search.get("best"), saved_search.get("frontier"))
             if isinstance(item, dict) and isinstance(item.get("signature"), str) and item["signature"] not in conclusive
         }
-        pending_complete = {**revisit, **pending_complete}
+        # The checkpoint key binds the exact source pool, fit policy, incumbent
+        # slate and renderer. Recheck the stored complete-slate signature before
+        # retaining a promising move that a root re-screen cannot reconstruct.
+        for key, item in revisit.items():
+            try:
+                if signature(item["projects"], item["skills"], item["header_layout"]) == key:
+                    promising_revisits[key] = item
+            except (KeyError, TypeError, ValueError):
+                pass
+            if key not in promising_revisits:
+                pending_complete.pop(key, None)
+        pending_complete = {**promising_revisits, **pending_complete}
+        receipt["checkpoint_revisit"] = {"restored": len(revisit),
+            "revalidated": len(promising_revisits), "rejected": len(revisit) - len(promising_revisits),
+            "revisited": 0, "pending_restored": len(saved_search.get("pending", []))}
         receipt["queue_maintenance_seconds"] += perf_counter() - queue_started
         receipt.update(
             checkpoint_restored=bool(stored), persisted_candidates_reused=len(conclusive),
@@ -594,12 +634,16 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 "pending": list({**pending_complete, **retryable}.values()), "best": checkpoint_best,
                 "frontier": checkpoint_frontier, "space_paths": checkpoint_paths, "stop_reason": receipt.get("stop_reason"),
                 "visible_admission_search_version": admission_checkpoint_version,
+                "pending_root_signature": queue_root_signature,
             }
             receipt["checkpoint_payload_seconds"] += perf_counter() - payload_started
+            persistence_started = perf_counter()
             checkpoint.save("search", payload)
-    last_frontier = current if saved_search.get("pending") or (
-        saved_search.get("stop_reason") in {"candidate_space_exhausted", "no_promising_candidates"}
-    ) else None
+            if budget is not None:
+                budget.observe("checkpoint", perf_counter() - persistence_started)
+    last_frontier = current if (saved_search.get("pending_root_signature") == queue_root_signature and
+        (saved_search.get("pending") or saved_search.get("stop_reason") in
+         {"candidate_space_exhausted", "no_promising_candidates"})) else None
     evaluated = {}
     retryable = {}
     if complete and (settings.get("joint_source_pool") or {}).get("base_sha256") != baseb.get("before_docx_sha256"):
@@ -609,7 +653,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         try:
             control.check()
         except FitInterrupted as exc:
-            receipt["stop_reason"] = exc.reason
+            receipt["stop_reason"] = interruption_reason(exc)
             break
         extended=len(receipt['probes'])>=(initial if complete else INITIAL_REQUESTS)
         if not complete and extended and best_rank<=tuple(receipt['incumbent_rank']):
@@ -620,53 +664,73 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         if complete:
             diagnostic = {}
             if current is not last_frontier:
-                screening_started = perf_counter()
-                from tailoring.b35_screening_profile import screening_profile
                 try:
-                    with screening_profile(receipt):
-                        proposals, diagnostic = propose_complete(
-                            settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
-                            basev["selected_base_analysis"]["stable_analysis"], settings, control=control)
-                        control.check()
+                    screening_admitted = admit("screening")
+                    if not screening_admitted:
+                        if not promising_revisits or not admit("native_trial"):
+                            break
+                        receipt.pop("stop_reason", None)
+                        pending_complete = dict(promising_revisits)
+                        receipt["checkpoint_revisit"]["screening_deferred_for_revisit"] = True
                 except FitInterrupted as exc:
-                    receipt["stop_reason"] = exc.reason
+                    receipt["stop_reason"] = interruption_reason(exc)
                     break
-                finally:
-                    receipt["screening_seconds"] += perf_counter() - screening_started
-                last_frontier = current
-                for key, value in diagnostic.get("search_timing", {}).items():
-                    receipt["construction_timing"][key] = receipt["construction_timing"].get(key, 0) + value
-                receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
-                receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
-                receipt.setdefault("initial_pool", diagnostic)
-                if final_density:
-                    receipt["density_frontiers_screened"] = receipt.get("density_frontiers_screened", 0) + 1
-                    receipt["last_density_frontier_docx_sha256"] = (
-                        cv.get("document_analysis") or {}
-                    ).get("final_document_sha256")
-                # Reuse exact verdicts. Proposals from an older slate cannot
-                # be applied as edits to a newly verified frontier.
-                queue_started = perf_counter()
-                unseen = {}
-                for candidate in proposals:
-                    key = candidate["signature"]
-                    if key in evaluated or key in conclusive:
-                        receipt["candidate_cache_hits"] += 1
-                    else:
-                        unseen[key] = candidate
-                pending_complete = unseen
-                receipt["queue_maintenance_seconds"] += perf_counter() - queue_started
-                save_search()
+                if screening_admitted:
+                    screening_started = perf_counter()
+                    from tailoring.b35_screening_profile import screening_profile
+                    try:
+                        with screening_profile(receipt):
+                            proposals, diagnostic = propose_complete(
+                                settings["joint_source_pool"], source_projects, current, cv["after_stable_analysis"],
+                                basev["selected_base_analysis"]["stable_analysis"], settings, control=control)
+                            control.check()
+                    except FitInterrupted as exc:
+                        receipt["stop_reason"] = interruption_reason(exc)
+                        break
+                    finally:
+                        receipt["screening_seconds"] += perf_counter() - screening_started
+                        if budget is not None and not receipt.get("stop_reason"):
+                            budget.observe("screening", perf_counter() - screening_started)
+                    last_frontier = current
+                    queue_root_signature = signature(current["tailored_projects_used"], current["tailored_skills_used"], current.get("project_header_layout_used"))
+                    for key, value in diagnostic.get("search_timing", {}).items():
+                        receipt["construction_timing"][key] = receipt["construction_timing"].get(key, 0) + value
+                    receipt["constructed_candidate_count"] += diagnostic["constructed_candidate_count"]
+                    receipt["cheap_evaluation_count"] += diagnostic["cheap_evaluation_count"]
+                    receipt.setdefault("initial_pool", diagnostic)
+                    if final_density:
+                        receipt["density_frontiers_screened"] = receipt.get("density_frontiers_screened", 0) + 1
+                        receipt["last_density_frontier_docx_sha256"] = (
+                            cv.get("document_analysis") or {}
+                        ).get("final_document_sha256")
+                    # Reuse exact verdicts. Proposals from an older slate cannot
+                    # be applied as edits to a newly verified frontier.
+                    queue_started = perf_counter()
+                    unseen = {}
+                    for candidate in proposals:
+                        key = candidate["signature"]
+                        if key in evaluated or key in conclusive:
+                            receipt["candidate_cache_hits"] += 1
+                        else:
+                            unseen[key] = candidate
+                    # Retain only exact compatible promising checkpoint slates;
+                    # ordinary pending edits still belong to their original frontier.
+                    pending_complete = {**promising_revisits, **unseen}
+                    receipt["queue_maintenance_seconds"] += perf_counter() - queue_started
+                    save_search()
             try:
                 control.check()
             except FitInterrupted as exc:
-                receipt["stop_reason"] = exc.reason
+                receipt["stop_reason"] = interruption_reason(exc)
                 break
             selection_started = perf_counter()
             if automatic_consolidation:
                 overlap_started = perf_counter()
                 stale = [key for key,c in pending_complete.items() if not c.get('gap_hits') and overlap_regression(current['tailored_projects_used'],c['projects'])]
-                for key in stale: pending_complete.pop(key)
+                for key in stale:
+                    pending_complete.pop(key)
+                    if promising_revisits.pop(key, None) is not None:
+                        receipt["checkpoint_revisit"]["rejected"] += 1
                 receipt['b239b1_stale_overlap_candidates_skipped'] = receipt.get('b239b1_stale_overlap_candidates_skipped',0)+len(stale)
                 receipt["overlap_screen_seconds"] += perf_counter() - overlap_started
             pending = list(pending_complete.values())
@@ -693,6 +757,10 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         reserved.append(candidate)
                 wave = (reserved + [move for move in wave if move not in reserved])[:size]
                 receipt["candidate_selection_policy"] = "b250ef1-additive-restoration-lanes"
+            if promising_revisits:
+                saved_move = next((move for move in pending if move["signature"] in promising_revisits), None)
+                if saved_move:
+                    wave = ([saved_move] + [move for move in wave if move["signature"] != saved_move["signature"]])[:size]
             receipt["candidate_selection_seconds"] += perf_counter() - selection_started
             callback = settings.get("joint_search_progress")
             if callback and diagnostic:
@@ -719,14 +787,18 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         for c in wave:
             try:
                 control.check()
+                if not admit("native_trial"):
+                    break
             except FitInterrupted as exc:
-                receipt["stop_reason"] = exc.reason
+                receipt["stop_reason"] = interruption_reason(exc)
                 break
             probe_started = perf_counter()
             probe_render_seconds = probe_verification_seconds = 0.0
             seen.add(c['signature']);p={k:v for k,v in c.items() if k not in ('projects','skills')};receipt['probes'].append(p)
             if complete:
                 pending_complete.pop(c["signature"])
+                if promising_revisits.pop(c["signature"], None) is not None:
+                    receipt["checkpoint_revisit"]["revisited"] += 1
                 evaluated[c["signature"]] = p
             try:
                 if automatic_consolidation and (reintroduced_sources(c['projects']) or general_reintroduced(c['projects']) or introduced_conflicts(current['tailored_projects_used'], c['projects'])):
@@ -1014,7 +1086,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                         break
             except FitInterrupted as exc:
                 p.update(status="interrupted", reason=exc.reason)
-                receipt["stop_reason"] = exc.reason
+                receipt["stop_reason"] = interruption_reason(exc)
                 break
             except Exception as exc:
                 p.update(status='held',reason=str(exc),error_type=type(exc).__name__)
@@ -1029,6 +1101,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     p["elapsed_seconds"] = round(perf_counter() - started, 3)
                     evaluation_seconds = max(0.0, perf_counter() - probe_started - probe_render_seconds - probe_verification_seconds)
                     receipt["candidate_evaluation_seconds"] += evaluation_seconds
+                    if budget is not None:
+                        budget.observe("render", probe_render_seconds)
+                        budget.observe("verification", probe_verification_seconds + evaluation_seconds)
                     p["processing_timing"] = {"render_seconds": probe_render_seconds,
                                               "verification_seconds": probe_verification_seconds,
                                               "evaluation_seconds": evaluation_seconds}
@@ -1087,7 +1162,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
         try:
             control.check()
         except FitInterrupted as exc:
-            receipt["stop_reason"] = exc.reason
+            receipt["stop_reason"] = interruption_reason(exc)
     receipt.setdefault('stop_reason', 'render_budget_exhausted' if complete else 'render_request_limit_reached')
     # Retry inconclusive I/O or integrity failures on a later attempt, never in
     # the same bounded invocation. A verifier outage does not exhaust the pool.
@@ -1103,6 +1178,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             or (key.endswith("_seconds") and "_max_" not in key)
         }
     receipt['elapsed_seconds']=round(perf_counter()-started,3)
+    if budget is not None:
+        receipt["joint_scheduling"] = budget.receipt()
     receipt['render_requests_used']=len(receipt['probes'])
     if complete:
         storage = receipt.get("checkpoint_timing") or {}

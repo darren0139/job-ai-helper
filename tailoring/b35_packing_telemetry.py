@@ -35,15 +35,17 @@ def packing_observation(before, after, parent, child):
 
 
 def restoration_observation(campaign, restoration, callback_available, requested, effective):
-    """Remaining campaign time is not a shared restoration deadline."""
+    """Read the shared envelope when instrumented; historical observations remain unknown."""
     limit = number(campaign.get('elapsed_limit_seconds'))
     elapsed = number(campaign.get('elapsed_seconds'))
-    remaining = max(0, round(limit-elapsed, 3)) if limit is not None and elapsed is not None else None
+    scheduling = campaign.get('joint_scheduling') or {}
+    remaining = (scheduling.get('remaining_seconds') if scheduling else
+                 max(0, round(limit-elapsed, 3)) if limit is not None and elapsed is not None else None)
     reason = campaign.get('stop_reason')
     r = restoration or {}
     return {'campaign_limit_seconds': limit, 'campaign_elapsed_seconds': elapsed,
             'campaign_remaining_at_return_seconds': remaining,
-            'shared_restoration_deadline_seconds': None,
+            'shared_restoration_deadline_seconds': scheduling.get('envelope_seconds'),
             'campaign_stop_reason': reason, 'callback_available': callback_available,
             'requested_mode': requested, 'effective_mode_before': effective,
             'outcome': ('adopted' if r.get('adopted') is True else

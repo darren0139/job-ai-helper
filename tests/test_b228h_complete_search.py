@@ -586,6 +586,93 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
             self.assertNotEqual(third["best_feasible_space_path"]["terminal"]["pdf_sha256"],
                                 saved["terminal"]["pdf_sha256"])
 
+    def test_checkpoint_promising_slate_survives_ordinary_rescreening(self):
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+        from tailoring.b228h_candidate_search import signature
+        checkpoint = SearchCheckpoint(self.root / "ordinary-revisit.db", "same-context")
+        layout = self.proposal("layout", "compacted")
+        joint = self.proposal("joint", "combined")
+        for move in (layout, joint):
+            move["signature"] = signature(move["projects"], move["skills"], move["header_layout"])
+        def geometry(fit):
+            fit["layout_geometry"]["pages"][0].update(
+                page_size_pt=[600, 800], margins_pt=dict(left=40, top=40, right=40, bottom=40))
+            return fit
+        geometry(self.fit)
+        original = self.render
+        cached = {}
+        def render(projects, skills, header):
+            evidence = projects["recommended_projects"][0]["draft_bullets"][0]
+            if evidence not in cached:
+                cached[evidence] = geometry(original(projects, skills, header))
+            else:
+                self.requests.append(evidence)
+            return cached[evidence]
+        self.render = render
+        def propose(pool, source, fit, *_):
+            return [layout] if fit is self.fit else [joint]
+        first = self.run_review(propose, maximum=2, checkpoint=checkpoint)
+        self.assertEqual(first["best_feasible"]["signature"], joint["signature"])
+        saved = checkpoint.load()["search"]["space_paths"]["best"]
+        self.requests.clear()
+        second = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertTrue(second["checkpoint_restored"])
+        self.assertEqual(self.requests, ["combined"])
+        self.assertEqual(second["best_feasible"]["signature"], joint["signature"])
+        self.assertTrue(second["b35_checkpoint_space_path_reverified"])
+        self.assertEqual(second["best_feasible_space_path"], saved)
+        self.assertEqual(second["checkpoint_revisit"]["revisited"], 1)
+        # A matching checkpoint context is insufficient when the saved complete
+        # slate no longer matches its candidate identity.
+        stale = checkpoint.load()["search"]
+        for name in ("best", "frontier"):
+            if stale.get(name):
+                stale[name]["projects"] = self.proposal("stale", "foreign")["projects"]
+        stale["pending"] = []
+        checkpoint.save("search", stale)
+        self.requests.clear()
+        third = self.run_review(propose, maximum=1, checkpoint=checkpoint)
+        self.assertGreater(third["checkpoint_revisit"]["rejected"], 0)
+        self.assertEqual(third["checkpoint_revisit"]["revisited"], 0)
+        self.assertEqual(self.requests, ["compacted"])
+
+    def test_affordable_saved_revisit_precedes_unaffordable_screen(self):
+        from tailoring.optimizer_search_checkpoint import SearchCheckpoint
+        from tailoring.b228h_candidate_search import signature
+        from tailoring.fit_execution_control import JointExecutionBudget
+        checkpoint = SearchCheckpoint(self.root / "budget-revisit.db", "same-context")
+        layout, joint = self.proposal("layout", "compacted"), self.proposal("joint", "combined")
+        for move in (layout, joint):
+            move["signature"] = signature(move["projects"], move["skills"], move["header_layout"])
+        def propose(pool, source, fit, *_):
+            return [layout] if fit is self.fit else [joint]
+        self.run_review(propose, maximum=2, checkpoint=checkpoint)
+        self.requests.clear()
+        def expensive(*_):
+            self.fail("Unaffordable fresh screening started")
+        result = self.run_review(expensive, maximum=1, seconds=40, checkpoint=checkpoint,
+                                 joint_execution_budget=JointExecutionBudget(40))
+        self.assertEqual(self.requests, ["combined"])
+        self.assertEqual(result["best_feasible"]["signature"], joint["signature"])
+        self.assertTrue(result["checkpoint_revisit"]["screening_deferred_for_revisit"])
+
+    def test_unaffordable_restoration_reservation_releases_to_trial(self):
+        from tailoring.fit_execution_control import JointExecutionBudget
+        from unittest.mock import patch
+        clock = [100.0]
+        with patch("tailoring.fit_execution_control.perf_counter", side_effect=lambda: clock[0]):
+            budget = JointExecutionBudget(120)
+            self.assertTrue(budget.reserve(True))
+            reserved = budget.reservation
+            clock[0] += 70
+            self.assertFalse(budget.reserve(True))
+            self.assertEqual(budget.reservation, 0)
+            self.assertEqual(budget.receipt()["released_reservation_seconds"], reserved)
+            self.assertTrue(budget.admit("native_trial"))
+            budget.observe("render", 1)
+            self.assertEqual(budget.receipt()["estimate_sources"]["render"], "bounded_default_floor")
+            self.assertEqual(budget.receipt()["recent_observed_max_seconds"]["render"], 1)
+
     def test_after_compaction_search_only_renders_proposals_screened_against_new_frontier(self):
         def propose(pool, source, fit, *_):
             if fit is self.fit:
@@ -798,6 +885,44 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertIsNone(result["best_feasible"])
         self.assertEqual(result["stop_reason"], "elapsed_time_budget_exhausted")
         self.assertEqual(result["probes"][0]["status"], "interrupted")
+
+    def test_expensive_screening_deferred_when_no_trial_can_finish(self):
+        from tailoring.fit_execution_control import JointExecutionBudget
+        budget = JointExecutionBudget(30)
+        def impossible(*_):
+            self.fail("screening admitted without sufficient trial time")
+        result = self.run_review(impossible, seconds=30, joint_execution_budget=budget)
+        self.assertEqual(result["stop_reason"], "insufficient_operation_time")
+        self.assertEqual(self.requests, [])
+        self.assertFalse(result["joint_scheduling"]["decisions"][0]["admitted"])
+
+    def test_measured_reservation_preserves_verified_winner(self):
+        from tailoring.fit_execution_control import JointExecutionBudget
+        from unittest.mock import patch
+        clock = [100.0]
+        render, verify = self.render, self.verify
+        self.fit["page_density_mode"] = "maximize"
+        def timed_render(*args, **kwargs):
+            clock[0] += 15
+            return render(*args, **kwargs)
+        def timed_verify(fit):
+            clock[0] += 10
+            return verify(fit)
+        self.render, self.verify = timed_render, timed_verify
+        with patch("tailoring.fit_execution_control.perf_counter", side_effect=lambda: clock[0]), \
+             patch("tailoring.joint_gap_campaign_b228d5.perf_counter", side_effect=lambda: clock[0]):
+            budget = JointExecutionBudget(120)
+            result = self.run_review(lambda *_: [self.proposal("winner", "combined"), self.proposal("next", "other")],
+                                     seconds=120, maximum=3, joint_execution_budget=budget,
+                                     joint_restoration_available=True, page_density_mode="maximize")
+        self.assertEqual(result["best_feasible"]["signature"], "winner")
+        self.assertEqual(result["stop_reason"], "restoration_time_reserved")
+        self.assertGreater(result["joint_scheduling"]["restoration_reservation_seconds"], 0)
+        self.assertEqual(self.requests, ["combined"])
+        self.assertGreater(budget.remaining(), 0)
+        reserved = budget.reservation
+        budget.reserve(False)
+        self.assertEqual(budget.receipt()["released_reservation_seconds"], round(reserved, 3))
 
     def test_cancellation_preserves_verified_candidate_and_leaves_inflight_retryable(self):
         from threading import Event

@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from tailoring.b35_space_ledger import extend, summarize, snapshot
 from tailoring.b35_packing_telemetry import restoration_observation
-from tools.b35_native_space_acceptance import accept, checkpoint_prefix_valid, ledger_valid, PASS, FAIL, NOT_EXERCISED
+from tools.b35_native_space_acceptance import accept, checkpoint_prefix_valid, ledger_valid, shared_deadline_valid, PASS, FAIL, NOT_EXERCISED
 
 
 class NativeSpaceAcceptanceTests(unittest.TestCase):
@@ -60,6 +60,20 @@ class NativeSpaceAcceptanceTests(unittest.TestCase):
         self.assertFalse(ledger_valid(changed))
         cycle = extend(extend([], self.parent, self.child, 'merge', 'best_feasible'), self.child, self.parent, 'retry', 'best_feasible')
         self.assertFalse(ledger_valid(summarize(cycle, self.parent, self.parent)))
+
+    def test_shared_deadline_rejects_nested_reset(self):
+        scheduling = {'envelope_seconds': 300, 'elapsed_seconds': 275, 'remaining_seconds': 25,
+                      'overrun_seconds': 0}
+        joint = {'joint_scheduling': scheduling, 'campaign': {'elapsed_limit_seconds': 300,
+                 'elapsed_seconds': 190, 'joint_scheduling': {'envelope_seconds': 300}},
+                 'final_restoration': {'campaign': {'elapsed_limit_seconds': 300, 'elapsed_seconds': 80,
+                                     'joint_scheduling': {'envelope_seconds': 300, 'elapsed_seconds': 273}}}}
+        self.assertTrue(shared_deadline_valid(joint))
+        joint['final_restoration']['campaign']['elapsed_limit_seconds'] = 360
+        self.assertFalse(shared_deadline_valid(joint))
+        joint['final_restoration']['campaign']['elapsed_limit_seconds'] = 300
+        scheduling['remaining_seconds'] = 80
+        self.assertFalse(shared_deadline_valid(joint))
 
     def test_checkpoint_prefix_is_counted_once(self):
         third = dict(self.child, docx_sha256='c'*64, pdf_sha256='d'*64, free_pt=8)

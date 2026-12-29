@@ -43,6 +43,15 @@ def render_health(st, health):
         st.warning('Search time budget exhausted. The best possible result may not have been explored.')
     elif reason:
         st.caption('Search stopped: ' + str(reason).replace('_', ' '))
+    scheduling = health.get('scheduling')
+    if scheduling:
+        meter(st, 'Shared joint/restoration envelope', scheduling.get('elapsed_seconds'), scheduling.get('envelope_seconds'), 's')
+        metrics(st, [('Restoration opportunity reserved', scheduling.get('restoration_reservation_seconds'), ' s'),
+                     ('Restoration elapsed', scheduling.get('restoration_elapsed_seconds'), ' s'),
+                     ('Released reservation', scheduling.get('released_reservation_seconds'), ' s')])
+        revisit = health.get('checkpoint_revisit') or {}
+        metrics(st, [('Checkpoint candidates revalidated', revisit.get('revalidated'), ''),
+                     ('Checkpoint candidates revisited', revisit.get('revisited'), '')])
     meter(st, 'Search time budget', search.get('elapsed_seconds'), search.get('elapsed_limit_seconds'), 's', warn=True)
     meter(st, 'Time spent screening', search.get('screening_seconds'), search.get('elapsed_seconds'), 's')
     metrics(st, [('Candidates constructed', search.get('constructed_candidate_count'), ''),
@@ -102,7 +111,10 @@ def render_health(st, health):
         st.caption(str(restoration.get('outcome') or 'Not recorded') + ' · ' + str(restoration.get('reason') or 'Reason not recorded'))
         metrics(st, [('Campaign remaining at return', restoration.get('campaign_remaining_at_return_seconds'), ' s'),
                      ('Restoration render requests', restoration.get('render_requests'), '')])
-        st.caption('Historical campaign observation; no shared restoration deadline established.')
+        if restoration.get('shared_restoration_deadline_seconds') is None:
+            st.caption('Historical campaign observation; no shared restoration deadline established.')
+        else:
+            st.caption('Search and final restoration share the recorded joint execution envelope.')
     observations = health.get('probe_space')
     if observations is not None:
         with st.expander('Native probe space observations', expanded=False):
