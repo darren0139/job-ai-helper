@@ -586,6 +586,38 @@
       "known_limitations": [
         "Controlled proposal and native fixture passed: standalone recovered 3.00 pt with unchanged line count; distinct reinvestment consumed 14.50 pt against original. Representative App 27/162 v32 constructed zero literal fusion candidates; actual representative fusion adoption, line recovery and quality acceptance remain pending. Screening counts are per pass; missing historical counts remain unknown."
       ]
+    },
+    {
+      "protection_id": "REG-B35-PACKING-018",
+      "defect_ids": [
+        "B35-SHORT-TRAILING-LINE",
+        "B35-SKILL-PACK-REQUIREMENT-COVERAGE",
+        "B35-SKILL-CATEGORY-GEOMETRY"
+      ],
+      "description": "Protect measured project wrapping opportunities and distinct admitted Skills pack coverage.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "resume_builder/horizontal_skill_packing_b231a.py",
+        "resume_builder/adaptive_skill_restoration.py",
+        "tailoring/claim_wording_b250bc2.py",
+        "tailoring/b228h_candidate_search.py"
+      ],
+      "test_paths": [
+        "tests/test_b228_pdf_layout_geometry.py",
+        "tests/test_horizontal_skill_packing_b231a.py",
+        "tests/test_project_narrative_b239b.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35_native_horizontal_packing.py"
+      ],
+      "depends_on": [
+        "REG-B35-REDUNDANCY-017",
+        "REG-SKILLS-UTILITY-010"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled same-body native short-tail recovery and line-neutral Skills addition verified; representative adoption and Phase 8 acceptance pending."
+      ]
     }
   ]
 }

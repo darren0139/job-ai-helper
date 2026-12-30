@@ -231,6 +231,29 @@ class CompletePoolTests(unittest.TestCase):
                                      {**options, "lock_projects": True})
         self.assertEqual(locked, [])
 
+    def test_final_density_uses_visible_category_and_passes_requirement_ids(self):
+        from unittest.mock import patch
+        from resume_builder.horizontal_skill_packing_b231a import propose_horizontal_packs
+        skills = self.fit['tailored_skills_used']
+        skills['skill_lines'].append({'category': 'Tools & Platforms', 'items': ['Git']})
+        tail = {'line_count': 1, 'last_line': {
+            'width_pt': 100, 'characters': 20, 'right_slack_pt': 300}}
+        self.fit['layout_geometry'] = {'pages': [{'skill_categories': {'Tools & Platforms': tail}}]}
+        options = {**self.settings, 'adaptive_skills_mode': 'full_pool_optimized',
+                   'final_density_restoration': True}
+        rejected, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        self.assertFalse(any('Linux CLI' in c.get('skills_added', []) for c in rejected))
+        skills['skill_lines'].append({'category': 'Technical Skills', 'items': ['REST APIs']})
+        self.fit['layout_geometry']['pages'][0]['skill_categories']['Technical Skills'] = tail
+        with patch('resume_builder.horizontal_skill_packing_b231a.propose_horizontal_packs',
+                   wraps=propose_horizontal_packs) as packer:
+            moves, _ = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, options)
+        candidate = next(c for c in packer.call_args.args[0]
+                         if c['change_applied']['restored_skill'] == 'Linux CLI')
+        self.assertEqual(candidate['change_applied']['category'], 'Technical Skills')
+        self.assertTrue(candidate['quality_requirement_ids'])
+        self.assertTrue(any('Linux CLI' in c.get('skills_added', []) for c in moves))
+
     def test_exclusions_and_manual_selection_are_reported(self):
         result, _ = screen_pool(self.pool, self.fit, self.normal, self.base, self.projects, {
             **self.settings, "excluded_skill_keys": ["Linux CLI"],

@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 from docx.opc.exceptions import OpcError
 
-VERSION = "b228-native-layout-geometry-v4-glyph-advances"
+VERSION = "b228-native-layout-geometry-v5-project-line-opportunities"
 _HEADINGS = {
     "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
     "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
@@ -84,6 +84,7 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
     lines.sort(key=lambda row: (round(row[0][1], 0), row[0][0]))
     skill_lines = {}
     project_lines = []
+    project_text_lines = []
     previous = None
     current_section = ""
     active_category = None
@@ -104,6 +105,7 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
             active_category = None
             current_section = heading
         elif current_section in {"PROJECTS", "TECHNICAL PROJECTS"}:
+            project_text_lines.append((box, text, tail_style))
             project_lines.append({"width_pt": round(box[2] - box[0], 2),
                                   "height_pt": round(box[3] - box[1], 2),
                                   "top_pt": round(box[1], 2), "bottom_pt": round(box[3], 2)})
@@ -147,8 +149,59 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
         "skill_categories": {key: {"line_count": len(rows), "wrapped_lines": len(rows) - 1,
                                    "last_line": rows[-1]} for key, rows in skill_lines.items()},
         "project_line_measurements": project_lines,
+        "project_wrap_opportunities": _project_wrap_opportunities(
+            project_text_lines, body_right, width, advances_by_style),
         "observed_internal_gaps": gaps,
     }
+
+
+def _project_wrap_opportunities(lines, body_right, body_width, advances):
+    """Hash measured adjacent project fragments for exact source matching.
+
+    Only short continuations are actionable hints. Their adjacent text must
+    match an entire authenticated bullet before a caller can use the hint.
+    """
+    opportunities = []
+    for (first, start, style), (tail, end, _) in zip(lines, lines[1:]):
+        first_width, tail_width = first[2] - first[0], tail[2] - tail[0]
+        if (first_width < body_width * .6 or tail_width > body_width * .3
+                or tail[1] <= first[1] or tail[1] - first[3] > 5):
+            continue
+        source = start.lstrip('•▪◦‣\u2022 ') + ' ' + end
+        glyphs = {char: round(median(samples), 3)
+                  for char, samples in advances.get(style, {}).items()}
+        opportunities.append({
+            'source_sha256': _line_identity(source),
+            'first_width_pt': round(first_width, 2),
+            'tail_width_pt': round(tail_width, 2),
+            'available_width_pt': round(body_right - first[0], 2),
+            'mean_advance_pt': round(first_width / len(start), 3),
+            'glyph_advances_pt': glyphs,
+        })
+    return opportunities
+
+
+def estimate_project_line_recovery(layout, source, replacement):
+    """Return a measured-tail opportunity with a width estimate, never a fit verdict."""
+    pages = (layout or {}).get('pages') or []
+    if len(pages) != 1:
+        return None
+    matches = [record for record in pages[0].get('project_wrap_opportunities', [])
+               if record.get('source_sha256') == _line_identity(source)]
+    if len(matches) != 1:
+        return None
+    record = matches[0]
+    if record['mean_advance_pt'] <= 0:
+        return None
+    estimated = sum(record['glyph_advances_pt'].get(char, record['mean_advance_pt'])
+                    for char in replacement)
+    if estimated > record['available_width_pt'] - 2.0:
+        return None
+    return {'source_sha256': record['source_sha256'],
+            'measured_tail_width_pt': record['tail_width_pt'],
+            'available_width_pt': record['available_width_pt'],
+            'estimated_replacement_width_pt': round(estimated, 2),
+            'estimated_recovered_lines': 1}
 
 
 def _line_identity(text):

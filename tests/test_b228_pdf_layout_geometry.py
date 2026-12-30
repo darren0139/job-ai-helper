@@ -53,6 +53,33 @@ class PdfLayoutGeometryTests(unittest.TestCase):
         self.assertTrue(page["observed_internal_gaps"]["between_sections"])
         self.assertTrue(page["observed_internal_gaps"]["within_sections"])
 
+    def test_measured_short_tail_matches_entire_source_and_estimates_width(self):
+        import pymupdf
+        from resume_builder.pdf_layout_geometry import estimate_project_line_recovery
+        first = 'Implemented PostgreSQL database schema validation and implemented REST API request'
+        tail = 'authentication.'
+        original = first + ' ' + tail
+        replacement = original.replace('and implemented', 'and')
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            docx = Document()
+            from docx.shared import Inches
+            docx.sections[0].left_margin = docx.sections[0].right_margin = Inches(.75)
+            docx.save(path / 'source.docx')
+            with pymupdf.open() as pdf:
+                page = pdf.new_page(width=612, height=792)
+                page.insert_text((54, 90), 'PROJECTS', fontsize=11)
+                page.insert_text((54, 105), first, fontsize=11)
+                page.insert_text((54, 119), tail, fontsize=11)
+                pdf.save(path / 'source.pdf')
+            measured = measure_resume_layout(path / 'source.pdf', path / 'source.docx')
+        hint = estimate_project_line_recovery(measured, original, replacement)
+        self.assertIsNotNone(hint)
+        self.assertEqual(hint['estimated_recovered_lines'], 1)
+        self.assertGreater(hint['measured_tail_width_pt'], 0)
+        self.assertIsNone(estimate_project_line_recovery(measured, original + ' Foreign', replacement))
+        self.assertIsNone(estimate_project_line_recovery(measured, original, replacement * 2))
+
     def test_compaction_preserves_complete_short_lines_and_can_trim_wrapped_lines(self):
         import pymupdf
 

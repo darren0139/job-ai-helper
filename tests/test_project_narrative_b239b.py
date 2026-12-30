@@ -132,6 +132,25 @@ class GeneralNarrativeTests(unittest.TestCase):
         self.assertEqual(r,before)
         c['draft_bullets'].append(LITERAL_A);self.assertTrue(reintroduced(project(c)));self.assertEqual(literal_credit(project(c)),0)
 
+    def test_parallel_action_compaction_preserves_authenticated_objects(self):
+        old = 'Implemented PostgreSQL database schema validation and implemented REST API request authentication.'
+        original = row(old)
+        candidate = next(c for c, method, _, _ in propose(original, items(original))
+                         if method == 'compact_parallel_action')
+        new = 'Implemented PostgreSQL database schema validation and REST API request authentication.'
+        self.assertEqual(candidate['draft_bullets'], [new])
+        self.assertEqual(candidate['bullet_evidence_priorities'][0]['protected_requirement_ids'], ['req_0'])
+        self.assertIn(old, [record['text'] for record in candidate['evidence_records']])
+        self.assertTrue(candidate[PROOF][-1]['car_retention']['preserves_minimum'])
+        for text in (old.replace('REST API', 'only REST API'),
+                     old.replace('schema validation', 'schema validation using SQL'),
+                     old.replace('and implemented', 'and configured')):
+            negative = row(text)
+            self.assertFalse(any(method == 'compact_parallel_action'
+                                 for _, method, _, _ in propose(negative, items(negative))))
+        self.assertFalse(any(method == 'compact_parallel_action'
+                             for _, method, _, _ in propose(original, [])))
+
     def test_equivalent_prefix_fusion_preserves_both_actions(self):
         for a,b in (
             (LITERAL_A, LITERAL_B.replace('Built', 'Developed', 1)),
