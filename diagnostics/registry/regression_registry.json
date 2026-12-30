@@ -618,6 +618,40 @@
       "known_limitations": [
         "Controlled same-body native short-tail recovery and line-neutral Skills addition verified; representative adoption and Phase 8 acceptance pending."
       ]
+    },
+    {
+      "protection_id": "REG-B35-VERTICAL-019",
+      "defect_ids": [
+        "B35-VERTICAL-HEADER-GEOMETRY",
+        "B35-CONTENT-LAYOUT-COMBINATION",
+        "B35-VERTICAL-SETTINGS-LOCK"
+      ],
+      "description": "Require exact measured header opportunities, preserve explicit style locks, and verify compatible content/layout transitions.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "resume_builder/project_header_format.py",
+        "resume_builder/source_template_fidelity_b246.py",
+        "resume_builder/docx_projects_skills_replacer.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/b35_space_ledger.py"
+      ],
+      "test_paths": [
+        "tests/test_b228_pdf_layout_geometry.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35_space_ledger.py",
+        "tests/test_resume_format_style_policy.py",
+        "tests/test_docx_source_format_preservation_v1.py",
+        "tests/test_b35_native_vertical_packing.py"
+      ],
+      "depends_on": [
+        "REG-B35-PACKING-018",
+        "REG-B2C-008"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled direct-search and production renderer vertical/content geometry passed with explicit spacing unchanged. Manager resolves and locks source Auto; representative layout change and quality acceptance remain pending."
+      ]
     }
   ]
 }

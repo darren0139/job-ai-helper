@@ -80,6 +80,30 @@ class PdfLayoutGeometryTests(unittest.TestCase):
         self.assertIsNone(estimate_project_line_recovery(measured, original + ' Foreign', replacement))
         self.assertIsNone(estimate_project_line_recovery(measured, original, replacement * 2))
 
+    def test_vertical_geometry_distinguishes_rows_header_gap_and_spacing(self):
+        import pymupdf
+        from resume_builder.pdf_layout_geometry import project_vertical_opportunities
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            Document().save(path / 'source.docx')
+            with pymupdf.open() as pdf:
+                page = pdf.new_page(width=612, height=792)
+                for x, y, text in ((90, 90, 'PROJECTS'), (90, 105, 'Alpha'),
+                                   (425, 105, 'Jan 2025 - Feb 2025'), (90, 120, 'Python'),
+                                   (90, 151, 'Built the application.')):
+                    page.insert_text((x, y), text, fontsize=11)
+                pdf.save(path / 'source.pdf')
+            layout = measure_resume_layout(path / 'source.pdf', path / 'source.docx')
+        projects = {'recommended_projects': [{'title': 'Alpha', 'resume_header_tools': ['Python']}]}
+        audit = {'status': 'passed', 'headers': [{'title': 'Alpha', 'period': 'Jan 2025 - Feb 2025', 'layout': 'stacked'}]}
+        opportunity = project_vertical_opportunities(layout, projects, audit)
+        self.assertEqual(opportunity['project_fragment_count'], 4)
+        self.assertEqual(opportunity['project_row_count'], 3)
+        self.assertGreater(opportunity['observed_project_gaps_pt'], 0)
+        self.assertEqual(opportunity['estimated_inline_recovered_rows'], 1)
+        audit['status'] = 'unavailable'
+        self.assertIsNone(project_vertical_opportunities(layout, projects, audit)['estimated_inline_recovered_rows'])
+
     def test_compaction_preserves_complete_short_lines_and_can_trim_wrapped_lines(self):
         import pymupdf
 

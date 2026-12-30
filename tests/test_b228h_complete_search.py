@@ -231,6 +231,34 @@ class CompletePoolTests(unittest.TestCase):
                                      {**options, "lock_projects": True})
         self.assertEqual(locked, [])
 
+    def test_vertical_header_opportunity_respects_resolved_layout_lock(self):
+        from resume_builder.pdf_layout_geometry import _line_identity
+        self.projects['recommended_projects'][0]['resume_header_tools'] = ['Python']
+        title, period = 'Customer Portal', 'Jan 2025 - Feb 2025'
+        def line(text, left, right, top):
+            return {'text_sha256': _line_identity(text), 'left_pt': left, 'right_pt': right,
+                    'width_pt': right-left, 'top_pt': top, 'bottom_pt': top+10}
+        self.fit['layout_geometry'] = {'pages': [{'project_line_measurements': [
+            line(title, 54, 140, 100), line(period, 440, 550, 100), line('Python', 54, 90, 114)]}]}
+        self.fit['b246_format_fidelity'] = {'status': 'passed', 'headers': [
+            {'title': title, 'period': period, 'layout': 'stacked'}]}
+        opts = {**self.settings, 'project_header_layout': 'auto', 'adaptive_skills_mode': 'full_pool_optimized'}
+        moves, diag = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, opts)
+        self.assertTrue(diag['vertical_layout_opportunities']['header_alternative_authorized'])
+        candidate = next(c for c in moves if c['strategy'] == 'compact_project_headers')
+        self.assertEqual(candidate['estimated_header_recovered_rows'], 1)
+        self.assertEqual(candidate['layout_line_estimate_delta'], -1)
+        self.fit['project_header_layout_requested'] = 'stacked'
+        locked, diag = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, opts)
+        self.assertFalse(diag['vertical_layout_opportunities']['header_alternative_authorized'])
+        self.assertTrue(all(c['header_layout'] == 'stacked' for c in locked))
+        self.fit.pop('project_header_layout_requested')
+        self.fit['layout_geometry']['pages'][0]['project_line_measurements'][1]['left_pt'] = 170
+        self.fit['layout_geometry']['pages'][0]['project_line_measurements'][1]['width_pt'] = 380
+        unfit, diag = propose_complete(self.pool, self.projects, self.fit, self.normal, self.base, opts)
+        self.assertEqual(diag['vertical_layout_opportunities']['estimated_inline_recovered_rows'], 0)
+        self.assertTrue(all(c['header_layout'] == 'stacked' for c in unfit))
+
     def test_final_density_uses_visible_category_and_passes_requirement_ids(self):
         from unittest.mock import patch
         from resume_builder.horizontal_skill_packing_b231a import propose_horizontal_packs

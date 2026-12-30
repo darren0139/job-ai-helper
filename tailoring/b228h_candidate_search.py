@@ -14,7 +14,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v33-horizontal-packing"
+VERSION = "b228h-complete-pool-search-v34-vertical-packing"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -305,6 +305,15 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         return allowed
 
     header = fit.get("project_header_layout_used") or "stacked"
+    from resume_builder.pdf_layout_geometry import project_vertical_opportunities
+    vertical_layout = project_vertical_opportunities(
+        fit.get('layout_geometry'), projects, fit.get('b246_format_fidelity'),
+        metadata_style=settings.get('project_metadata_style') or 'pipes')
+    header_authorized = (settings.get('project_header_layout') == 'auto' and header == 'stacked'
+                         and fit.get('project_header_layout_requested') not in {'stacked', 'inline'})
+    if vertical_layout is not None:
+        admission['vertical_layout_opportunities'] = {**vertical_layout,
+                                                      'header_alternative_authorized': header_authorized}
     initial_key = signature(projects, skills, header)
     initial_cost = _geometry_cost(projects, skills, header)
     def trial(family, p=projects, s=skills, h=header, hits=(), *, edit_count=0, **details):
@@ -316,6 +325,14 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         timing["trial_metadata_seconds"] += perf_counter() - step_started
         step_started = perf_counter()
         cost = _geometry_cost(p, s, h) - initial_cost
+        if details.get('native_wrap_opportunity'):
+            # The measured one-line opportunity corrects, rather than adds
+            # to, the old character-based estimate for the same wording edit.
+            cost = min(cost, -1)
+        if h == 'inline' and header == 'stacked' and vertical_layout is not None and p == projects:
+            estimated = vertical_layout['estimated_inline_recovered_rows']
+            if estimated is not None:
+                cost += len(rows) - estimated
         timing["trial_geometry_seconds"] += perf_counter() - step_started
         step_started = perf_counter()
         candidate_signature = signature(p, s, h)
@@ -686,8 +703,14 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
                                         skill_removed=text, density_improvement=True, edit_count=1))
     if settings.get("allow_skills_compaction"):
         standalone.append(trial("consolidate_skill_categories", s=_skill_variant(skills, compact=True)))
-    if settings.get("project_header_layout") == "auto" and header == "stacked":
-        standalone.append(trial("compact_project_headers", h="inline"))
+    if header_authorized:
+        estimated = (vertical_layout or {}).get('estimated_inline_recovered_rows')
+        from resume_builder.docx_projects_skills_replacer import _auto_inline_project_header_budget_allows
+        if estimated not in (0, None) or (estimated is None and _auto_inline_project_header_budget_allows(
+                projects, metadata_style=settings.get('project_metadata_style') or 'pipes')):
+            standalone.append(trial('compact_project_headers', h='inline', edit_count=1,
+                                    density_improvement=bool(estimated),
+                                    estimated_header_recovered_rows=estimated))
 
     for pos, row in enumerate(rows):
         check()
@@ -827,6 +850,27 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         if layout["signature"] != initial_key and layout["strategy"] in {"consolidate_skill_categories", "compact_project_headers"}:
             for b in project_beam:
                 jointly.append(combine(layout, b, h=layout["header_layout"], family="layout_and_project"))
+            if layout['strategy'] == 'compact_project_headers':
+                # Layout and proven content packing are independent decisions.
+                # Retain content proofs and account for their estimated cost
+                # once, while the exact combined render decides feasibility.
+                compaction_beam = beam([move for move in consolidation_moves
+                                        if move.get('native_wrap_opportunity')],
+                                       lambda move: move['signature'])[:4]
+                for move in compaction_beam:
+                    combined = combine(layout, move, h=layout['header_layout'], family='layout_and_compaction')
+                    for field in ('b239b_method', 'b234_consolidation', 'native_wrap_opportunity'):
+                        if field in move:
+                            combined[field] = move[field]
+                    combined['density_improvement'] = True
+                    combined['layout_line_estimate_delta'] = (layout['layout_line_estimate_delta']
+                                                              + move['layout_line_estimate_delta'])
+                    jointly.append(combined)
+                for move in [c for c in skill_beam if c.get('horizontal_fit_hint') == 0][:4]:
+                    combined = combine(move, layout, h=layout['header_layout'], family='layout_and_inline_skill')
+                    combined['density_improvement'] = move.get('density_improvement', False)
+                    combined['horizontal_fit_hint'] = 0
+                    jointly.append(combined)
     for left, right in combinations(project_beam, 2):
         check()
         a, b = left.get("project"), right.get("project")

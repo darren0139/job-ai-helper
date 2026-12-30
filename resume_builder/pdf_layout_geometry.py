@@ -9,7 +9,7 @@ from zipfile import BadZipFile
 
 from docx.opc.exceptions import OpcError
 
-VERSION = "b228-native-layout-geometry-v5-project-line-opportunities"
+VERSION = "b228-native-layout-geometry-v6-project-vertical-opportunities"
 _HEADINGS = {
     "EDUCATION", "WORK EXPERIENCE", "EXPERIENCE", "PROJECTS", "TECHNICAL PROJECTS",
     "SKILLS", "TECHNICAL SKILLS", "CERTIFICATIONS", "AWARDS", "PROFILE", "SUMMARY",
@@ -108,7 +108,9 @@ def _measure_page(page, left, top, right, bottom, skill_categories, flags):
             project_text_lines.append((box, text, tail_style))
             project_lines.append({"width_pt": round(box[2] - box[0], 2),
                                   "height_pt": round(box[3] - box[1], 2),
-                                  "top_pt": round(box[1], 2), "bottom_pt": round(box[3], 2)})
+                                  "top_pt": round(box[1], 2), "bottom_pt": round(box[3], 2),
+                                  "left_pt": round(box[0], 2), "right_pt": round(box[2], 2),
+                                  "text_sha256": _line_identity(text)})
         elif current_section in {"SKILLS", "TECHNICAL SKILLS"}:
             for category in skill_categories:
                 if text.casefold().startswith(category.casefold() + ":"):
@@ -202,6 +204,66 @@ def estimate_project_line_recovery(layout, source, replacement):
             'available_width_pt': record['available_width_pt'],
             'estimated_replacement_width_pt': round(estimated, 2),
             'estimated_recovered_lines': 1}
+
+
+def project_vertical_opportunities(layout, projects, header_audit, *, metadata_style='pipes'):
+    """Observe physical project rows, gaps and compatible stacked header tails.
+
+    Header comparisons require exact native title/date/metadata matches. A
+    measured gap is consumption, not permission to change explicit spacing.
+    """
+    from resume_builder.project_header_format import build_project_title, format_project_metadata
+
+    pages = (layout or {}).get('pages') or []
+    if len(pages) != 1:
+        return None
+    page = pages[0]
+    lines = page.get('project_line_measurements') or []
+    if not lines or any('text_sha256' not in line for line in lines):
+        return None
+    # Date and title fragments on the same physical row consume one line.
+    tops = []
+    for line in sorted(lines, key=lambda r: r['top_pt']):
+        if not tops or line['top_pt'] - tops[-1] > 3:
+            tops.append(line['top_pt'])
+    gaps = [gap['gap_pt'] for gap in (page.get('observed_internal_gaps') or {}).get('within_sections', [])
+            if gap.get('section') in {'PROJECTS', 'TECHNICAL PROJECTS'}]
+    observed = {'project_fragment_count': len(lines), 'project_row_count': len(tops),
+                'observed_project_gaps_pt': round(sum(gaps), 2),
+                'headers': [], 'estimated_inline_recovered_rows': None}
+    if (header_audit or {}).get('status') != 'passed':
+        return observed
+    headers = {h['title']: h for h in header_audit.get('headers', []) if h.get('layout') == 'stacked'}
+    def matches(text):
+        return [line for line in lines if line['text_sha256'] == _line_identity(text)]
+
+    for row in projects.get('recommended_projects', []):
+        title = build_project_title(row)
+        metadata = format_project_metadata(row, style=metadata_style)
+        if not metadata:
+            continue
+        record = {'title': title, 'estimated_recovered_rows': None}
+        observed['headers'].append(record)
+        header = headers.get(title)
+        title_lines = matches(title)
+        if header is None or len(title_lines) != 1:
+            continue
+        title_line = title_lines[0]
+        dates = [line for line in matches(header['period'])
+                 if abs(line['top_pt'] - title_line['top_pt']) <= 5]
+        metadata_lines = [line for line in matches(metadata)
+                          if title_line['top_pt'] + 5 <= line['top_pt'] <= title_line['bottom_pt'] + 18]
+        if len(dates) != 1 or len(metadata_lines) != 1:
+            continue
+        date, meta = dates[0], metadata_lines[0]
+        gap = date['left_pt'] - title_line['right_pt']
+        # Leave room for the inline separator and typography variation.
+        record.update(available_header_gap_pt=round(gap, 2), metadata_width_pt=meta['width_pt'],
+                      estimated_recovered_rows=int(gap >= meta['width_pt'] + 12))
+    estimates = [row['estimated_recovered_rows'] for row in observed['headers']]
+    if estimates and None not in estimates:
+        observed['estimated_inline_recovered_rows'] = sum(estimates) if all(estimates) else 0
+    return observed
 
 
 def _line_identity(text):
