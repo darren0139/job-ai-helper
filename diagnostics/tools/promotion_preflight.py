@@ -66,7 +66,7 @@ def inventory(root, base=None):
 
 
 def read_json(path):
-    return json.loads(Path(path).read_text(encoding='utf-8-sig'))
+    return json.loads(Path(path).read_bytes())
 
 
 def plan_for_paths(root, registry, source_paths):
@@ -81,6 +81,33 @@ def executable_tests(plan):
     return {test['path'] for test in plan['tests'] if test.get('executable')}
 
 
+def promotion_identity(inv):
+    if not inv.get('base') or inv['tracked_changes'] or inv['staged']:
+        raise ValueError('Bound promotion requires a committed, clean candidate and explicit base.')
+    if inv['committed_artifacts'] or inv['staged_artifacts'] or inv['source'] != inv['committed_changes']:
+        raise ValueError('Bound promotion requires an exact committed source range without private artifacts.')
+    return {key: inv[key] for key in ('base', 'head', 'source', 'source_digest', 'source_hashes')}
+
+
+def bound_execution(root, base, destination, timeout=300.0):
+    before = inventory(root, base)
+    identity = promotion_identity(before)
+    target = git(root, 'rev-parse', '--verify', destination + '^{commit}')
+    if git(root, 'rev-parse', target + '^{tree}') != git(root, 'rev-parse', identity['base'] + '^{tree}'):
+        raise ValueError('Promotion destination differs from baseline tree.')
+    registry = root / 'diagnostics/registry/regression_registry.json'
+    args = ['--root', str(root), '--registry', str(registry), '--timeout', str(timeout)]
+    for name in identity['source']:
+        args.extend(('--changed-file', name))
+    code, report = build_report(build_parser().parse_args(args))
+    after = inventory(root, base)
+    if promotion_identity(after) != identity or git(root, 'rev-parse', '--verify', destination + '^{commit}') != target:
+        raise ValueError('Promotion source or destination changed during execution.')
+    report['promotion_binding'] = {'schema': 'b35-promotion-binding-v1', 'before': identity,
+                                   'after': promotion_identity(after), 'destination': target}
+    return code, report, {'inventory': before}
+
+
 def validation_issues(plan, reports, snapshots, current, root, registry):
     """Reuse passing modules only when subsequent changes do not select them."""
     if not reports or len(reports) != len(snapshots):
@@ -92,6 +119,21 @@ def validation_issues(plan, reports, snapshots, current, root, registry):
         if prior.get('base') != current.get('base') or prior.get('head') != current['head'] or report.get('repository_root') != str(root):
             issues.append('Targeted evidence belongs to a different repository or HEAD.')
             continue
+        if current.get('base'):
+            try:
+                identity = promotion_identity(current)
+                binding = report.get('promotion_binding', {})
+                if (binding.get('schema') != 'b35-promotion-binding-v1'
+                        or binding.get('before') != identity or binding.get('after') != identity
+                        or promotion_identity(prior) != identity
+                        or report.get('exit_code') not in (0, 4)):
+                    raise ValueError('Missing, stale or unsuccessful bound promotion evidence.')
+                target = binding.get('destination', '')
+                if not target or git(root, 'rev-parse', target + '^{tree}') != git(root, 'rev-parse', identity['base'] + '^{tree}'):
+                    raise ValueError('Bound destination tree mismatch.')
+            except (KeyError, ValueError, subprocess.CalledProcessError) as exc:
+                issues.append(str(exc))
+                continue
         if report.get('dry_run') or not report.get('execution', {}).get('executed'):
             issues.append('Targeted execution did not run.')
             continue
@@ -210,12 +252,28 @@ def main():
     parser.add_argument('--native-observation', type=Path, help='Saved native execution and selected artifact readback.')
     parser.add_argument('--native-acceptance', type=Path, help='Owner-reviewed exact native acceptance receipt (optional).')
     parser.add_argument('--base', help='Ancestor commit or ref defining the promotion range.')
+    parser.add_argument('--execute-bound', action='store_true', help='Execute exact committed-range targeted tests.')
+    parser.add_argument('--destination', help='Promotion destination ref for bound execution.')
+    parser.add_argument('--evidence-dir', type=Path, help='New directory for bound report and snapshot.')
+    parser.add_argument('--timeout', type=float, default=300.0)
     parser.add_argument('--inventory-only', action='store_true', help='Capture inventory without evaluating acceptance.')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--strict', action='store_true', help='Fail if promotion is blocked.')
     parser.add_argument('--require-full', action='store_true', help='Require full milestone acceptance.')
     args = parser.parse_args()
     try:
+        if args.execute_bound:
+            if not args.base or not args.destination or not args.evidence_dir or args.inventory_only:
+                raise ValueError('Bound execution requires --base, --destination and --evidence-dir.')
+            directory = args.evidence_dir.resolve()
+            if not directory.is_relative_to(ROOT / 'tmp'):
+                raise ValueError('Evidence directory must be under repository tmp.')
+            directory.mkdir(parents=True, exist_ok=False)
+            code, report, snapshot = bound_execution(ROOT, args.base, args.destination, args.timeout)
+            for name, value in (('report.json', report), ('inventory.json', snapshot)):
+                (directory / name).write_text(json.dumps(value, indent=2), encoding='utf-8')
+            print(json.dumps({'exit_code': code, 'evidence_dir': str(directory)}, indent=2))
+            return code
         if args.inventory_only:
             print(json.dumps({'inventory': inventory(ROOT, args.base)}, indent=2))
             return 0
@@ -233,7 +291,7 @@ def main():
             print('-', item)
         for name in result.get('inventory', {}).get('source', []):
             print('SOURCE', name)
-    if result['status'] == 'blocked' and (args.strict or args.require_full):
+    if result['status'] == 'blocked' and (args.strict or args.require_full or args.inventory_only or args.execute_bound):
         return 1
     if args.require_full and result['status'] != 'full_milestone':
         return 2

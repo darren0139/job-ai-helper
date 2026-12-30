@@ -35,6 +35,34 @@ class PromotionTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 inventory(root, 'invalid-ref')
 
+    def test_bound_evidence_rejects_mismatch(self):
+        from diagnostics.tools.promotion_preflight import promotion_identity, read_json
+        root = Path(__file__).resolve().parents[2]
+        current = {'base': 'base', 'head': 'head', 'source': ['source.py'],
+                   'committed_changes': ['source.py'], 'tracked_changes': [], 'staged': [],
+                   'committed_artifacts': [], 'staged_artifacts': [],
+                   'source_digest': 'digest', 'source_hashes': {'source.py': 'hash'}}
+        identity = promotion_identity(current)
+        plan = {'tests': [{'path': 'test.py', 'executable': True}]}
+        report = {'repository_root': str(root), 'exit_code': 4, 'dry_run': False,
+                  'execution': {'executed': True},
+                  'tests': [{'path': 'test.py', 'status': 'passed', 'returncode': 0}],
+                  'promotion_binding': {'schema': 'b35-promotion-binding-v1',
+                                        'before': identity, 'after': identity, 'destination': 'target'}}
+        def issues(value):
+            return validation_issues(plan, [value], [{'inventory': current}], current, root, None)
+        with patch('diagnostics.tools.promotion_preflight.git', return_value='tree'):
+            self.assertEqual(issues(report), [])
+            self.assertTrue(issues({**report, 'promotion_binding': {}}))
+            self.assertTrue(issues({**report, 'exit_code': 1}))
+            self.assertTrue(issues({**report, 'promotion_binding': {**report['promotion_binding'],
+                                                                  'after': {**identity, 'head': 'other'}}}))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'report.json'
+            for encoding in ('utf-8', 'utf-8-sig', 'utf-16'):
+                path.write_text(json.dumps(report), encoding=encoding)
+                self.assertEqual(read_json(path), report)
+
     def test_artifacts_and_source(self):
         for path in ('app27_replay.json', 'data/applications.db', 'outputs/test.docx', 'foo.zip', 'tmp/test.py', 'run.log', 'cache/payload.json', 'other.sqlite3-journal', 'replay_diagnostic.json'):
             self.assertTrue(private_artifact(path), path)
