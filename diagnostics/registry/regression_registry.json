@@ -575,7 +575,8 @@
         "tests/test_b254e_conceptual_redundancy.py",
         "tests/test_project_narrative_b239b.py",
         "tests/test_project_narrative_b239b1.py",
-        "tests/test_b35_native_space_acceptance.py"
+        "tests/test_b35_native_space_acceptance.py",
+        "tests/test_b35_native_literal_fusion.py"
       ],
       "depends_on": [
         "REG-B35-SPACE-016"
