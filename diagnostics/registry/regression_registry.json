@@ -584,7 +584,7 @@
       "required_validation_level": "L4",
       "verification_status": "partially_verified",
       "known_limitations": [
-        "Controlled proposal regressions passed; native adoption and actual space recovery pending. Screening counts are per pass; missing historical counts remain unknown."
+        "Controlled proposal and native fixture passed: standalone recovered 3.00 pt with unchanged line count; distinct reinvestment consumed 14.50 pt against original. Representative App 27/162 v32 constructed zero literal fusion candidates; actual representative fusion adoption, line recovery and quality acceptance remain pending. Screening counts are per pass; missing historical counts remain unknown."
       ]
     }
   ]

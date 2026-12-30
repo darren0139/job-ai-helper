@@ -136,3 +136,8 @@ missing prerequisite and next command rather than creating another framework.
 - Review tracked and untracked source together before proposing staging boundaries. Use the existing promotion preflight and exclude private artifacts.
 - Treat fitted-result compatibility, cache effectiveness, current execution telemetry and exact native quality acceptance as distinct checks. A filled page or cache hit rate alone proves no quality gain.
 - Preserve pending eligibility, repeated-screening, deadline and physical reinvestment gaps until actual native evidence resolves them.
+
+- Confirm effective disposable DB/cache/output paths and network policy before native
+  execution; compare production hashes and absent sidecars afterwards. Use controlled
+  positive and negative native fixtures for mechanism acceptance when representative
+  cases have no eligible candidates. Interpret unittest stderr with its exit code.
