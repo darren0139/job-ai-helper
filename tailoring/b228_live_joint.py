@@ -30,13 +30,14 @@ def _skipped_restoration(fit, settings, reason):
     """Record a skipped pass against the exact retained artifact."""
     identity = _identity(fit)
     return {
-        "version": "b250ef2-final-density-v1",
+        "version": "b250ef2-final-density-v2",
         "requested_mode": settings.get("page_density_mode") or "none",
         "effective_render_mode": fit.get("page_density_mode"),
         "adopted": False,
         "reason": reason,
         "render_requests": 0,
         "pre_restoration_docx_sha256": identity[2],
+        "pre_restoration_pdf_sha256": identity[3],
         "final_docx_sha256": identity[2],
         "final_pdf_sha256": identity[3],
     }
@@ -45,7 +46,7 @@ def _skipped_restoration(fit, settings, reason):
 def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify, bonus, settings, progress=None):
     """Reuse the native campaign for a bounded additive pass on an exact winner."""
     mode = settings.get("page_density_mode") or "none"
-    receipt = {"version": "b250ef2-final-density-v1", "requested_mode": mode,
+    receipt = {"version": "b250ef2-final-density-v2", "requested_mode": mode,
                "effective_render_mode": incumbent_fit.get("page_density_mode"), "adopted": False}
     if mode == "none":
         return incumbent_fit, {**receipt, "reason": "density_disabled", "render_requests": 0}
@@ -80,7 +81,9 @@ def restore_live_joint_winner(*, source_projects, incumbent_fit, render, verify,
     receipt = {**review, **receipt, "adopted": review["adopted"], "render_requests": review.get("render_requests", 0),
                "effective_render_mode": winner.get("page_density_mode"),
                "pre_restoration_docx_sha256": _digest(incumbent_fit["docx_path"]),
-               "final_docx_sha256": _digest(winner["docx_path"])}
+               "pre_restoration_pdf_sha256": _digest(incumbent_fit["pdf_path"]),
+               "final_docx_sha256": _digest(winner["docx_path"]),
+               "final_pdf_sha256": _digest(winner["pdf_path"])}
     if not review["adopted"]:
         return incumbent_fit, receipt
     return winner, receipt
@@ -99,8 +102,13 @@ def restore_unique_fit_density(**kwargs):
             and restored.get("page_count") == 1
             and audit_fit(restored)["status"] == "checked"):
         return restored, receipt
+    identity = _identity(incumbent)
     return incumbent, {**receipt, "adopted": False,
-                       "reason": "post_repair_uniqueness_or_identity_failed"}
+                       "reason": "post_repair_uniqueness_or_identity_failed",
+                       "rejected_restoration_docx_sha256": receipt.get('final_docx_sha256'),
+                       "rejected_restoration_pdf_sha256": receipt.get('final_pdf_sha256'),
+                       "adopted_candidates": 0, "adopted_docx_sha256": None, "adopted_pdf_sha256": None,
+                       "final_docx_sha256": identity[2], "final_pdf_sha256": identity[3]}
 
 
 def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
@@ -218,7 +226,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
                 if restoration["adopted"]:
                     receipt.update(status="adopted_verified_density_restoration", adopted=True,
                                    adopted_candidates=1, reason=restoration["reason"],
-                                   incumbent_docx_sha256=base_id[2],
+                                   incumbent_docx_sha256=base_id[2], incumbent_pdf_sha256=base_id[3],
                                    adopted_docx_sha256=restoration["adopted_docx_sha256"],
                                    adopted_pdf_sha256=restoration["adopted_pdf_sha256"])
                 record_restoration(incumbent)
@@ -255,7 +263,7 @@ def run_live_joint(*, source_projects, incumbent_fit, render, verify, bonus,
         receipt.update(status='adopted_verified_challenger', adopted=True, adopted_candidates=1,
                        reason=('native_campaign_verified_score_neutral_quality' if equivalent_quality
                                else 'native_campaign_verified_strict_improvement'),
-                       incumbent_docx_sha256=base_id[2], adopted_docx_sha256=winner_id[2],
+                       incumbent_docx_sha256=base_id[2], incumbent_pdf_sha256=base_id[3], adopted_docx_sha256=winner_id[2],
                        adopted_pdf_sha256=winner_id[3])
         pre_restoration = winner
         if restore_render is not None and not interrupted and count < limit:

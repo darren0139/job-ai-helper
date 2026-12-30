@@ -1393,6 +1393,8 @@ MANDATORY_B35_CONTRACTS["REG-B35-PACKING-018"] = {'source_paths': ['resume_build
 
 MANDATORY_B35_CONTRACTS["REG-B35-VERTICAL-019"] = {'source_paths': ['resume_builder/pdf_layout_geometry.py', 'resume_builder/project_header_format.py', 'resume_builder/source_template_fidelity_b246.py', 'resume_builder/docx_projects_skills_replacer.py', 'tailoring/b228h_candidate_search.py', 'tailoring/b35_space_ledger.py'], 'test_paths': ['tests/test_b228_pdf_layout_geometry.py', 'tests/test_b228h_complete_search.py', 'tests/test_b35_space_ledger.py', 'tests/test_resume_format_style_policy.py', 'tests/test_docx_source_format_preservation_v1.py', 'tests/test_b35_native_vertical_packing.py'], 'defect_ids': ['B35-VERTICAL-HEADER-GEOMETRY', 'B35-CONTENT-LAYOUT-COMBINATION', 'B35-VERTICAL-SETTINGS-LOCK'], 'required_validation_level': 'L4'}
 
+MANDATORY_B35_CONTRACTS["REG-B35-REINVEST-020"] = {'source_paths': ['resume_builder/pdf_layout_geometry.py', 'tailoring/b228h_candidate_search.py', 'tailoring/joint_gap_campaign_b228d5.py', 'tailoring/b228_live_joint.py', 'tailoring/b35_space_ledger.py', 'tools/b35_native_space_acceptance.py'], 'test_paths': ['tests/test_b228h_complete_search.py', 'tests/test_b228d6_live_joint.py', 'tests/test_b35_space_ledger.py', 'tests/test_b35_native_space_acceptance.py', 'tests/test_b35_native_reinvestment.py'], 'defect_ids': ['B35-RESTORATION-NATIVE-COST', 'B35-RESTORATION-OVERFLOW-CLASSIFICATION', 'B35-REINVESTMENT-MARGINAL-EVIDENCE', 'B35-RESTORATION-PATH-BINDING'], 'required_validation_level': 'L4'}
+
 def _guard_mandatory_contracts(registry_path: Path, name: str, contracts: dict) -> dict[str, Any]:
     data, errors = _load_registry_data(registry_path)
     if errors or data is None or not isinstance(data.get("entries"), list):

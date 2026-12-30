@@ -206,6 +206,29 @@ def estimate_project_line_recovery(layout, source, replacement):
             'estimated_recovered_lines': 1}
 
 
+def measured_project_line_pitch(layout):
+    """Estimate a vertical line cost from native physical row positions."""
+    pages = (layout or {}).get('pages') or []
+    if len(pages) != 1:
+        return None
+    lines = pages[0].get('project_line_measurements') or []
+    try:
+        heights = [float(line['height_pt']) for line in lines]
+        if not heights or any(not isfinite(value) or value <= 0 for value in heights):
+            return None
+        tops = []
+        for top in sorted(float(line['top_pt']) for line in lines):
+            if not isfinite(top):
+                return None
+            if not tops or top - tops[-1] > 3:
+                tops.append(top)
+        height = median(heights)
+        pitches = [b-a for a,b in zip(tops, tops[1:]) if 3 < b-a <= 2*height]
+        return round(median(pitches), 2) if pitches else None
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
 def project_vertical_opportunities(layout, projects, header_audit, *, metadata_style='pipes'):
     """Observe physical project rows, gaps and compatible stacked header tails.
 

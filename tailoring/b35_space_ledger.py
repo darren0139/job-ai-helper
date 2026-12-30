@@ -49,28 +49,91 @@ def summarize(path, initial, target):
             'net_consumed_pt': round(consumed, 2), 'remaining_pt': target['free_pt']}
 
 
+def _validated_segment(campaign, initial, terminal):
+    path = campaign.get('best_feasible_space_path') or {}
+    best = campaign.get('best_feasible') or {}
+    if (path.get('scope') != 'current_campaign_best_feasible_path'
+            or path.get('initial') != initial or path.get('terminal') != terminal
+            or best.get('status') != 'verified_feasible'
+            or best.get('docx_sha256') != terminal['docx_sha256']
+            or best.get('pdf_sha256') != terminal['pdf_sha256']):
+        return None
+    edges = resume_path(path, initial, terminal, None)
+    if edges is None or summarize(edges, initial, terminal) != path:
+        return None
+    return edges
+
+
+def _bind_restored_campaign_path(joint, target):
+    """Join only current receipts with an exact, two-hash restoration boundary."""
+    restoration = joint.get('final_restoration') or {}
+    if restoration.get('version') != 'b250ef2-final-density-v2':
+        return None
+    nested = restoration.get('campaign') or {}
+    nested_path = nested.get('best_feasible_space_path') or {}
+    middle = nested_path.get('initial')
+    if not middle:
+        return None
+    for key, value in (('pre_restoration_docx_sha256', middle['docx_sha256']),
+                       ('pre_restoration_pdf_sha256', middle['pdf_sha256']),
+                       ('incumbent_docx_sha256', middle['docx_sha256']),
+                       ('incumbent_pdf_sha256', middle['pdf_sha256']),
+                       ('final_docx_sha256', target['docx_sha256']),
+                       ('final_pdf_sha256', target['pdf_sha256']),
+                       ('adopted_docx_sha256', target['docx_sha256']),
+                       ('adopted_pdf_sha256', target['pdf_sha256'])):
+        if restoration.get(key) != value:
+            return None
+    tail = _validated_segment(nested, middle, target)
+    if tail is None:
+        return None
+    campaign = joint.get('campaign') or {}
+    outer = campaign.get('best_feasible_space_path') or {}
+    if campaign.get('best_feasible'):
+        initial = outer.get('initial')
+        if not initial:
+            return None
+        head = _validated_segment(campaign, initial, middle)
+        if head is None:
+            return None
+    else:
+        # Retained incumbent, followed by an adopted density-only move.
+        initial, head = middle, []
+    if (joint.get('incumbent_docx_sha256') != initial['docx_sha256']
+            or joint.get('incumbent_pdf_sha256') != initial['pdf_sha256']):
+        return None
+    edges = head + tail
+    result = summarize(edges, initial, target)
+    return result if result is not None and resume_path(result, initial, target, None) == edges else None
+
+
 def bind_selected_campaign_path(fit):
     """Recompute a diagnostic path only for the exact adopted, saved artifact.
 
-    Restoration and historical continuity are deliberately not stitched here.
-    No diagnostic failure may alter selection or approval.
+    Current restoration receipts are joined only at an exact compatible
+    endpoint. Historical missing boundaries remain unknown. Diagnostic
+    failure cannot alter selection or approval.
     """
     try:
         joint = fit.get('b228_live_joint') or {}
         if (joint.get('adopted') is not True or fit.get('retained_selected_base')
-                or fit.get('fit_one_page') is not True or fit.get('page_count') != 1
-                or (joint.get('final_restoration') or {}).get('adopted')):
-            return None
-        campaign = joint.get('campaign') or {}
-        path = campaign.get('best_feasible_space_path') or {}
-        if path.get('scope') != 'current_campaign_best_feasible_path':
+                or fit.get('fit_one_page') is not True or fit.get('page_count') != 1):
             return None
         target = snapshot(fit, sha256(Path(fit['docx_path']).read_bytes()).hexdigest())
-        if target is None or target != path.get('terminal'):
+        if (target is None or joint.get('adopted_docx_sha256') != target['docx_sha256']
+                or joint.get('adopted_pdf_sha256') != target['pdf_sha256']):
             return None
-        if (joint.get('adopted_docx_sha256') != target['docx_sha256']
-                or joint.get('adopted_pdf_sha256') != target['pdf_sha256']
-                or joint.get('incumbent_docx_sha256') != path['initial']['docx_sha256']):
+        if (joint.get('final_restoration') or {}).get('adopted') is True:
+            result = _bind_restored_campaign_path(joint, target)
+            return ({**result, 'scope': 'selected_fit_current_campaign_segment',
+                     'generation_id': fit.get('generation_id')} if result is not None else None)
+        campaign = joint.get('campaign') or {}
+        path = campaign.get('best_feasible_space_path') or {}
+        if path.get('scope') != 'current_campaign_best_feasible_path' or target != path.get('terminal'):
+            return None
+        if (joint.get('incumbent_docx_sha256') != path['initial']['docx_sha256']
+                or (joint.get('incumbent_pdf_sha256') is not None and
+                    joint['incumbent_pdf_sha256'] != path['initial']['pdf_sha256'])):
             return None
         best = campaign.get('best_feasible') or {}
         if (best.get('status') != 'verified_feasible'

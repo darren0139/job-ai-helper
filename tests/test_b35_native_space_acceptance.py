@@ -11,6 +11,21 @@ from tools.b35_native_space_acceptance import accept, checkpoint_prefix_valid, l
 
 
 class NativeSpaceAcceptanceTests(unittest.TestCase):
+    def test_historical_geometry_projection_requires_every_saved_field(self):
+        from copy import deepcopy
+        from tools.b35_native_space_acceptance import native_geometry_matches
+        old = {'version': 'b228-native-layout-geometry-v4-glyph-advances', 'status': 'measured',
+               'pages': [{'unused_bottom_body_pt': 12, 'project_line_measurements': [{'width_pt': 100}]}]}
+        new = deepcopy(old)
+        new['version'] = 'b228-native-layout-geometry-v6-project-vertical-opportunities'
+        new['pages'][0]['project_wrap_opportunities'] = []
+        new['pages'][0]['project_line_measurements'][0].update(left_pt=10, right_pt=110, text_sha256='a'*64)
+        self.assertTrue(native_geometry_matches(old, new))
+        changed = deepcopy(new); changed['pages'][0]['project_line_measurements'][0]['width_pt'] = 99
+        self.assertFalse(native_geometry_matches(old, changed))
+        missing = deepcopy(old); missing['pages'][0].pop('unused_bottom_body_pt')
+        self.assertFalse(native_geometry_matches(missing, new))
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

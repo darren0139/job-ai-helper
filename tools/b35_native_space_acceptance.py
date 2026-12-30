@@ -41,6 +41,30 @@ def read_generation(database, application, generation):
         return state, json.loads(receipt[0]) if receipt else None
 
 
+def native_geometry_matches(saved, measured):
+    """Compare exact historical fields across the known additive geometry revisions."""
+    if saved == measured:
+        return True
+    if not isinstance(saved, dict) or not isinstance(measured, dict):
+        return False
+    if measured.get('version') != 'b228-native-layout-geometry-v6-project-vertical-opportunities':
+        return False
+    version = saved.get('version')
+    if version not in {'b228-native-layout-geometry-v4-glyph-advances',
+                       'b228-native-layout-geometry-v5-project-line-opportunities'}:
+        return False
+    from copy import deepcopy
+    projected = deepcopy(measured)
+    projected['version'] = version
+    for page in projected.get('pages', []):
+        if version == 'b228-native-layout-geometry-v4-glyph-advances':
+            page.pop('project_wrap_opportunities', None)
+        for line in page.get('project_line_measurements', []):
+            for key in ('left_pt', 'right_pt', 'text_sha256'):
+                line.pop(key, None)
+    return projected == saved
+
+
 def ledger_valid(path):
     """Recompute signed net transitions without accepting repeated endpoints."""
     try:
@@ -218,8 +242,8 @@ def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, ar
     measured = snapshot(dict(fit, layout_geometry=geometry), docx_hash)
     saved = snapshot(fit, docx_hash)
     check('native_geometry', measured is not None and measured == saved and
-          geometry == fit.get('layout_geometry') and fit.get('fit_one_page') is True and
-          fit.get('page_count') == 1, 'Existing PDF layout authority independently measured the selected pair')
+          native_geometry_matches(fit.get('layout_geometry'), geometry) and fit.get('fit_one_page') is True and
+          fit.get('page_count') == 1, 'Existing PDF layout authority remeasured exact saved fields; historical additional fields remain unrecorded')
     from tailoring.phase8_verification import document_artifact_is_current
     check('phase8_binding', bool(receipt_hash and receipt_hash == docx_hash and
           receipt.get('generation_id') == state['generation_id'] and
@@ -229,7 +253,9 @@ def accept(state, receipt, docx, pdf, *, historical=False, expected_pdf=None, ar
     currentness = phase8_verification_refresh_reason(receipt, original_state)
     health = optimization_health(fit)
     adopted = joint.get('adopted') is True and not fit.get('retained_selected_base')
-    applicable = adopted and not (joint.get('final_restoration') or {}).get('adopted')
+    restoration_receipt = joint.get('final_restoration') or {}
+    applicable = adopted and (not restoration_receipt.get('adopted')
+                              or restoration_receipt.get('version') == 'b250ef2-final-density-v2')
     if saved_path:
         valid = ledger_valid(saved_path)
         check('selected_artifact_binding', applicable and bind_selected_campaign_path(fit) == saved_path, 'Exact selected segment binding')

@@ -14,7 +14,7 @@ from tailoring.joint_gap_campaign_b228d5 import HARD, _geometry, _key, _meta, _r
 from tailoring.phase9f_bullet_redundancy import same_achievement, partial_overlap, restoration_coverage
 from tailoring.project_title_resolution_v1 import full_title, title_key
 
-VERSION = "b228h-complete-pool-search-v34-vertical-packing"
+VERSION = "b228h-complete-pool-search-v35-cost-aware-reinvestment"
 # Limits only the number of moves combined per frontier. All individual moves
 # can compete for a native render, including those outside the combination beam.
 BEAM_WIDTH = 16
@@ -129,7 +129,8 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     """Offer additive moves using existing source admission and measured packing."""
     from resume_builder.adaptive_skill_restoration import worthwhile_skill, normalized_skill_addition
     from resume_builder.horizontal_skill_packing_b231a import propose_horizontal_packs, supported_horizontal_keys
-    from resume_builder.pdf_layout_geometry import estimate_skill_line_cost
+    from resume_builder.pdf_layout_geometry import (estimate_skill_line_cost, measured_project_line_pitch,
+                                                     estimate_project_line_recovery)
     from tailoring.adaptive_skill_selection_v2 import _key as adaptive_key
     from tailoring.canonical_achievement_b235 import introduced_conflicts
     from tailoring.optimizer_consolidation_b234 import reintroduced_sources
@@ -138,6 +139,24 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     projects, skills = fit["tailored_projects_used"], fit["tailored_skills_used"]
     rows = projects["recommended_projects"]
     layout = fit.get("layout_geometry") or {}
+    free = _geometry(fit)
+    pitch = measured_project_line_pitch(layout)
+
+    def costed(move, lines):
+        lines = max(0, lines)
+        cost = 0.0 if lines == 0 else round(lines * pitch, 2) if pitch is not None else None
+        move['density_cost_hint'] = {'estimated_lines': lines, 'measured_line_pitch_pt': pitch,
+                                     'estimated_cost_pt': cost, 'available_pt': free,
+                                     'affordability': ('unavailable' if cost is None or free is None
+                                                       else 'within_measured_slack' if cost <= free
+                                                       else 'exceeds_measured_slack')}
+        return move
+
+    def cost_order(move):
+        return ({'within_measured_slack': 0, 'unavailable': 1, 'exceeds_measured_slack': 2}
+                [move['density_cost_hint']['affordability']],
+                *_hits_key(move['gap_hits']), move['density_cost_hint']['estimated_lines'])
+
     selection = skills.get("adaptive_fit_selection") or {}
     saved_eligible = set(selection.get("restoration_eligible_skill_keys") or [])
     unrestricted = settings.get("adaptive_skills_mode") == "full_pool_optimized"
@@ -148,7 +167,7 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     supported = supported_horizontal_keys(
         [ranking[item["key"]] for item in skill_items], {item["key"] for item in skill_items}, relevant, _key,
     )
-    options, items = [], []
+    options, items, ordinary_skills = [], [], []
     for item in skill_items:
         if item["key"] not in relevant | supported:
             continue
@@ -157,11 +176,18 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
         if addition is None:
             continue
         category, label = addition
-        if estimate_skill_line_cost(layout, category, label) != 0:
-            continue
+        line_cost = estimate_skill_line_cost(layout, category, label)
         priority = (int(item["selection_relevance_band"] or 0) * 1000
                     + int(item["ranking"].get("evidence_strength") or 0) * 100
                     + int(item["priority"] or 0))
+        if line_cost != 0:
+            # Only useful, admitted evidence may compete for a measured new
+            # line. Support-only additions remain horizontal-only.
+            if line_cost == 1 and pitch is not None and free is not None and item['key'] in relevant:
+                ordinary_skills.append(costed(trial('restore_vertical_skill', s=variant, hits=item['hits'],
+                    edit_count=1, skills_added=[label], density_skill_credits={label: priority},
+                    density_vertical_skill=True, horizontal_fit_hint=1), 1))
+            continue
         options.append({"change_index": len(items), "change_key": item["key"], "quality_gain": priority,
                         "estimated_additional_skill_lines": 0, "skills": variant,
                         "quality_requirement_ids": sorted({hit['requirement_id'] for hit in item['hits']}),
@@ -175,18 +201,18 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
                                      options[index]['change_applied']['restored_skill'])
 
     packs, packing = propose_horizontal_packs(options, layout, apply_item)
-    horizontal = [trial("restore_inline_skill", s=option["skills"], hits=item["hits"], edit_count=1,
+    horizontal = [costed(trial("restore_inline_skill", s=option["skills"], hits=item["hits"], edit_count=1,
                         skills_added=[option['change_applied']['restored_skill']], horizontal_fit_hint=0,
-                        density_skill_credits={option['change_applied']['restored_skill']: option['quality_gain']})
+                        density_skill_credits={option['change_applied']['restored_skill']: option['quality_gain']}), 0)
                   for option, item in zip(options, items)]
     for pack in packs:
         indices = pack["change_indices"]
-        horizontal.append(trial("restore_inline_skill_pack", s=pack["skills"],
+        horizontal.append(costed(trial("restore_inline_skill_pack", s=pack["skills"],
                                 hits=[hit for index in indices for hit in items[index]["hits"]],
                                 edit_count=len(indices), skills_added=pack["change_applied"]["restored_skills"],
                                 horizontal_fit_hint=0,
                                 density_skill_credits={options[index]['change_applied']['restored_skill']: options[index]['quality_gain']
-                                                       for index in indices}))
+                                                       for index in indices}), 0))
     horizontal.sort(key=lambda c: (*_hits_key(c["gap_hits"]),
                                    tuple(sorted(-p for p in c["density_skill_credits"].values())), c["signature"]))
 
@@ -213,11 +239,11 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
                                          [*texts, text], [item])
             if introduced_conflicts(projects, candidate) or reintroduced_sources(candidate):
                 continue
-            vertical.append(trial("restore_distinct_achievement", p=candidate, hits=item["hits"], edit_count=1,
-                                  project=full_title(row), bullet_added=text,
-                                  density_new_activity=sorted(facets)))
-    vertical.sort(key=lambda c: (*_hits_key(c["gap_hits"]), -len(c["density_new_activity"]),
-                                 c["layout_line_estimate_delta"], c["signature"]))
+            move = trial("restore_distinct_achievement", p=candidate, hits=item["hits"], edit_count=1,
+                         project=full_title(row), bullet_added=text, density_new_activity=sorted(facets))
+            vertical.append(costed(move, max(1, move['layout_line_estimate_delta'])))
+    vertical.sort(key=lambda c: (*cost_order(c), -len(c["density_new_activity"]), c["signature"]))
+    ordinary_skills.sort(key=lambda c: (*cost_order(c), c['signature']))
 
     # A complete pool is screened above. Only a small cross-product of the
     # best horizontal and vertical moves competes for the final native budget.
@@ -227,18 +253,64 @@ def _restore_density(fit, admission, ranking, normal, settings, trial):
     combined = []
     if inline:
         for move in vertical[:2]:
-            combined.append(trial("restore_achievement_and_inline_skills",
+            combined.append(costed(trial("restore_achievement_and_inline_skills",
                                   p=move["projects"], s=inline["skills"],
                                   hits=move["gap_hits"] + inline["gap_hits"],
                                   edit_count=1 + inline["edit_count"], project=move["project"],
                                   bullet_added=move["bullet_added"], skills_added=inline["skills_added"],
                                   density_skill_credits=inline["density_skill_credits"],
-                                  density_new_activity=move["density_new_activity"], horizontal_fit_hint=0))
-    moves = {move["signature"]: move for move in [*combined, *vertical, *horizontal]}
+                                  density_new_activity=move["density_new_activity"], horizontal_fit_hint=0),
+                                  move['density_cost_hint']['estimated_lines']))
+
+    # Reuse the same authenticated short-tail construction on the exact final
+    # frontier. Compaction alone is not an additive density restoration.
+    if settings.get('allow_bullet_fusion') is True:
+        from tailoring.project_narrative_b239b import propose as propose_narrative, reintroduced as narrative_reintroduced
+        compactors = []
+        for position, row in enumerate(rows):
+            authorized = [item for item in admission['bullets'] if item.get('current_project') == full_title(row)]
+            for alternative, method, _, _ in propose_narrative(row, authorized):
+                if method != 'compact_parallel_action':
+                    continue
+                old = [t for t in row['draft_bullets'] if t not in alternative['draft_bullets']]
+                new = [t for t in alternative['draft_bullets'] if t not in row['draft_bullets']]
+                hint = estimate_project_line_recovery(layout, old[0], new[0]) if len(old) == len(new) == 1 else None
+                if hint is not None:
+                    compactors.append((position, alternative, method, hint))
+        for position, alternative, method, hint in compactors[:2]:
+            compacted = {**projects, 'recommended_projects': [*rows[:position], alternative, *rows[position+1:]]}
+            if inline:
+                combined.append(costed(trial('restore_compaction_and_inline_skill', p=compacted, s=inline['skills'],
+                    hits=inline['gap_hits'], edit_count=2, skills_added=inline['skills_added'],
+                    density_skill_credits=inline['density_skill_credits'], horizontal_fit_hint=0,
+                    b239b_method=method, native_wrap_opportunity=hint), 0))
+            for move in vertical[:2]:
+                selected = move['projects']['recommended_projects']
+                bullet = move['bullet_added']
+                if move['project'] == full_title(rows[position]):
+                    if restoration_coverage(bullet, alternative['draft_bullets']):
+                        continue
+                    metadata = _meta(alternative)
+                    if metadata is None:
+                        continue
+                    added = next(item for item in admission['bullets'] if item.get('current_project') == move['project']
+                                 and item['text'] == bullet)
+                    p = _project_variant(compacted, compacted['recommended_projects'], position,
+                                         {**metadata, bullet: added['metadata']}, [*alternative['draft_bullets'], bullet], [added])
+                else:
+                    p = {**move['projects'], 'recommended_projects': [*selected[:position], alternative, *selected[position+1:]]}
+                if introduced_conflicts(projects, p) or reintroduced_sources(p) or narrative_reintroduced(p):
+                    continue
+                combined.append(costed(trial('restore_compaction_and_achievement', p=p, hits=move['gap_hits'],
+                    edit_count=2, project=move['project'], bullet_added=bullet,
+                    density_new_activity=move['density_new_activity'], b239b_method=method,
+                    native_wrap_opportunity=hint), move['density_cost_hint']['estimated_lines']-1))
+    moves = {move["signature"]: move for move in [*combined, *vertical, *horizontal, *ordinary_skills]}
     admission.update(constructed_candidate_count=len(moves), cheap_evaluation_count=len(moves),
                      shortlisted_candidate_count=len(moves),
                      candidate_families=dict(Counter(move["strategy"] for move in moves.values())),
-                     density_horizontal_packing=packing)
+                     density_horizontal_packing=packing,
+                     density_affordability_counts=dict(Counter(move['density_cost_hint']['affordability'] for move in moves.values())))
     return list(moves.values()), admission
 
 
@@ -325,7 +397,7 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
         timing["trial_metadata_seconds"] += perf_counter() - step_started
         step_started = perf_counter()
         cost = _geometry_cost(p, s, h) - initial_cost
-        if details.get('native_wrap_opportunity'):
+        if details.get('native_wrap_opportunity') and edit_count == 1:
             # The measured one-line opportunity corrects, rather than adds
             # to, the old character-based estimate for the same wording edit.
             cost = min(cost, -1)
@@ -1090,7 +1162,9 @@ def propose_complete(pool, source_projects, fit, normal, base, settings, *, cont
     if full_pool and free is not None:
         # Existing native geometry is authoritative for the incumbent. The
         # estimate is still coarse; retain one line of exploration tolerance.
-        line_allowance = 1 + max(0, int(free // 12))
+        from resume_builder.pdf_layout_geometry import measured_project_line_pitch
+        pitch = measured_project_line_pitch(fit.get('layout_geometry')) or 12
+        line_allowance = 1 + max(0, int(free // pitch))
     useful, deferred = [], []
     dominated_deferred = 0
     from tailoring.performance_b238_b241 import dominated_estimate

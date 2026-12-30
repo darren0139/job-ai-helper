@@ -652,6 +652,41 @@
       "known_limitations": [
         "Controlled direct-search and production renderer vertical/content geometry passed with explicit spacing unchanged. Manager resolves and locks source Auto; representative layout change and quality acceptance remain pending."
       ]
+    },
+    {
+      "protection_id": "REG-B35-REINVEST-020",
+      "defect_ids": [
+        "B35-RESTORATION-NATIVE-COST",
+        "B35-RESTORATION-OVERFLOW-CLASSIFICATION",
+        "B35-REINVESTMENT-MARGINAL-EVIDENCE",
+        "B35-RESTORATION-PATH-BINDING"
+      ],
+      "description": "Protect measured reinvestment admission, native overflow classification, meaningful consuming evidence and exact cumulative restoration paths.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228_live_joint.py",
+        "tailoring/b35_space_ledger.py",
+        "tools/b35_native_space_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b35_space_ledger.py",
+        "tests/test_b35_native_space_acceptance.py",
+        "tests/test_b35_native_reinvestment.py"
+      ],
+      "depends_on": [
+        "REG-B35-VERTICAL-019",
+        "REG-B35-SPACE-016",
+        "REG-B35-QUALITY-015"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled integrated native geometry and exact quality comparison passed. Representative current execution and full quality/Phase 8 acceptance remain distinct; historical missing restoration boundaries are unauthenticated."
+      ]
     }
   ]
 }

@@ -259,6 +259,50 @@ class CompletePoolTests(unittest.TestCase):
         self.assertEqual(diag['vertical_layout_opportunities']['estimated_inline_recovered_rows'], 0)
         self.assertTrue(all(c['header_layout'] == 'stacked' for c in unfit))
 
+    def test_measured_density_cost_hints_distinguish_achievement_affordability(self):
+        from types import ModuleType
+        from unittest.mock import patch
+        from tests.test_optimizer_consolidation_b234 import row
+        from tests.test_project_narrative_b239b import items, project
+        original = row('Built a customer dashboard.')
+        short = 'Configured Prometheus monitoring for service availability.'
+        long = ('Configured Kubernetes monitoring and alerting dashboards for service availability, '
+                'request latency, database health, and deployment failure diagnostics.')
+        projects = project(original)
+        source = items(original, short, long)
+        hit = {'requirement_id': 'monitor', 'importance': 'core', 'restores_base': False,
+               'reason': 'retrieval_signal', 'proposed_label': 'direct'}
+        for item in source[1:]:
+            item['hits'] = [hit]
+        fake = ModuleType('tailoring.b228h_evidence_pool')
+        fake.screen_pool = lambda *a, control=None: ({'skills': [], 'projects': [], 'bullets': [
+            {**item, 'current_project': original['title']} for item in source]}, {})
+        fit = {'tailored_projects_used': projects, 'tailored_skills_used': {'skill_lines': []},
+               'project_header_layout_used': 'stacked', 'layout_geometry': {'pages': [{
+                   'unused_bottom_body_pt': 19.08, 'text_above_body_pt': 0, 'text_below_body_pt': 0,
+                   'project_line_measurements': [{'height_pt': 11, 'top_pt': 100},
+                                                 {'height_pt': 11, 'top_pt': 113.75}]}]}}
+        with patch.dict('sys.modules', {'tailoring.b228h_evidence_pool': fake}):
+            moves, diag = propose_complete({'projects': []}, projects, fit, {'canonical_requirements': []}, {},
+                {'final_density_restoration': True, 'adaptive_skills_mode': 'full_pool_optimized'})
+        costs = {move['bullet_added']: move['density_cost_hint'] for move in moves}
+        self.assertEqual(costs[short]['estimated_cost_pt'], 13.75)
+        self.assertEqual(costs[short]['affordability'], 'within_measured_slack')
+        self.assertEqual(costs[long]['estimated_cost_pt'], 27.5)
+        self.assertEqual(costs[long]['affordability'], 'exceeds_measured_slack')
+        self.assertEqual(diag['density_affordability_counts'], {'within_measured_slack': 1, 'exceeds_measured_slack': 1})
+
+    def test_useful_vertical_skill_competes_with_measured_slack(self):
+        self.fit['layout_geometry'] = {'pages': [{'unused_bottom_body_pt': 19.08,
+            'text_above_body_pt': 0, 'text_below_body_pt': 0,
+            'project_line_measurements': [{'height_pt': 11, 'top_pt': 100}, {'height_pt': 11, 'top_pt': 113.75}]}]}
+        moves, _ = propose_complete(self.pool,self.projects,self.fit,self.normal,self.base,
+            {**self.settings,'adaptive_skills_mode':'full_pool_optimized','final_density_restoration':True})
+        candidate = next(c for c in moves if c['strategy']=='restore_vertical_skill' and 'Linux CLI' in c['skills_added'])
+        self.assertTrue(candidate['density_vertical_skill'])
+        self.assertEqual(candidate['density_cost_hint']['estimated_cost_pt'],13.75)
+        self.assertEqual(candidate['density_cost_hint']['affordability'],'within_measured_slack')
+
     def test_final_density_uses_visible_category_and_passes_requirement_ids(self):
         from unittest.mock import patch
         from resume_builder.horizontal_skill_packing_b231a import propose_horizontal_packs
@@ -752,6 +796,27 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
         self.assertIsNone(receipt["best_feasible"])
         self.assertEqual(receipt["probes"][0]["reason"], "skill_only_no_distinct_jd_relevance_gain")
 
+    def test_checkpoint_free_final_density_defers_comparable_native_overflows(self):
+        from unittest.mock import patch
+        proposals = []
+        for name in ('first', 'second', 'third'):
+            candidate = self.proposal(name, name + ' distinct evidence')
+            candidate.update(strategy='restore_distinct_achievement', bullet_added=name, gap_hits=[],
+                             density_cost_hint={'affordability': 'exceeds_measured_slack',
+                                                'estimated_cost_pt': 27.5, 'estimated_lines': 2})
+            proposals.append(candidate)
+        def pages(path):
+            return 1 if path == self.fit['pdf_path'] else 2
+        with patch('resume_builder.docx_projects_skills_replacer.count_pdf_pages', side_effect=pages):
+            result = self.run_review(lambda *_: proposals, final_density_restoration=True,
+                                     page_density_mode='maximize', maximum=6)
+        self.assertEqual(self.requests, ['first distinct evidence'])
+        self.assertEqual(result['probes'][0]['reason'], 'native_overflow')
+        self.assertEqual(result['probes'][0]['pages'], 2)
+        self.assertEqual(result['unexplored_shortlist_count'], 2)
+        self.assertEqual(set(result['density_cost_deferred_signatures']), {'second', 'third'})
+        self.assertIsNone(result['best_feasible'])
+
     def test_final_density_holds_wrapped_skills_and_preserves_the_exact_native_floor(self):
         from hashlib import sha256
         from pathlib import Path
@@ -793,6 +858,11 @@ class AdaptiveNativeBoundaryTests(unittest.TestCase):
                                       final_density_restoration=True, page_density_mode="maximize")
             self.assertEqual(blocked["probes"][0]["reason"], "final_density_skills_wrapped")
             self.assertIsNone(blocked["best_feasible"])
+            vertical = {**proposal, 'strategy': 'restore_vertical_skill', 'density_vertical_skill': True}
+            held = self.run_review(lambda *_: [vertical], maximum=1,
+                                   final_density_restoration=True, page_density_mode='maximize')
+            self.assertEqual(held['probes'][0]['reason'], 'final_density_vertical_skill_no_meaningful_gain')
+            self.assertIsNone(held['best_feasible'])
             lines = 1
             passed = self.run_review(lambda *_: [proposal], maximum=1,
                                      final_density_restoration=True, page_density_mode="maximize")

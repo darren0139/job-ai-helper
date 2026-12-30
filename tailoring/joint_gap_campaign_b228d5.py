@@ -739,6 +739,33 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 receipt['b239b1_stale_overlap_candidates_skipped'] = receipt.get('b239b1_stale_overlap_candidates_skipped',0)+len(stale)
                 receipt["overlap_screen_seconds"] += perf_counter() - overlap_started
             pending = list(pending_complete.values())
+            cost_deferred = False
+            if final_density:
+                def exceeds(candidate):
+                    return (candidate.get('density_cost_hint') or {}).get('affordability') == 'exceeds_measured_slack'
+
+                def cost_family(candidate):
+                    return 'project_evidence' if candidate.get('bullet_added') else candidate.get('strategy')
+
+                previous_overflows = [probe for probe in receipt['probes']
+                    if probe.get('reason') == 'native_overflow' and probe.get('density_frontier_signature') == queue_root_signature
+                    and exceeds(probe)]
+                affordable = [candidate for candidate in pending if not exceeds(candidate)]
+                expensive = [candidate for candidate in pending if exceeds(candidate) and not any(
+                    cost_family(candidate) == cost_family(probe) and candidate['header_layout'] == probe['header_layout']
+                    and candidate['density_cost_hint']['estimated_cost_pt'] >= probe['density_cost_hint']['estimated_cost_pt']
+                    for probe in previous_overflows)]
+                # Preserve one exploratory native trial when estimates are
+                # pessimistic. A measured overflow defers comparable or
+                # costlier shapes on the same verified frontier only.
+                allowed = affordable or sorted(expensive, key=lambda c: c['density_cost_hint']['estimated_cost_pt'])[:1]
+                if len(allowed) < len(pending):
+                    allowed_keys = {c['signature'] for c in allowed}
+                    deferred = {c['signature'] for c in pending if c['signature'] not in allowed_keys}
+                    earlier = set(receipt.get('density_cost_deferred_signatures', []))
+                    receipt['density_cost_deferred_signatures'] = sorted(earlier | deferred)
+                cost_deferred = bool(pending and not allowed)
+                pending = allowed
             from tailoring.candidate_quality_b241b_b239g import pick_wave
             wave = pick_wave(pending, size, receipt["probes"], cv["after_stable_analysis"],
                              current_projects=current["tailored_projects_used"] if automatic_consolidation else None)
@@ -753,7 +780,9 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     receipt["candidate_selection_policy"] = "b3-underfilled-portfolio-reconsideration-v1"
             if final_density:
                 families = ("restore_distinct_achievement", "restore_inline_skill",
-                            "restore_achievement_and_inline_skills", "restore_inline_skill_pack")
+                            "restore_achievement_and_inline_skills", "restore_inline_skill_pack",
+                            "restore_compaction_and_achievement", "restore_compaction_and_inline_skill",
+                            "restore_vertical_skill")
                 attempts = Counter(probe["strategy"] for probe in receipt["probes"])
                 reserved = []
                 for strategy in sorted(families, key=lambda value: attempts[value]):
@@ -761,7 +790,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     if candidate:
                         reserved.append(candidate)
                 wave = (reserved + [move for move in wave if move not in reserved])[:size]
-                receipt["candidate_selection_policy"] = "b250ef1-additive-restoration-lanes"
+                receipt["candidate_selection_policy"] = "b35-measured-cost-additive-restoration-lanes"
             if promising_revisits:
                 saved_move = next((move for move in pending if move["signature"] in promising_revisits), None)
                 if saved_move:
@@ -784,7 +813,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                 {"signature": c["signature"], "project": c["project_added"]}
                 for c in wave if c.get("portfolio_reconsideration")]
         if not wave:
-            receipt["stop_reason"] = (("candidate_space_exhausted" if evaluated else "no_promising_candidates")
+            receipt["stop_reason"] = ('native_cost_estimates_deferred' if complete and final_density and cost_deferred
+                                      else ("candidate_space_exhausted" if evaluated else "no_promising_candidates")
                                       if complete else "no_unseen_eligible_candidates")
             break
         winner = neutral = None
@@ -800,6 +830,8 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
             probe_started = perf_counter()
             probe_render_seconds = probe_verification_seconds = 0.0
             seen.add(c['signature']);p={k:v for k,v in c.items() if k not in ('projects','skills')};receipt['probes'].append(p)
+            if final_density:
+                p['density_frontier_signature'] = queue_root_signature
             if complete:
                 pending_complete.pop(c["signature"])
                 if promising_revisits.pop(c["signature"], None) is not None:
@@ -831,8 +863,12 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                             receipt["render_cache_measurement_available"] = False
                     p["rendered_docx_sha256"] = sha256(Path(f["docx_path"]).read_bytes()).hexdigest()
                     p["pages"] = count_pdf_pages(f["pdf_path"])
-                    if checkpoint is not None and (p["pages"] or 0) > 1:
-                        raise ValueError("native_overflow")
+                    if (p['pages'] or 0) > 1:
+                        receipt.setdefault('document_gate_diagnostics', []).append({
+                            'docx_authority_ok': bool(_docx_authority(f)), 'pdf_pages': p['pages'],
+                            'header_layout_used': f.get('project_header_layout_used'), 'fit_status': f.get('fit_status'),
+                            'docx_path': str(f.get('docx_path') or ''), 'pdf_path': str(f.get('pdf_path') or '')})
+                        raise ValueError('native_overflow')
                 verification_started = perf_counter()
                 try:
                     v,s,b,digest=bound(f)
@@ -1006,10 +1042,19 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     component = component_floors(basev["after_stable_analysis"], cv["after_stable_analysis"], after)
                     if component or not bonus_safe(cb, b):
                         raise ValueError("final_density_native_floor:" + (component or "bonus"))
-                    if c.get("skills_added") and not horizontal_layout_preserved(
-                        current.get("layout_geometry"), f.get("layout_geometry")
-                    ):
-                        raise ValueError("final_density_skills_wrapped")
+                    horizontal_preserved = bool(c.get('skills_added')) and horizontal_layout_preserved(
+                        current.get('layout_geometry'), f.get('layout_geometry'))
+                    meaningful = (previous['status'] == 'improved'
+                                  or (p.get('b254e_whole_resume_quality_comparison') or {}).get('status') == 'improved'
+                                  or tuple(p.get('b241b1_marginal_quality_after') or ()) >
+                                     tuple(p.get('b241b1_marginal_quality_before') or ()))
+                    if c.get('skills_added') and not horizontal_preserved:
+                        if c.get('density_vertical_skill') is not True:
+                            raise ValueError('final_density_skills_wrapped')
+                        if not meaningful:
+                            raise ValueError('final_density_vertical_skill_no_meaningful_gain')
+                    if c.get('bullet_added') and c.get('density_cost_hint') and _geometry(f) < _geometry(current) and not meaningful:
+                        raise ValueError('final_density_achievement_no_meaningful_gain')
                     new_credits = c.get("density_skill_credits") or {}
                     if set(new_credits) != set(c.get("skills_added") or []) or new_credits.keys() & density_credits.keys():
                         raise ValueError("final_density_skill_credit_not_distinct")
@@ -1018,7 +1063,7 @@ def review(*,source_projects,incumbent_fit,render,verify,bonus,settings,limit=MA
                     # precedence over any number of weaker additions.
                     credit = tuple(sorted(candidate_credits.values(), reverse=True))
                     p["final_density_verified"] = {"mode": mode, "fill": fill, "target": target,
-                                                   "horizontal_lines_preserved": bool(c.get("skills_added")),
+                                                   "horizontal_lines_preserved": horizontal_preserved,
                                                    "accepted_frontier_credits": candidate_credits}
                 portfolio_breakdown = portfolio_score_detail(f) if full_pool else None
                 if portfolio_breakdown is not None:

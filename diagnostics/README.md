@@ -175,3 +175,21 @@ For significant repairs, record root cause, production entry, focused regression
 ### B3.5 promotion preflight
 
 Run `python -B diagnostics/tools/promotion_preflight.py --json` before targeted validation to capture the source inventory snapshot. Then run the targeted runner against all source paths in the report (including untracked source). Supply its executed JSON report and the snapshot using `--validation-report` and `--inventory-snapshot`. Repeat these flags in matched pairs for affected reruns; preflight invalidates older passing modules selected by source changes. Supply `--native-observation` with a saved representative execution readback including current search version, generation and verification IDs, construction/verification counts and selected DOCX/PDF filenames and SHA256s. Full acceptance additionally requires `--native-acceptance` with the current source digest, owner review, acceptance statuses and exact artifact hashes. `--strict` returns 1 for blocked promotion; `--require-full` returns 2 for an interim-eligible result with full acceptance pending. The existing CI workflow additionally runs the focused diagnostic contract tests. Private artifacts are inventoried and never staged by this tool. Interim eligibility requires the owner to review staging lists; native quality acceptance remains separate.
+
+### B3.5 controlled native packing and reinvestment
+
+Run from the disposable source workspace using the project interpreter. Each opt-in fixture requires a new, explicitly named artifact directory. It uses the existing proposal and native rendering authorities and emits an exact artifact/geometry report. These scoped fixtures do not run the representative manager or automatic Phase 8.
+
+```powershell
+$env:JOB_AI_B35_NATIVE_HORIZONTAL_DIR = 'tmp/native-horizontal-new'
+python -B -m unittest tests.test_b35_native_horizontal_packing -v
+Remove-Item Env:JOB_AI_B35_NATIVE_HORIZONTAL_DIR
+$env:JOB_AI_B35_NATIVE_VERTICAL_DIR = 'tmp/native-vertical-new'
+python -B -m unittest tests.test_b35_native_vertical_packing -v
+Remove-Item Env:JOB_AI_B35_NATIVE_VERTICAL_DIR
+$env:JOB_AI_B35_NATIVE_REINVEST_DIR = 'tmp/native-reinvestment-new'
+python -B -m unittest tests.test_b35_native_reinvestment -v
+Remove-Item Env:JOB_AI_B35_NATIVE_REINVEST_DIR
+```
+
+The fixtures use different exact documents and should not be aggregated into a cumulative path. The integrated reinvestment fixture independently measures its own recovery and consumption sequence. The registry retains L4 for `REG-B35-PACKING-018`, `REG-B35-VERTICAL-019` and `REG-B35-REINVEST-020`. Use strict guard and targeted plan/execution reports, separately executed native evidence, and the current representative receipt when assessing release readiness. Retain the existing owner-only Quick/Full restriction. For historical readback, `tools/b35_native_space_acceptance.py` verifies the exact saved fields across recognized additive geometry revisions; missing historical restoration bindings remain unknown.

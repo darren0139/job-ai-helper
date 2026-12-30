@@ -60,6 +60,48 @@ class SpaceLedgerTests(unittest.TestCase):
             pdf.write_bytes(b'changed')
             self.assertIsNone(bind_selected_campaign_path(fit))
 
+    def test_current_restoration_path_stitches_exact_two_hash_boundary(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from copy import deepcopy
+        from tailoring.b35_space_ledger import snapshot, bind_selected_campaign_path
+        from hashlib import sha256
+        with TemporaryDirectory() as tmp:
+            doc, pdf = Path(tmp)/'final.docx', Path(tmp)/'final.pdf'
+            doc.write_bytes(b'final doc'); pdf.write_bytes(b'final pdf')
+            fit = {'docx_path': str(doc), 'pdf_path': str(pdf), 'fit_one_page': True,
+                   'page_count': 1, 'generation_id': 'g', 'layout_geometry': {'pages': [
+                   {'page_size_pt': [600, 800], 'margins_pt': dict.fromkeys(('left','top','right','bottom'),40),
+                    'unused_bottom_body_pt': 7.5}]}}
+            end = snapshot(fit, sha256(doc.read_bytes()).hexdigest())
+            a = {**end, 'docx_sha256': 'a'*64, 'pdf_sha256': 'b'*64, 'free_pt': 5.5}
+            middle = {**end, 'docx_sha256': 'c'*64, 'pdf_sha256': 'd'*64, 'free_pt': 22.5}
+            def segment(start, terminal, strategy):
+                return {'best_feasible_space_path': summarize(extend([], start, terminal, strategy, 'best_feasible'), start, terminal),
+                        'best_feasible': {**terminal, 'status': 'verified_feasible'}}
+            restoration = {'adopted': True, 'version': 'b250ef2-final-density-v2', 'campaign': segment(middle,end,'add'),
+                           'pre_restoration_docx_sha256': middle['docx_sha256'], 'pre_restoration_pdf_sha256': middle['pdf_sha256'],
+                           'incumbent_docx_sha256': middle['docx_sha256'], 'incumbent_pdf_sha256': middle['pdf_sha256'],
+                           'adopted_docx_sha256': end['docx_sha256'], 'adopted_pdf_sha256': end['pdf_sha256'],
+                           'final_docx_sha256': end['docx_sha256'], 'final_pdf_sha256': end['pdf_sha256']}
+            joint = {'adopted': True, 'incumbent_docx_sha256': a['docx_sha256'], 'incumbent_pdf_sha256': a['pdf_sha256'],
+                     'adopted_docx_sha256': end['docx_sha256'], 'adopted_pdf_sha256': end['pdf_sha256'],
+                     'campaign': segment(a,middle,'compact'), 'final_restoration': restoration}
+            fit['b228_live_joint'] = joint
+            path = bind_selected_campaign_path(fit)
+            self.assertEqual(path['net_recovered_pt'], 17)
+            self.assertEqual(path['net_consumed_pt'], 15)
+            self.assertEqual(len(path['transitions']), 2)
+            for field in ('pre_restoration_pdf_sha256', 'final_pdf_sha256', 'version'):
+                bad = deepcopy(fit)
+                bad['b228_live_joint']['final_restoration'][field] = 'foreign'
+                self.assertIsNone(bind_selected_campaign_path(bad))
+            retained = deepcopy(fit)
+            retained['b228_live_joint'].update(campaign={}, incumbent_docx_sha256=middle['docx_sha256'],
+                                              incumbent_pdf_sha256=middle['pdf_sha256'])
+            self.assertEqual(bind_selected_campaign_path(retained)['net_consumed_pt'], 15)
+            self.assertEqual(bind_selected_campaign_path(retained)['net_recovered_pt'], 0)
+
     def test_resume_exact_endpoint_without_double_counting(self):
         from tailoring.b35_space_ledger import resume_path
         from copy import deepcopy

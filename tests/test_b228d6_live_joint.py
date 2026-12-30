@@ -163,6 +163,10 @@ class LiveJoint(unittest.TestCase):
                     selected, receipt = restore_unique_fit_density(incumbent_fit=incumbent)
                 self.assertEqual(receipt["adopted"], challenger is good)
                 self.assertIs(selected, good if challenger is good else incumbent)
+                if challenger is not good:
+                    self.assertEqual(receipt['final_docx_sha256'], sha256(Path(incumbent['docx_path']).read_bytes()).hexdigest())
+                    self.assertEqual(receipt['final_pdf_sha256'], sha256(Path(incumbent['pdf_path']).read_bytes()).hexdigest())
+                    self.assertIsNone(receipt['adopted_docx_sha256'])
 
     def test_verified_historical_incumbent_can_receive_a_missing_density_pass(self):
         from unittest.mock import patch
