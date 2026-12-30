@@ -193,3 +193,7 @@ Remove-Item Env:JOB_AI_B35_NATIVE_REINVEST_DIR
 ```
 
 The fixtures use different exact documents and should not be aggregated into a cumulative path. The integrated reinvestment fixture independently measures its own recovery and consumption sequence. The registry retains L4 for `REG-B35-PACKING-018`, `REG-B35-VERTICAL-019` and `REG-B35-REINVEST-020`. Use strict guard and targeted plan/execution reports, separately executed native evidence, and the current representative receipt when assessing release readiness. Retain the existing owner-only Quick/Full restriction. For historical readback, `tools/b35_native_space_acceptance.py` verifies the exact saved fields across recognized additive geometry revisions; missing historical restoration bindings remain unknown.
+
+### Committed promotion range
+
+For a committed disposable branch, pin the ancestor baseline SHA and use `promotion_preflight.py --base SHA --inventory-only --json` before targeted execution. Select every source path in that inventory with the existing targeted runner. Pass the same `--base SHA` to final preflight with the matched snapshot and executed report. Committed private artifacts block promotion. Keep reports under `tmp/`. This does not waive native acceptance or current HEAD binding.

@@ -1,14 +1,40 @@
 import copy
 import json
 import tempfile
+import subprocess
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 from diagnostics.guards.architecture_guards import MANDATORY_B35_CONTRACTS, guard_mandatory_b35_contracts
-from diagnostics.tools.promotion_preflight import private_artifact, validation_issues, native_observation_issues, native_acceptance_gaps
+from diagnostics.tools.promotion_preflight import inventory, private_artifact, validation_issues, native_observation_issues, native_acceptance_gaps
 
 
 class PromotionTests(unittest.TestCase):
+    def test_committed_range_inventory(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.check_output(['git', *args], cwd=root).decode().strip()
+            git('init', '-q')
+            git('config', 'user.name', 'Fixture')
+            git('config', 'user.email', 'fixture@example.invalid')
+            (root / 'source.py').write_text('old')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            (root / 'source.py').write_text('new')
+            (root / 'private.zip').write_bytes(b'fixture')
+            git('add', '.')
+            git('commit', '-qm', 'candidate')
+            result = inventory(root, base)
+            self.assertEqual(result['base'], base)
+            self.assertEqual(result['source'], ['source.py'])
+            self.assertEqual(result['committed_artifacts'], ['private.zip'])
+            self.assertEqual(result['tracked_changes'], [])
+            self.assertEqual(inventory(root)['source'], [])
+            with self.assertRaises(subprocess.CalledProcessError):
+                inventory(root, 'invalid-ref')
+
     def test_artifacts_and_source(self):
         for path in ('app27_replay.json', 'data/applications.db', 'outputs/test.docx', 'foo.zip', 'tmp/test.py', 'run.log', 'cache/payload.json', 'other.sqlite3-journal', 'replay_diagnostic.json'):
             self.assertTrue(private_artifact(path), path)
@@ -30,6 +56,7 @@ class PromotionTests(unittest.TestCase):
 
         self.assertEqual(issues([report], [snapshot]), [])
         self.assertTrue(issues([report], []))
+        self.assertTrue(issues([report], [{"inventory": {**current, "base": "other"}}]))
         self.assertTrue(issues([{**report, 'tests': []}], [snapshot]))
         self.assertTrue(issues([{**report, 'dry_run': True}], [snapshot]))
         self.assertTrue(issues([{**report, 'repository_root': 'other'}], [snapshot]))

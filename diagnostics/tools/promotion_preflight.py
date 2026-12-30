@@ -38,24 +38,31 @@ def private_artifact(path):
             or (len(p.parts) == 1 and (p.name.startswith('app27_') or p.name.startswith('b35') or 'replay' in p.stem) and p.suffix in {'.json', '.txt'}))
 
 
-def inventory(root):
+def inventory(root, base=None):
+    head = git(root, 'rev-parse', 'HEAD')
+    baseline = git(root, 'rev-parse', '--verify', base + '^{commit}') if base else None
+    if baseline:
+        git(root, 'merge-base', '--is-ancestor', baseline, head)
+    committed = paths(root, 'diff', '--no-renames', '--name-only', '-z', baseline, head) if baseline else set()
     staged = paths(root, 'diff', '--cached', '--name-only', '-z')
     tracked = paths(root, 'diff', 'HEAD', '--name-only', '-z')
     untracked = paths(root, 'ls-files', '--others', '--exclude-standard', '-z')
     # Include unfamiliar non-artifact files for explicit mapping/review.
-    source = sorted(p for p in tracked | staged | untracked if not private_artifact(p))
+    source = sorted(p for p in committed | tracked | staged | untracked if not private_artifact(p))
     digest = hashlib.sha256()
     hashes = {}
     for name in source:
         file = root / name
         hashes[name] = hashlib.sha256(file.read_bytes()).hexdigest() if file.is_file() else None
         digest.update(json.dumps([name, hashes[name]]).encode())
-    return {'tracked_changes': sorted(tracked), 'untracked': sorted(untracked), 'source': source,
-            'excluded_artifacts': sorted((tracked | untracked) - set(source)), 'staged': sorted(staged),
+    return {'base': baseline, 'committed_changes': sorted(committed),
+            'committed_artifacts': sorted(p for p in committed if private_artifact(p)),
+            'tracked_changes': sorted(tracked), 'untracked': sorted(untracked), 'source': source,
+            'excluded_artifacts': sorted((committed | tracked | staged | untracked) - set(source)), 'staged': sorted(staged),
             'staged_artifacts': sorted(p for p in staged if private_artifact(p)),
             'source_digest': digest.hexdigest(), 'source_hashes': hashes,
             'staged_worktree_conflicts': sorted(staged & paths(root, 'diff', '--name-only', '-z')),
-            'head': git(root, 'rev-parse', 'HEAD')}
+            'head': head}
 
 
 def read_json(path):
@@ -82,7 +89,7 @@ def validation_issues(plan, reports, snapshots, current, root, registry):
     issues = []
     for report, snapshot in zip(reports, snapshots):
         prior = snapshot.get('inventory', {})
-        if prior.get('head') != current['head'] or report.get('repository_root') != str(root):
+        if prior.get('base') != current.get('base') or prior.get('head') != current['head'] or report.get('repository_root') != str(root):
             issues.append('Targeted evidence belongs to a different repository or HEAD.')
             continue
         if report.get('dry_run') or not report.get('execution', {}).get('executed'):
@@ -147,8 +154,8 @@ def native_acceptance_gaps(root, receipt, inventory):
     return gaps
 
 
-def preflight(root, reports=(), snapshots=(), native=None, observation=None):
-    inv = inventory(root)
+def preflight(root, reports=(), snapshots=(), native=None, observation=None, base=None):
+    inv = inventory(root, base)
     registry = root / 'diagnostics/registry/regression_registry.json'
     data, error = load_registry(registry)
     errors = [error] if error else validate_registry(data, root)
@@ -163,6 +170,8 @@ def preflight(root, reports=(), snapshots=(), native=None, observation=None):
     identity = _canonical_fit_settings({'joint_optimization_effort': 'extended', 'joint_screening_mode': 'complete'})
     if identity.get('joint_optimization_policy') != b228_live_joint.VERSION + '+' + b228h_candidate_search.VERSION:
         blockers.append('Complete search fit compatibility identity is inconsistent.')
+    if inv['committed_artifacts']:
+        blockers.append('Private artifacts in committed promotion range.')
     if inv['staged_artifacts']:
         blockers.append('Private artifacts staged.')
     if inv['staged_worktree_conflicts']:
@@ -200,15 +209,20 @@ def main():
     parser.add_argument('--inventory-snapshot', type=Path, action='append', default=[])
     parser.add_argument('--native-observation', type=Path, help='Saved native execution and selected artifact readback.')
     parser.add_argument('--native-acceptance', type=Path, help='Owner-reviewed exact native acceptance receipt (optional).')
+    parser.add_argument('--base', help='Ancestor commit or ref defining the promotion range.')
+    parser.add_argument('--inventory-only', action='store_true', help='Capture inventory without evaluating acceptance.')
     parser.add_argument('--json', action='store_true')
     parser.add_argument('--strict', action='store_true', help='Fail if promotion is blocked.')
     parser.add_argument('--require-full', action='store_true', help='Require full milestone acceptance.')
     args = parser.parse_args()
     try:
+        if args.inventory_only:
+            print(json.dumps({'inventory': inventory(ROOT, args.base)}, indent=2))
+            return 0
         result = preflight(ROOT, [read_json(path) for path in args.validation_report],
                            [read_json(path) for path in args.inventory_snapshot],
                            read_json(args.native_acceptance) if args.native_acceptance else None,
-                           read_json(args.native_observation) if args.native_observation else None)
+                           read_json(args.native_observation) if args.native_observation else None, args.base)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         result = {'status': 'blocked', 'blockers': [str(exc)], 'full_acceptance_gaps': []}
     if args.json:
