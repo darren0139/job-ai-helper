@@ -142,7 +142,7 @@ def load_registry(
 
 
 @lru_cache(maxsize=1)
-def _registry_at_file_signature(path: str, signature: tuple[int, int, int]) -> TechnologyRegistry:
+def _registry_at_file_signature(path: str, signature: tuple[int, int, int, int, int]) -> TechnologyRegistry:
     return load_registry(path)
 
 
@@ -152,9 +152,9 @@ def get_default_registry() -> TechnologyRegistry:
         return review
     # Atomic publication replaces the file. Other app processes also observe
     # the new knowledge before checking versions or resolving requirements.
-    path = Path(REGISTRY_PATH).resolve()
+    path = Path(REGISTRY_PATH).absolute()
     stat = path.stat()
-    return _registry_at_file_signature(str(path), (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size))
+    return _registry_at_file_signature(str(path), (stat.st_mtime_ns, stat.st_ctime_ns, stat.st_size, stat.st_dev, stat.st_ino))
 
 
 get_default_registry.cache_clear = _registry_at_file_signature.cache_clear

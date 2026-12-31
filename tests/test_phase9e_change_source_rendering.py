@@ -108,7 +108,10 @@ class Phase9EChangeSourceRenderingTests(unittest.TestCase):
         self.assertEqual(list(app.exception), [])
         self.resolve.assert_called_once_with(94)
         self.active.assert_not_called()
-        self.source_lookup.assert_called_once_with(94)
+        # The authoritative resolver already rechecked currentness. The stale
+        # recovery panel owns its linked-JD lookup; Change Source must not
+        # attempt to render a replacement source from a stale binding.
+        self.source_lookup.assert_not_called()
         self.assertFalse(any(item.key == "phase9e_bind_94" for item in app.button))
         self.assertFalse(self.context["can_generate"])
 

@@ -9,6 +9,9 @@ from __future__ import annotations
 import re
 from typing import Any
 
+
+VERSION = "project-header-format-v2-b254e-deduplicated-source-subtitle"
+
 PROJECT_HEADER_LAYOUTS = ("auto", "stacked", "inline")
 PROJECT_METADATA_STYLES = ("pipes", "parentheses")
 DEFAULT_PROJECT_HEADER_LAYOUT = "auto"
@@ -94,6 +97,16 @@ def _semantic_parts(project: dict[str, Any]) -> dict[str, Any]:
     parsed = split_legacy_project_title(raw_title)
     title = _clean(parsed["title"]) or "Untitled Project"
     subtitle = _clean(project.get("subtitle"))
+    # Source-profile titles can already contain their semantic subtitle while
+    # source-DOCX metadata fallback also supplies it as a separate field.
+    # Normalize that exact suffix once so rebuilding a heading never prints
+    # "Project — Subtitle — Subtitle".
+    if subtitle:
+        for separator in (" — ", " – "):
+            suffix = separator + subtitle
+            if title.casefold().endswith(suffix.casefold()):
+                title = title[:-len(suffix)].rstrip()
+                break
     header_tools = _clean_list(project.get("resume_header_tools"))
     if not header_tools:
         header_tools = _clean_list(parsed.get("resume_header_tools"))
@@ -104,9 +117,27 @@ def _semantic_parts(project: dict[str, Any]) -> dict[str, Any]:
             or project.get("technologies")
             or project.get("tech_stack")
         )
+    from tailoring.technology_display import display_key, header_technologies
+
+    canonical_tools = _clean_list(project.get("canonical_tools") or project.get("tools"))
+    header_tools = header_technologies(header_tools, canonical_tools=canonical_tools)
     context = _clean_list(project.get("resume_header_context"))
     if not context:
         context = _clean_list(parsed.get("resume_header_context"))
+    technology_keys = {display_key(label) for label in header_tools}
+    deduped_context: list[str] = []
+    for group in context:
+        if _looks_like_context(group):
+            deduped_context.append(group)
+            continue
+        raw_parts = [_clean(part) for part in group.split(",") if _clean(part)]
+        remaining = [
+            part for part in raw_parts
+            if display_key(header_technologies([part], canonical_tools=canonical_tools)[0]) not in technology_keys
+        ]
+        if remaining:
+            deduped_context.append(", ".join(remaining))
+    context = deduped_context
     return {
         "title": title,
         "subtitle": subtitle,

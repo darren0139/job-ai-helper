@@ -239,7 +239,8 @@ def _sync_application_sessions(
                 source_type,
                 created_at,
                 updated_at
-            ) VALUES (?, ?, ?, ?, '', '', ?, 'application_session', ?, ?)
+            ) SELECT ?, ?, ?, ?, '', '', ?, 'application_session', ?, ?
+              WHERE NOT EXISTS (SELECT 1 FROM tracked_jobs WHERE application_id = ?1)
             """,
             (
                 application_id,
@@ -264,6 +265,9 @@ def _sync_application_sessions(
                 overall_score = ?,
                 updated_at = ?
             WHERE application_id = ?
+              AND (company IS NOT ?1 OR job_title IS NOT ?2
+                   OR (TRIM(?3) != '' AND location IS NOT ?4)
+                   OR overall_score IS NOT ?5 OR updated_at IS NOT ?6)
             """,
             (
                 str(row[1] or ""),

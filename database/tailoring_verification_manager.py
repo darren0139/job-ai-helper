@@ -306,6 +306,13 @@ def get_tailoring_verification_approval_gate(
             reasons.append("phase8_version_mismatch")
         if verification.get("approval_ready") is not True:
             reasons.append("approval_readiness_failed")
+        if generation:
+            from tailoring.final_uniqueness_b249d import receipt_policy_is_current
+
+            if not receipt_policy_is_current(verification, generation):
+                reasons.append("achievement_uniqueness_requires_fresh_verification")
+            elif (verification.get("b249d_uniqueness") or {}).get("status") not in (None, "checked"):
+                reasons.append("achievement_uniqueness_approval_hold")
         if generation and (generation.get("fit_result") or {}).get("b228_base_preservation"):
             from tailoring.b228_base_preservation import recorded_approval_matches
 

@@ -13,6 +13,7 @@ from typing import Any
 from analysis_stability.stable_evidence_scoring import (
     IMPORTANCE_WEIGHTS,
     MATCH_VALUES,
+    requirement_is_score_eligible,
 )
 
 PHASE8_SCORE_EXPLAINABILITY_VERSION = "phase8-score-explainability-v1"
@@ -148,7 +149,7 @@ def _coverage_component(
 
 def build_score_breakdown(analysis: dict[str, Any] | None) -> dict[str, Any]:
     analysis = analysis if isinstance(analysis, dict) else {}
-    rows = _rows(analysis)
+    rows = [row for row in _rows(analysis) if requirement_is_score_eligible(row)]
     required = _coverage_component(
         rows,
         accepted=_REQUIRED_CORE,
@@ -209,12 +210,28 @@ def build_score_breakdown(analysis: dict[str, Any] | None) -> dict[str, Any]:
     reconstructed = int(max(0, min(100, round(unrounded_total))))
     scorer_score = score_value(analysis)
 
-    requirement_rows = [*required["requirements"], *preferred["requirements"]]
-    by_id = {
-        str(row.get("requirement_id") or ""): row
-        for row in requirement_rows
-        if str(row.get("requirement_id") or "")
-    }
+    # Supporting rows participate in evidence strength only.
+    supporting = [
+        {
+            "requirement_id": _clean(row.get("requirement_id")),
+            "requirement": _clean(row.get("text") or row.get("atomic_focus")),
+            "importance": "supporting",
+            "component": "evidence_strength",
+            "atomic_group_id": _clean(row.get("atomic_group_id") or row.get("requirement_id")),
+            "group_weight_fraction": 0.0,
+            "importance_weight": 0.0,
+            "effective_weight": 0.0,
+            "match_label": _label(row),
+            "match_value": _value(row),
+            "coverage_numerator_contribution": 0.0,
+            "component_coverage_points": 0.0,
+            "evidence_strength": _strength(row),
+            "evidence": _evidence(row),
+        }
+        for row in rows
+        if _clean(row.get("importance")).lower() == "supporting"
+    ]
+    requirement_rows = [*required["requirements"], *preferred["requirements"], *supporting]
     component_weights = {
         "required_core_coverage": required_weight,
         "preferred_coverage": preferred_weight,
@@ -227,26 +244,14 @@ def build_score_breakdown(analysis: dict[str, Any] | None) -> dict[str, Any]:
         )
         row["overall_evidence_points"] = 0.0
 
-    if credited:
-        # The production scorer rounds Evidence Strength before applying the
-        # 10% overall weight. Allocate that already-rounded component total
-        # proportionally so requirement contributions reconcile exactly.
-        total_evidence_strength = sum(evidence_values)
-        rounded_evidence_weighted_points = (
-            float(evidence_score) * evidence_weight
-        )
-        for source in credited:
-            target = by_id.get(_clean(source.get("requirement_id")))
-            if target is not None:
-                target["overall_evidence_points"] = round(
-                    (
-                        rounded_evidence_weighted_points
-                        * _strength(source)
-                        / total_evidence_strength
-                    )
-                    if total_evidence_strength
-                    else 0.0,
-                    6,
+    total_evidence_strength = sum(evidence_values)
+    if total_evidence_strength:
+        # Distribute the weighted, already-rounded production component.
+        for row in requirement_rows:
+            if row["match_label"] != "none":
+                row["overall_evidence_points"] = (
+                    evidence_score * evidence_weight
+                    * row["evidence_strength"] / total_evidence_strength
                 )
     for row in requirement_rows:
         row["overall_point_contribution"] = round(
@@ -340,7 +345,7 @@ def build_score_receipt(breakdown: dict[str, Any] | None) -> dict[str, Any]:
     required_core_rows = [
         row
         for row in requirement_rows
-        if str(row.get("importance") or "").strip().lower() != "preferred"
+        if str(row.get("importance") or "").strip().lower() in _REQUIRED_CORE
     ]
     preferred_rows = [
         row
@@ -356,7 +361,8 @@ def build_score_receipt(breakdown: dict[str, Any] | None) -> dict[str, Any]:
         float(row.get("effective_weight", 0.0) or 0.0)
         for row in preferred_rows
     )
-    evidence_denominator = 5.0 * len(requirement_rows)
+    credited_count = sum(row.get("match_label") != "none" for row in requirement_rows)
+    evidence_denominator = 5.0 * credited_count
 
     required_core_max = 100.0 * component_weights.get("required_core", 0.0)
     preferred_max = 100.0 * component_weights.get("preferred", 0.0)
@@ -393,10 +399,10 @@ def build_score_receipt(breakdown: dict[str, Any] | None) -> dict[str, Any]:
             {
                 "kind": "evidence",
                 "label": "Evidence strength",
-                "requirement_count": len(requirement_rows),
+                "requirement_count": credited_count,
                 "denominator": evidence_denominator,
                 "denominator_display": (
-                    f"5 × {len(requirement_rows)} = "
+                    f"5 × {credited_count} = "
                     f"{evidence_denominator:.0f} evidence units"
                 ),
                 "weight": component_weights.get("evidence", 0.0),
@@ -413,16 +419,20 @@ def build_score_receipt(breakdown: dict[str, Any] | None) -> dict[str, Any]:
     jd_requirement_rows: list[dict[str, Any]] = []
     for index, row in enumerate(requirement_rows, start=1):
         importance = str(row.get("importance") or "").strip().lower()
-        pool_kind = "preferred" if importance == "preferred" else "required_core"
         effective_weight = float(row.get("effective_weight", 0.0) or 0.0)
         match_value = float(row.get("match_value", 0.0) or 0.0)
 
-        if pool_kind == "preferred":
+        if importance == "preferred":
+            pool_kind = "preferred"
             pool_denominator = preferred_denominator
             pool_max_points = preferred_max
-        else:
+        elif importance in _REQUIRED_CORE:
+            pool_kind = "required_core"
             pool_denominator = required_core_denominator
             pool_max_points = required_core_max
+        else:
+            pool_kind = "evidence"
+            pool_denominator = pool_max_points = 0.0
 
         coverage_max_points = (
             (effective_weight / pool_denominator) * pool_max_points

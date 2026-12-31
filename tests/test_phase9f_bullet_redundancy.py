@@ -33,3 +33,44 @@ class BulletRedundancyTests(unittest.TestCase):
 
 
 if __name__ == '__main__':unittest.main()
+
+
+class CollectiveCIRestorationTests(unittest.TestCase):
+    def test_ci_summary_requires_both_witnesses_and_no_extra_detail(self):
+        from tailoring.phase9f_bullet_redundancy import restoration_coverage
+        summary = 'Built GitHub Actions regression testing and validation for the project.'
+        first = 'Created an automated regression testing suite for the project.'
+        second = 'Integrated GitHub Actions CI to validate the project changes.'
+        self.assertEqual(restoration_coverage(summary, [first, second]), 'collectively_covered')
+        self.assertFalse(restoration_coverage(summary, [first]))
+        self.assertFalse(restoration_coverage(summary, [second]))
+        self.assertFalse(restoration_coverage(summary, [first, second.replace('GitHub Actions', 'GitLab')]))
+        self.assertFalse(restoration_coverage(summary.rstrip('.') + ' across Windows and Ubuntu.', [first, second]))
+
+
+class RestDeliveryRelationshipTests(unittest.TestCase):
+    def test_closed_delivery_equivalence_and_restoration(self):
+        from tailoring.phase9f_bullet_redundancy import achievement_relationship, restoration_coverage
+        left = 'Developed REST APIs for request management.'
+        right = 'Implemented REST endpoints for request management.'
+        self.assertEqual(achievement_relationship(left, right), 'equivalent')
+        self.assertEqual(achievement_relationship(right, left), 'equivalent')
+        self.assertEqual(restoration_coverage(left, [right]), 'subsumed')
+        self.assertEqual(compare_project_bullets(left, right, same_project=False)['status'], 'different_projects')
+
+    def test_distinct_or_qualified_claims_are_not_equivalent(self):
+        from tailoring.phase9f_bullet_redundancy import same_achievement, restoration_coverage
+        base = 'Developed REST APIs for request management.'
+        for other in (
+            'Implemented REST endpoints for user management.',
+            'Tested REST endpoints for request management.',
+            'Implemented REST endpoints for request management using FastAPI.',
+            'Implemented REST endpoints for request management with RBAC.',
+            'Implemented REST endpoints for request management and audit logging.',
+            'Implemented REST endpoints for request management; integrated PostgreSQL.',
+            'Planned REST endpoints for request management.',
+            'Implemented REST endpoints for request management without authentication.',
+        ):
+            with self.subTest(other=other):
+                self.assertFalse(same_achievement(base, other))
+                self.assertFalse(restoration_coverage(other, [base]))

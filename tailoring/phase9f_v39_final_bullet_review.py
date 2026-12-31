@@ -322,7 +322,9 @@ def _verified_prefit_pair(*, selected: dict, chosen: dict, receipt: dict | None)
 
     This is a deterministic selection receipt, NOT a controlled native bullet trial.
     """
-    if not isinstance(receipt, dict) or receipt.get('version') != 'phase9f-v39-pre-fit-dedupe-v1' or receipt.get('status') != 'removed_before_fit':
+    from tailoring.phase9f_prefit_dedupe_v39 import SUPPORTED_RECEIPT_VERSIONS
+
+    if not isinstance(receipt, dict) or receipt.get('version') not in SUPPORTED_RECEIPT_VERSIONS or receipt.get('status') != 'removed_before_fit':
         return None
     if chosen.get('status') != 'verified_fitted':
         return None
@@ -434,7 +436,9 @@ def render_verified_final_bullets(st: Any, *, audit: dict, result: dict, proposa
         else:
             st.caption('JD points unavailable: '+str(independent_scores.get('reason') or 'Independent score inputs unavailable.'))
     if chosen['role'] == 'fitted':
-        valid_removals = [r for r in (prefit_receipt or {}).get('removals', []) if isinstance(r, dict)] if isinstance(prefit_receipt, dict) and prefit_receipt.get('version') == 'phase9f-v39-pre-fit-dedupe-v1' else []
+        from tailoring.phase9f_prefit_dedupe_v39 import SUPPORTED_RECEIPT_VERSIONS
+
+        valid_removals = [r for r in (prefit_receipt or {}).get('removals', []) if isinstance(r, dict)] if isinstance(prefit_receipt, dict) and prefit_receipt.get('version') in SUPPORTED_RECEIPT_VERSIONS else []
         if valid_removals:
             st.info('This fitted DOCX already underwent V3.9 pre-fit deduplication. Best-of retained the fitted document; its separate tested alternative was not applied.')
             for item in valid_removals:

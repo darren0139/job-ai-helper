@@ -4,6 +4,7 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from resume_builder.fitting_render_optimizer import (
     PHASE6C1_OPTIMIZATION_VERSION,
@@ -242,11 +243,16 @@ class FittingRenderOptimizerTests(unittest.TestCase):
                 source_docx_signature(second),
             )
 
-    def test_version_is_explicit(self):
-        self.assertEqual(
-            PHASE6C1_OPTIMIZATION_VERSION,
-            "phase6c1-exact-safe-render-v2-format-metadata",
-        )
+    def test_explicit_spacing_invalidates_historical_render_fingerprint(self):
+        options = dict(source_signature="source", projects_state=None,
+                       skills_state=None, layout_options={"spacing_mode": "blank_line"})
+        current = build_render_state_fingerprint(**options)
+        historical_version = "phase6c1-exact-safe-render-v2-format-metadata"
+        self.assertNotEqual(PHASE6C1_OPTIMIZATION_VERSION, historical_version)
+        with patch("resume_builder.fitting_render_optimizer.PHASE6C1_OPTIMIZATION_VERSION",
+                   historical_version):
+            historical = build_render_state_fingerprint(**options)
+        self.assertNotEqual(current, historical)
 
 
 if __name__ == "__main__":

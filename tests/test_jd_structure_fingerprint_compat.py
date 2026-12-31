@@ -92,7 +92,7 @@ class JDStructureFingerprintCompatibilityTests(unittest.TestCase):
         )
         self.assertEqual(
             JD_STRUCTURE_INFERENCE_VERSION,
-            "jd-structure-inference-v1.0.3",
+            "jd-structure-inference-v1.0.4",
         )
         self.assertEqual(
             result.get("jd_structure_inference_version"),

@@ -36,8 +36,10 @@ def _docx_path(fit: dict[str, Any], root: Path, application_id: int) -> tuple[Pa
         return None, "Saved fitted DOCX is outside the expected generated-output directory."
     if path.suffix.casefold() != ".docx" or not path.name.casefold().startswith(f"app_{int(application_id)}_"):
         return None, "Saved fitted DOCX filename does not match this Application Session."
-    if not path.is_file() or path.stat().st_size > 12 * 1024 * 1024:
-        return None, "Fitted DOCX is absent or exceeds the audit size limit."
+    if not path.is_file():
+        return None, "Fitted DOCX is absent from this workspace."
+    if path.stat().st_size > 12 * 1024 * 1024:
+        return None, "Fitted DOCX exceeds the audit size limit."
     return path, ""
 
 
@@ -343,8 +345,7 @@ def render_final_evidence_audit(
     native_score: dict[str, Any] | None = None, optimizer_context: dict[str, Any] | None = None,
     saved_generation: dict[str, Any] | None = None, exact_jd_text: str = "",
 ) -> bool:
-    """Render the after-fit changes and the supporting source audit."""
-    from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
+    """Render the saved comparison and load supporting diagnostics on demand."""
 
     if baseline_report is not None:
         st.markdown("### Résumé Changes & Selection Decisions")
@@ -357,6 +358,24 @@ def render_final_evidence_audit(
                 baseline_report=baseline_report, raw_jd=exact_jd_text,
                 native_score=native_score, repo_root=repo_root,
             )
+    panel = st.expander("Project bullet sources and scoring details", expanded=False,
+                        key=f"final_project_details_{application_id}_{generation_id}", on_change="rerun")
+    if not panel.open:
+        return False
+    with panel:
+        return _render_project_details(
+            st, application_id=application_id, projects=projects, fit=fit, execution=execution,
+            decision=decision, generation_id=generation_id, repo_root=repo_root,
+            baseline_report=baseline_report, raw_jd_text=raw_jd_text, native_score=native_score,
+            optimizer_context=optimizer_context,
+        )
+
+
+def _render_project_details(st, *, application_id, projects, fit, execution, decision,
+                            generation_id, repo_root, baseline_report, raw_jd_text, native_score,
+                            optimizer_context):
+    from tailoring.phase9f_project_bullet_sources_v2_3 import _bound_candidate_sources
+
     candidates, msg = _bound_candidate_sources(execution, decision)
     if candidates is None:
         st.caption("Saved source comparison withheld: " + msg)
@@ -376,23 +395,7 @@ def render_final_evidence_audit(
                               execution=execution, decision=decision, baseline_report=baseline_report,
                               raw_jd_text=raw_jd_text, native_score=native_score,
                               optimizer_context=optimizer_context)
-    with st.expander("Fitting and source audit (advanced)", expanded=False,
-                     key=f'phase9f_final_source_audit_{application_id}_{generation_id}',
-                     on_change='rerun'):
-        st.caption("Actual final DOCX verified as one page. Source selection belongs in the pre-generation stage; this section audits the result.")
-        st.caption(result["notice"])
-        from tailoring.phase9f_multi_project_evidence_v36 import render_multi_project_evidence
-        render_multi_project_evidence(
-            st, application_id=application_id, generation_id=generation_id,
-            final_audit=result,
-        )
-        with st.expander('Historical single-project source receipt (V2.8)', expanded=False):
-            from tailoring.phase9f_decision_explorer_v28 import render_decision_explorer
-            render_decision_explorer(
-                st, application_id=application_id, projects=projects,
-                candidates=candidates, final_audit=result,
-            )
-        with st.container(border=True):
+    with st.container(border=True):
             st.markdown("**Final vs Selected Base — project-bullet JD coverage (diagnostic)**")
             st.caption("This proxy measures saved links in the project-bullet section.")
             from tailoring.phase9f_final_base_coverage_check_v1 import build_final_vs_base_project_coverage
@@ -417,6 +420,25 @@ def render_final_evidence_audit(
                 st.info("This project-only proxy cannot verify overall résumé improvement. "
                         "Review Phase 8's actual final-DOCX Job Match comparison for Initial / Selected Base, "
                         "and Decision Explorer for the existing fitted résumé and optimized alternative.")
+    advanced = st.expander("Fitting and source audit (advanced)", expanded=False,
+                           key=f'phase9f_final_source_audit_{application_id}_{generation_id}',
+                           on_change='rerun')
+    if not advanced.open:
+        return True
+    with advanced:
+        st.caption("Actual final DOCX verified as one page. Source selection belongs in the pre-generation stage; this section audits the result.")
+        st.caption(result["notice"])
+        from tailoring.phase9f_multi_project_evidence_v36 import render_multi_project_evidence
+        render_multi_project_evidence(
+            st, application_id=application_id, generation_id=generation_id,
+            final_audit=result,
+        )
+        with st.expander('Historical single-project source receipt (V2.8)', expanded=False):
+            from tailoring.phase9f_decision_explorer_v28 import render_decision_explorer
+            render_decision_explorer(
+                st, application_id=application_id, projects=projects,
+                candidates=candidates, final_audit=result,
+            )
         if st.checkbox("Show advanced — original bullet tables, fitting details and coverage diagnostics",
                        value=False, key=f"phase9f_v28_advanced_{application_id}_{generation_id}"):
             rows = result["projects"]

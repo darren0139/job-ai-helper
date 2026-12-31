@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import py_compile
 import subprocess
 import sys
@@ -24,6 +25,7 @@ COMPILE_TARGETS = (
 )
 
 QUICK_TEST_MODULES = (
+    "tests.test_b250c6_achievement_regressions",
     "tests.test_capability_taxonomy_loader",
     "tests.test_capability_taxonomy_v1_4",
     "tests.test_capability_taxonomy_research",
@@ -259,6 +261,7 @@ def run_command(command: list[str], label: str) -> None:
     completed = subprocess.run(
         command,
         cwd=REPO_ROOT,
+        env={**os.environ, "LITELLM_LOCAL_MODEL_COST_MAP": "True"},
         check=False,
     )
     if completed.returncode != 0:

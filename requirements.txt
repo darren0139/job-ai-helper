@@ -1,7 +1,8 @@
 litellm
 python-dotenv
 pypdf
-streamlit
+# Keep the runtime and CI on the same validated Streamlit release.
+streamlit==1.69.0
 pandas
 openpyxl
 openai

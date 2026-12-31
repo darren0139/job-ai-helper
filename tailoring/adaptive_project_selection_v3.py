@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-POLICY_VERSION = "adaptive-project-selection-v3"
+POLICY_VERSION = "adaptive-project-selection-v3-b2550-explainable-portfolio-marginal-v1"
 MODES = ("legacy", "balanced", "preserve_generated", "jd_focused", "portfolio_quality", "manual")
 MAX_PROJECTS = 8
 
@@ -95,12 +95,16 @@ def _proven(row: dict[str, Any]) -> bool:
 def apply_adaptive_project_selection(
     projects: dict[str, Any] | None, *, mode: str = "legacy",
     selected_keys: list[str] | None = None,
+    resume_profile: dict[str, Any] | None = None,
+    skills: dict[str, Any] | None = None,
+    analysis: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
     """Filter a saved, already-generated project set; never synthesize content."""
     mode, selected_keys = normalise_adaptive_project_settings(mode, selected_keys)
     if mode == "portfolio_quality":
         from tailoring.portfolio_quality_v311 import optimize_portfolio_projects
-        return optimize_portfolio_projects(projects)
+        return optimize_portfolio_projects(projects, resume_profile=resume_profile,
+                                           skills=skills, analysis=analysis)
     if mode == "legacy" or not projects:
         return deepcopy(projects)
     pool = _generated_pool(projects)

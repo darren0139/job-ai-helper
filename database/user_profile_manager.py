@@ -372,7 +372,7 @@ def get_evidence_items(
     return items
 
 
-def get_all_evidence_items_for_snapshot(*, read_only=False, db_path=None) -> list[dict[str, Any]]:
+def get_all_evidence_items_for_snapshot(*, read_only=False, db_path=None, item_ids=None) -> list[dict[str, Any]]:
     """Return the complete mutable Evidence Library for immutable snapshots.
 
     This deliberately has no UI pagination limit.  Callers that need durable
@@ -390,14 +390,22 @@ def get_all_evidence_items_for_snapshot(*, read_only=False, db_path=None) -> lis
         ).fetchone()
         if exists is None:
             return []
+        where, params = "", ()
+        if item_ids is not None:
+            params = tuple(dict.fromkeys(int(item_id) for item_id in item_ids))
+            if not params or len(params) > 100:
+                raise ValueError("Select between 1 and 100 evidence records")
+            where = "WHERE id IN (" + ",".join("?" for _ in params) + ")"
         cursor.execute(
-            """
+            f"""
             SELECT id, category, title, subtitle, description, period, skills_json, tools_json,
                    resume_header_tools_json, resume_header_context_json,
                    impact, source_type, created_at, updated_at
             FROM user_evidence
+            {where}
             ORDER BY id ASC
-            """
+            """,
+            params,
         )
         return [_row_to_dict(row) for row in cursor.fetchall()]
     finally:

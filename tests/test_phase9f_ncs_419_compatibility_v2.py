@@ -97,6 +97,38 @@ class NCSFormattingAnd419CandidateTests(unittest.TestCase):
         self.assertFalse(_REVIEW419_LEGACY_PARSER.get())
         self.assertEqual(modern, _scope_text(sample, {}))
 
+    def test_review419_version_metadata_is_scoped_to_authenticated_parser(self):
+        from analysis_stability.stable_evidence_scoring import (
+            canonicalise_requirements,
+        )
+
+        sample = "Responsibilities\nContinually improve and maintain software applications"
+        modern = canonicalise_requirements({}, sample)
+
+        with patch.object(reviewed, "_selected", return_value=({"id": "synthetic"},)):
+            historical = canonicalise_requirements({}, sample)
+
+        for result, structure, semantic in (
+            (modern, "jd-structure-inference-v1.0.4", "jd-semantic-eligibility-v1.3"),
+            (historical, "jd-structure-inference-v1.0.3", "jd-semantic-eligibility-v1.2"),
+        ):
+            self.assertEqual(structure, result["jd_structure_inference_version"])
+            self.assertEqual(semantic, result["semantic_eligibility_version"])
+
+            rows = result["requirements"]
+            self.assertTrue(rows)
+
+            for row in rows:
+                self.assertEqual(semantic, row["semantic_eligibility_version"])
+                for item in row["source_provenance"]:
+                    if "jd_structure_inference_version" in item:
+                        self.assertEqual(
+                            structure, item["jd_structure_inference_version"]
+                        )
+
+        self.assertFalse(_REVIEW419_LEGACY_PARSER.get())
+        self.assertEqual(modern, canonicalise_requirements({}, sample))
+
     def test_419_manifest_integrity_and_exact_source_membership(self):
         manifest = reviewed._manifest()  # Verifies its pinned content hash.
         self.assertEqual(16, sum(len(v) for v in manifest["sources"].values()))

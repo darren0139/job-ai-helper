@@ -10,6 +10,33 @@ from analysis_stability.stable_evidence_scoring import (
 
 
 class CapabilityNoneRecoveryTests(unittest.TestCase):
+    def test_skills_label_cannot_mask_a_numeric_experience_witness(self):
+        from tailoring.document_grounded_analysis import analyze_actual_resume_against_jd
+
+        focus = "Minimum 2 years of relevant software engineering experience"
+        jd = "Qualifications:\n" + focus
+        role = {"title": "Software Engineer Intern", "company": "Example Studio",
+                "date": "May 2025 - Apr 2026", "bullets": []}
+        for label in (None, "Systems Engineering", "Prompt Engineering"):
+            with self.subTest(label=label):
+                skills = {"Other": [label]} if label else {}
+                result = analyze_actual_resume_against_jd(
+                    resume_text="Experience\n" + "\n".join((role["title"], role["company"], role["date"]))
+                    + ("\nSkills\nOther: " + label if label else ""),
+                    jd_text=jd, jd_profile={"required_skills": [focus]},
+                    resume_profile={"experience": [role], "skills": skills},
+                )
+                row = next(r for r in result["stable_analysis"]["canonical_requirements"] if r["text"] == focus)
+                self.assertEqual((row["match_label"], row["evidence_strength"]), ("transferable", 3))
+                self.assertEqual(row["evidence"][0]["section"], "experience")
+        skills_only = analyze_actual_resume_against_jd(
+            resume_text="Skills\nSoftware Engineering", jd_text=jd,
+            jd_profile={"required_skills": [focus]},
+            resume_profile={"skills": {"Concepts": ["Software Engineering"]}},
+        )
+        row = next(r for r in skills_only["stable_analysis"]["canonical_requirements"] if r["text"] == focus)
+        self.assertEqual(row["match_label"], "none")
+
     def test_named_api_protocol_completeness_uses_one_atomic_evidence_row(self):
         from tailoring.capability_taxonomy import evaluate_capability_evidence
         cases = (
@@ -156,6 +183,35 @@ class CapabilityNoneRecoveryTests(unittest.TestCase):
         self.assertEqual(row["match_source"], "capability_none_recovery")
         self.assertEqual(len(row["evidence"]), 1)
         self.assertIn("C++ asset manager", row["evidence"][0]["text"])
+
+    def test_bare_cpp_skill_cannot_mask_the_same_visible_implementation(self):
+        requirement = "Experience developing systems software in C++"
+        evidence = "Implemented a C++ file watcher with batched notifications."
+        missing = {"present": [], "missing": [{"keyword": requirement}]}
+        exact_skill = {"present": [{"keyword": requirement, "matched_resume_term": "C++",
+                                    "match_type": "transferable", "evidence_type": "transferable",
+                                    "found_in": "skills"}], "missing": []}
+
+        def score(bullet, skill):
+            report = build_stable_analysis(
+                jd_profile={"required_skills": [requirement]},
+                keyword_match=exact_skill if skill else missing,
+                resume_profile={"projects": [{"title": "File watcher", "bullets": [bullet]}],
+                                "skills": {"Programming": ["C++"]} if skill else {}},
+                raw_resume_text=bullet + ("\\nProgramming: C++" if skill else ""),
+            )
+            return report["canonical_requirements"][0]
+
+        before = score(evidence, False)
+        after = score(evidence, True)
+        weaker = score("Documented the file watcher.", True)
+        wrong_language = score("Implemented a C# file watcher.", True)
+        self.assertEqual((before["match_label"], before["evidence_strength"]), ("direct", 5))
+        self.assertEqual((after["match_label"], after["evidence_strength"]), ("direct", 5))
+        self.assertEqual(before["evidence"], after["evidence"])
+        self.assertEqual(after["capability_none_recovery"]["status"], "stronger_implementation_reselected")
+        for candidate in (weaker, wrong_language):
+            self.assertEqual((candidate["match_label"], candidate["evidence_strength"]), ("transferable", 3))
 
     def test_unrelated_evidence_does_not_recover_qa(self):
         requirement = (

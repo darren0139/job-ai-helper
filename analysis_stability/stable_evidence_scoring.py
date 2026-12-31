@@ -36,6 +36,7 @@ from analysis_stability.evidence_support import (
 )
 from analysis_stability.jd_section_inference import (
     JD_STRUCTURE_INFERENCE_VERSION,
+    infer_responsibility_subheading,
     infer_semantic_list_heading,
     is_understanding_requirement,
 )
@@ -106,7 +107,18 @@ CAPABILITY_NONE_RECOVERY_POLICY_VERSION = "capability-single-row-none-recovery-v
 TECHNOLOGY_REGISTRY_RESOLUTION_VERSION = "technology-registry-stable-resolution-v1"
 CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION = "capability-single-row-reselection-v1"
 NON_REQUIREMENT_FILTER_VERSION = "canonical-non-requirement-filter-v3"
-JD_SEMANTIC_ELIGIBILITY_VERSION = "jd-semantic-eligibility-v1.2"
+JD_SEMANTIC_ELIGIBILITY_VERSION = "jd-semantic-eligibility-v1.3"
+
+
+def _jd_structure_inference_version():
+    return ("jd-structure-inference-v1.0.3" if _REVIEW419_LEGACY_PARSER.get()
+            else JD_STRUCTURE_INFERENCE_VERSION)
+
+
+def _jd_semantic_eligibility_version():
+    return ("jd-semantic-eligibility-v1.2" if _REVIEW419_LEGACY_PARSER.get()
+            else JD_SEMANTIC_ELIGIBILITY_VERSION)
+
 CANONICAL_REQUIREMENT_DECOMPOSITION_VERSION = (
     "jd-atomic-requirement-decomposition-v1.1"
 )
@@ -742,6 +754,7 @@ _RAW_SECTION_HEADINGS = {
             "what you ll do",
             "what youll do",
             "what will you do",
+            "in this role you will",
         }
     ),
     "requirements": frozenset(
@@ -761,6 +774,7 @@ _RAW_SECTION_HEADINGS = {
             "what we re looking for",
             "what were looking for",
             "the ideal candidate should possess",
+            "about you",
         }
     ),
     "core": frozenset(
@@ -823,7 +837,7 @@ def _raw_section_for_heading(value: Any) -> str:
         return ""
 
     if _REVIEW419_LEGACY_PARSER.get() and heading in {
-        "what will you do", "the ideal candidate should possess",
+        "what will you do", "in this role you will", "about you", "the ideal candidate should possess",
         # Preserve immutable exact-source reviewed-419 parser scope.
         "your key responsibilities include", "key responsibilities include",
         "your responsibilities include", "responsibilities include",
@@ -899,6 +913,10 @@ def classify_credential_requirement(value: Any) -> str:
         flags=re.IGNORECASE,
     ):
         return "explicit_certification"
+    if _V312A17_RUNTIME_ACTIVE and not (_REVIEW419_LEGACY_PARSER.get() or _PRE_B229_JD_PARSER.get()):
+        from analysis_stability.qualification_duration_p3c2a import qualification_spec
+        if qualification_spec(surface):
+            return "explicit_education"
     if re.search(
         r"\b(?:degree|bachelors?|master(?:'s|s)?|phd|doctorate|diploma|"
         r"academic qualifications?|educational background)\b",
@@ -965,6 +983,7 @@ def classify_jd_statement_semantics(
     value: Any,
     *,
     source: str = "",
+    source_context: str = "",
     importance: str = "",
 ) -> dict[str, Any]:
     """Classify whether one JD statement is evidence-bearing for the candidate.
@@ -983,7 +1002,7 @@ def classify_jd_statement_semantics(
         "score_eligible": True,
         "tailoring_eligible": True,
         "eligibility_rule": "eligible_candidate_requirement",
-        "semantic_eligibility_version": JD_SEMANTIC_ELIGIBILITY_VERSION,
+        "semantic_eligibility_version": _jd_semantic_eligibility_version(),
     }
     if not normalised:
         return metadata
@@ -1216,6 +1235,13 @@ def classify_jd_statement_semantics(
             "eligibility_rule": "role_context_working_environment",
         }
 
+    programme_training_pattern = re.compile(
+        r"^(?:through|as\s+part\s+of|under|via)\s+[^.!?]{0,120}?"
+        r"\b(?:you|the\s+candidate)\s+(?:will|['’]ll)\s+"
+        r"(?:get|gain|have|receive)\s+access\s+to\b[^.!?]{0,220}?"
+        r"\b(?:training|learning|coaching|development\s+framework)\b",
+        re.IGNORECASE,
+    )
     training_patterns = (
         re.compile(
             r"^(?:at\s+the\s+same\s+time[, ]+)?"
@@ -1234,8 +1260,22 @@ def classify_jd_statement_semantics(
             r"(?:the\s+)?opportunity\s+to\s+(?:learn|gain\s+exposure)\b",
             re.IGNORECASE,
         ),
+        programme_training_pattern,
     )
-    if any(pattern.match(surface) for pattern in training_patterns):
+    context_matches_programme_training = bool(
+        source_context
+        and any(
+            programme_training_pattern.match(candidate.strip())
+            for candidate in _split_requirement_sentences(str(source_context))
+        )
+    )
+    if (
+        any(pattern.match(surface) for pattern in training_patterns)
+        or (
+            context_matches_programme_training
+            and re.match(r"^(?:get|gain|have|receive)\s+access\s+to\b", surface, re.IGNORECASE)
+        )
+    ):
         return {
             **metadata,
             "semantic_type": "training_outcome",
@@ -2322,7 +2362,7 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
                 "section_heading": pending.get("section_heading", ""),
                 "section_detection": pending.get("section_detection", ""),
                 "section_reason": pending.get("section_reason", ""),
-                "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                "jd_structure_inference_version": _jd_structure_inference_version(),
                 "is_bullet": pending["is_bullet"],
                 "block_index": pending["block_index"],
             }
@@ -2395,6 +2435,15 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
         # action-led. The frozen reviewed-419 parser is not affected.
         next_raw = raw_lines[line_offset + 1].strip() if line_offset + 1 < len(raw_lines) else ""
         next_task = re.sub(r"^(?:[-*•]\s+|\d+[.)]\s+)", "", next_raw)
+        if (
+            not _REVIEW419_LEGACY_PARSER.get()
+            and active_section == "responsibilities"
+            and not section and not is_bullet and not continues_pending
+            and infer_responsibility_subheading(raw_lines, line_offset).get("is_subheading")
+        ):
+            flush_pending()
+            block_index += 1
+            continue
         if (
             not _REVIEW419_LEGACY_PARSER.get()
             and active_section == "responsibilities"
@@ -2601,7 +2650,7 @@ def _raw_jd_requirement_rows(
                         "section_heading": span.get("section_heading", ""),
                         "section_detection": span.get("section_detection", ""),
                         "reason": "explicit_non_scoring_section",
-                        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                        "jd_structure_inference_version": _jd_structure_inference_version(),
                     }
                 )
             continue
@@ -2688,7 +2737,7 @@ def _raw_jd_requirement_rows(
                         "section_heading": span.get("section_heading", ""),
                         "section_detection": span.get("section_detection", ""),
                         "section_reason": span.get("section_reason", ""),
-                        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                        "jd_structure_inference_version": _jd_structure_inference_version(),
                         "sentence_index": sentence_index,
                         "sentence_text": sentence,
                     }
@@ -3305,7 +3354,7 @@ def _requirement_sources(
         "rejected_unheaded_spans": rejected_unheaded,
         "unheaded_raw_exclusions": unheaded_raw_exclusions,
         "section_inference": section_inference,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
     }
 
 
@@ -3601,6 +3650,11 @@ def _canonicalise_requirements_impl(
         semantic = classify_jd_statement_semantics(
             row.get("atomic_focus") or row.get("text"),
             source=" ".join(row.get("sources", []) or []),
+            source_context=" ".join(
+                str(item.get("raw_parent_text") or item.get("parent_text") or "")
+                for item in row.get("source_provenance", []) or []
+                if isinstance(item, dict) and item.get("contributes_scoring_allocation", True)
+            ),
             importance=_clean_text(row.get("importance")),
         )
         semantic["credential_policy"] = classify_credential_requirement(
@@ -3620,9 +3674,9 @@ def _canonicalise_requirements_impl(
         "merge_debug": merge_debug,
         "filtered_section_headings": filtered_section_headings,
         "filtered_non_requirement_rows": filtered_non_requirement_rows,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
         "non_requirement_filter_version": NON_REQUIREMENT_FILTER_VERSION,
-        "semantic_eligibility_version": JD_SEMANTIC_ELIGIBILITY_VERSION,
+        "semantic_eligibility_version": _jd_semantic_eligibility_version(),
         "canonical_requirement_decomposition_version": (
             CANONICAL_REQUIREMENT_DECOMPOSITION_VERSION
         ),
@@ -3925,6 +3979,13 @@ def _evidence_source_is_requirement_compatible(
     ):
         return False
 
+    # A short Skills label can win lexical ranking but cannot witness
+    # an experience duration, even when the actual role earns partial credit.
+    if (section == "skills" and _V312A17_RUNTIME_ACTIVE
+            and re.search(r"\b\d+(?:\.\d+)?\s*\+?\s+years?\b", focus)
+            and re.search(r"\bexperience\b", focus)):
+        return False
+
     if section != "education":
         return True
 
@@ -4140,9 +4201,7 @@ def _apply_capability_none_recovery(
     }
 
     for row in output:
-        if _clean_text(row.get("match_label")).lower() != "none":
-            continue
-
+        previous_label = _clean_text(row.get("match_label")).lower()
         capability_id = _clean_text(row.get("capability_id"))
         resolution_source = _clean_text(row.get("capability_resolution_source"))
         if not capability_id or resolution_source != "canonical_taxonomy":
@@ -4156,6 +4215,21 @@ def _apply_capability_none_recovery(
         # a preliminary none because doing so can cross domains.
         if bool(capability_record.get("explicit_only")):
             continue
+        # A bare language label must not suppress implementation evidence
+        # that would independently be recovered in its absence. Preserve the
+        # capability's existing taxonomy requirements for each candidate row.
+        witnesses = row.get("evidence") or []
+        skill_only = (
+            _V312A17_RUNTIME_ACTIVE and previous_label == "transferable"
+            and capability_record.get("evidence_policy") == "c_cpp_v1"
+            and capability_record.get("allow_stronger_single_row_reselection") is True
+            and len(witnesses) == 1 and witnesses[0].get("section") == "skills"
+            and evaluate_capability_evidence(
+                capability_id, row, witnesses[0].get("text") or "", taxonomy,
+            ).get("reason") == "language_skill_only"
+        )
+        if previous_label != "none" and not skill_only:
+            continue
 
         best_row: dict[str, str] | None = None
         best_decision: dict[str, Any] | None = None
@@ -4166,6 +4240,8 @@ def _apply_capability_none_recovery(
 
         for evidence_row in evidence_index:
             if not _evidence_source_is_requirement_compatible(row, evidence_row):
+                continue
+            if skill_only and evidence_row.get("section") not in {"projects", "experience"}:
                 continue
             evidence_text = str(evidence_row.get("text") or "")
             if not _clean_text(evidence_text):
@@ -4182,7 +4258,7 @@ def _apply_capability_none_recovery(
 
             label = _clean_text(decision.get("label")).lower()
             rank = _LABEL_ORDER_FOR_RESELECTION.get(label, 0)
-            if rank <= 0:
+            if rank <= 0 or (skill_only and label != "direct"):
                 continue
 
             coverage, overlap = deterministic_evidence_coverage_metrics(
@@ -4231,7 +4307,7 @@ def _apply_capability_none_recovery(
         row["match_overlap_count"] = best_overlap
         row["capability_none_recovery"] = {
             "policy_version": CAPABILITY_NONE_RECOVERY_POLICY_VERSION,
-            "status": "recovered_from_none",
+            "status": "stronger_implementation_reselected" if skill_only else "recovered_from_none",
             "capability_id": capability_id,
             "resolution_source": resolution_source,
             "recovered_label": recovered_label,
@@ -5326,6 +5402,24 @@ def build_stable_analysis(
                 evidence[0]['evidence_similarity'] = f'{coverage:.3f}'
     if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
         _apply_b229_recognition(taxonomy_validated, evidence_index, raw_resume_text, canonical["acronym_map"])
+    p3c2a_audit = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.qualification_duration_p3c2a import apply_policy as apply_qualification_duration
+        p3c2a_audit = apply_qualification_duration(
+            taxonomy_validated, evidence_index, resume_profile, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"],
+        )
+    p3c2_stack_audit = []
+    p3c2_scope_proposals = []
+    if _V312A17_RUNTIME_ACTIVE and not reviewed_exact_source_legacy_parser_active(raw_jd_text):
+        from analysis_stability.context_stack_p3c2 import apply_stack_cap, classification_proposals
+        p3c2_stack_audit = apply_stack_cap(taxonomy_validated, evidence_index, raw_resume_text,
+            coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity,
+            acronym_map=canonical["acronym_map"])
+        p3c2_scope_proposals = classification_proposals(taxonomy_validated)
+        from analysis_stability.technical_recognition_p3c2d import apply_policy as apply_p3c2d
+        apply_p3c2d(taxonomy_validated, evidence_index, raw_resume_text, coverage=deterministic_evidence_coverage_metrics, similarity=_token_similarity, acronym_map=canonical["acronym_map"])
     taxonomy_warnings: list[dict[str, Any]] = []
     for row in taxonomy_validated:
         for warning in row.pop("validation_warnings", []) or []:
@@ -5366,6 +5460,11 @@ def build_stable_analysis(
             "policy_version": "v312b229a0-ci-cd-single-witness-v1",
             "selection_count": len(b229a0_audit), "audit": b229a0_audit,
         }} if _V312A17_RUNTIME_ACTIVE else {}),
+        **({"native_qualification_duration_p3c2a": {
+            "policy_version": "p3c2a-qualification-duration-v1",
+            "selection_count": len(p3c2a_audit),
+            "audit": p3c2a_audit,
+        }} if p3c2a_audit else {}),
         "scoring_version": scoring_version,
         **({"matching_policy_identity": policy_identity,
             "effective_requirement_scope": canonical["effective_requirement_scope"]} if policy_identity else {}),
@@ -5378,11 +5477,13 @@ def build_stable_analysis(
             CAPABILITY_NONE_RECOVERY_POLICY_VERSION
         ),
         "credential_evidence_policy_version": CREDENTIAL_EVIDENCE_POLICY_VERSION,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
         "input_fingerprint": stable_analysis_input_fingerprint(
             raw_resume_text, raw_jd_text, taxonomy_version, registry_version, scoring_version, scope
         ),
         "canonical_requirements": taxonomy_validated,
+        "p3c2_named_stack_audit": p3c2_stack_audit,
+        "p3c2_scope_review_proposals": p3c2_scope_proposals,
         "capability_evidence_reselection": {
             "policy_version": CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION,
             "selection_count": len(evidence_reselection_audit),

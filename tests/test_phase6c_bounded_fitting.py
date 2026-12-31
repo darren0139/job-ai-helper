@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 from contextlib import ExitStack
 from copy import deepcopy
 from pathlib import Path
@@ -81,6 +82,11 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         render_budget: int | None = None,
         restoration_friendly: bool = False,
         adaptive_skills: dict | None = None,
+        quality_resume_profile: dict | None = None,
+        quality_analysis: dict | None = None,
+        one_page_fill: float = 0.84,
+        overflowing_skill_sets: tuple[frozenset[str], ...] = (),
+        verify_selected_document=None,
     ) -> tuple[dict, list[int]]:
         projects = deepcopy(projects or _projects())
         observed_bullet_counts: list[int] = []
@@ -88,9 +94,9 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"phase6c-bounded-source")
+            Document().save(source)
             candidate_counts: dict[str, int] = {}
-            candidate_bullets: dict[str, list[str]] = {}
+            candidate_skills: dict[str, frozenset[str]] = {}
             sequence = 0
 
             def fake_generate(**kwargs):
@@ -106,19 +112,25 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                     )
                 )
                 observed_bullet_counts.append(count)
-                output = root / f"candidate_{sequence}.docx"
-                output.write_bytes(b"docx")
+                if verify_selected_document is None:
+                    output = root / f"candidate_{sequence}.docx"
+                    output.write_bytes(b"docx")
+                else:
+                    output = root / "outputs" / "tailored_resumes" / f"app_1_candidate_{sequence}.docx"
+                    output.parent.mkdir(parents=True, exist_ok=True)
+                    document = Document()
+                    document.add_paragraph("Projects")
+                    for row in kwargs["tailored_projects"]["recommended_projects"]:
+                        document.add_paragraph(row.get("display_title") or row["title"])
+                        for bullet in row["draft_bullets"]:
+                            document.add_paragraph(bullet, style="List Bullet")
+                    document.add_paragraph("Skills")
+                    document.save(output)
                 candidate_counts[output.stem] = count
-                candidate_bullets[output.stem] = [
-                    bullet
-                    for project in (
-                        (kwargs.get("tailored_projects") or {}).get(
-                            "recommended_projects", []
-                        )
-                        or []
-                    )
-                    for bullet in project.get("draft_bullets", []) or []
-                ]
+                candidate_skills[output.stem] = frozenset(
+                    item for line in (kwargs.get("tailored_skills") or {}).get("skill_lines", [])
+                    for item in line.get("items", [])
+                )
                 return output
 
             def fake_convert(paths, *, deadline=None):
@@ -135,15 +147,12 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 }
 
             def fake_page_count(pdf_path):
+                if candidate_skills[Path(pdf_path).stem] in overflowing_skill_sets:
+                    return 2
                 count = candidate_counts[Path(pdf_path).stem]
                 if (
                     restoration_friendly
                     and count == fit_threshold + 1
-                    and any(
-                        "Project 1 truthful lower-priority evidence bullet"
-                        in bullet
-                        for bullet in candidate_bullets[Path(pdf_path).stem]
-                    )
                 ):
                     return 1
                 if count <= fit_threshold:
@@ -154,8 +163,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 count = candidate_counts[Path(pdf_path).stem]
                 one_page = count <= fit_threshold
                 return {
-                    "page_fill_ratio": 0.84 if one_page else None,
-                    "estimated_unused_page_ratio": 0.16 if one_page else None,
+                    "page_fill_ratio": one_page_fill if one_page else None,
+                    "estimated_unused_page_ratio": 1 - one_page_fill if one_page else None,
                     "last_page_fill_ratio": 0.6,
                     "overflow_ratio": 0.0 if one_page else 1.2,
                     "occupied_page_units": 0.84 if one_page else 2.2,
@@ -163,6 +172,12 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                 }
 
             patches = (
+                patch(
+                    "resume_builder.source_template_fidelity_b246.audit_rendered_headers",
+                    return_value={"version": "b246-source-template-fidelity-v1",
+                                  "status": "passed", "headers": [],
+                                  "violations": [], "unresolved": []},
+                ),
                 patch(
                     "resume_builder.docx_projects_skills_replacer."
                     "source_docx_signature",
@@ -202,6 +217,8 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                         max_bullets_per_project=66,
                         page_density_mode=page_density_mode,
                         lock_projects=lock_projects,
+                        quality_resume_profile=quality_resume_profile,
+                        quality_analysis=quality_analysis,
                         generation_id="bounded-test",
                     )
                 else:
@@ -217,9 +234,13 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
                             max_bullets_per_project=66,
                             page_density_mode=page_density_mode,
                             lock_projects=lock_projects,
+                            quality_resume_profile=quality_resume_profile,
+                            quality_analysis=quality_analysis,
                             generation_id="bounded-test",
                         )
 
+            if verify_selected_document is not None:
+                verify_selected_document(result, root)
         return result, observed_bullet_counts
 
     def test_iterative_adaptive_restoration_updates_the_accepted_document(self):
@@ -249,6 +270,150 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertEqual(set(retained), {"Python", "Rust", "Kotlin"})
         self.assertEqual(skills["skill_lines"][0]["items"], ["Python"])
         self.assertEqual(result["skill_fit_receipt"]["stop_reason"], "no_eligible_changes")
+
+    def test_native_infeasible_restoration_can_compete_after_incumbent_changes(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        labels = ("Python", "Rust", "Kotlin")
+        ranked = [{"skill": label, "skill_key": label.casefold(), "category": "Programming",
+                   "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4}
+                  for label in labels]
+        skills = {"skill_lines": [{"category": "Programming", "items": ["Python"]}],
+                  "deterministic_skill_ranking": ranked, "skill_priorities": ranked[:1],
+                  "adaptive_fit_selection": {
+                      "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                      "selected_skill_keys": ["python"], "initially_deferred_skill_keys": ["rust", "kotlin"],
+                      "restoration_eligible_skill_keys": [label.casefold() for label in labels]}}
+        result, _ = self._run_fit(projects=_projects(bullet_counts=(1,)),
+                                  page_density_mode="maximize", adaptive_skills=skills,
+                                  overflowing_skill_sets=(frozenset({"Python", "Kotlin"}),))
+        attempts = [row for row in result["attempts"] if
+                    (row.get("change_applied") or {}).get("restored_skill") == "Kotlin"]
+        self.assertEqual([row["restoration_accepted"] for row in attempts], [False, True])
+        self.assertEqual([row["page_count"] for row in attempts], [2, 1])
+        self.assertEqual(result["restored_change_count"], 2)
+        self.assertEqual(set(result["tailored_skills_used"]["skill_lines"][0]["items"]), set(labels))
+
+    def test_horizontal_singleton_uses_width_without_worsening_incumbent_density(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": label, "category": "Programming", "selection_relevance_band": 4,
+             "jd_relevance": 5, "evidence_strength": 4}
+            for label in ("Python", "Rust")
+        ]
+        skills = {"skill_lines": [{"category": "Programming", "items": ["Python"]}],
+                  "deterministic_skill_ranking": ranked, "adaptive_fit_selection": {
+                      "mode": "balanced", "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                      "selected_skill_keys": ["python"], "initially_deferred_skill_keys": ["rust"],
+                      "restoration_eligible_skill_keys": ["python", "rust"]}}
+        layout = {"pages": [{"line_count": 60, "last_text_bottom_pt": 780.0,
+                              "unused_bottom_body_pt": 3.0, "usable_height_pt": 750.0,
+                              "skill_categories": {"Programming": {"line_count": 1, "last_line": {
+                                  "width_pt": 100.0, "characters": 20, "right_slack_pt": 100.0}}}}]}
+        with patch("resume_builder.docx_projects_skills_replacer.measure_resume_layout", return_value=layout):
+            result, _ = self._run_fit(projects=_projects(bullet_counts=(1,)),
+                                      page_density_mode="maximize", adaptive_skills=skills,
+                                      one_page_fill=0.99)
+        self.assertEqual(result["restored_change_count"], 1)
+        self.assertIn("Rust", result["tailored_skills_used"]["skill_lines"][0]["items"])
+        restored = [a for a in result["attempts"] if a.get("restoration_accepted")]
+        self.assertTrue(restored[0]["b231a_native_horizontal_lines_preserved"])
+
+    def test_authenticated_full_pool_skill_can_reinvest_vertical_space(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": "Python", "skill_key": "python", "category": "Programming",
+             "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4,
+             "deterministic_priority_score": 54, "resume_support": True},
+            {"skill": "GitHub", "skill_key": "github", "category": "Tools",
+             "jd_relevance": 0, "evidence_strength": 5, "selection_relevance_band": 1,
+             "deterministic_priority_score": 77, "resume_support": True},
+        ]
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["Python"]}],
+            "skill_priorities": ranked[:1],
+            "deterministic_skill_ranking": ranked,
+            "adaptive_fit_selection": {
+                "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                "mode": "full_pool_optimized",
+                "selected_skill_keys": ["python"],
+                "initially_deferred_skill_keys": ["github"],
+                "restoration_eligible_skill_keys": ["python", "github"],
+            },
+        }
+        with patch(
+            "resume_builder.docx_projects_skills_replacer.estimate_skill_line_cost",
+            return_value=1,
+        ):
+            result, _ = self._run_fit(
+                projects=_projects(bullet_counts=(1,)),
+                page_density_mode="maximize",
+                adaptive_skills=skills,
+            )
+
+        self.assertTrue(result["fit_one_page"])
+        self.assertEqual(result["page_count"], 1)
+        self.assertEqual(result["restored_change_count"], 1)
+        retained = {item for line in result["tailored_skills_used"]["skill_lines"]
+                    for item in line["items"]}
+        self.assertIn("GitHub", retained)
+        self.assertEqual(result["skill_fit_receipt"]["skills"][1]["retained"], True)
+        self.assertEqual(result["attempts"][-1]["estimated_additional_skill_lines"], 1)
+
+    def test_full_pool_generic_skill_overlap_is_rejected_after_native_render(self):
+        from tailoring.adaptive_skill_selection_v2 import RENDERED_SELECTION_POLICY_VERSION
+
+        ranked = [
+            {"skill": "Python", "skill_key": "python", "category": "Programming",
+             "jd_relevance": 5, "evidence_strength": 4, "selection_relevance_band": 4,
+             "deterministic_priority_score": 54, "resume_support": True},
+            {"skill": "Audio systems", "skill_key": "audiosystems", "category": "Tools",
+             "jd_relevance": 0, "evidence_strength": 5, "selection_relevance_band": 1,
+             "deterministic_priority_score": 77, "resume_support": True},
+        ]
+        skills = {
+            "skill_lines": [{"category": "Programming", "items": ["Python"]}],
+            "skill_priorities": ranked[:1],
+            "deterministic_skill_ranking": ranked,
+            "adaptive_fit_selection": {
+                "rendered_selection_policy_version": RENDERED_SELECTION_POLICY_VERSION,
+                "mode": "full_pool_optimized",
+                "selected_skill_keys": ["python"],
+                "initially_deferred_skill_keys": ["audiosystems"],
+                "restoration_eligible_skill_keys": ["python", "audiosystems"],
+            },
+        }
+        projects = {
+            "recommended_projects": [{
+                "title": "The Great Migration", "display_title": "The Great Migration",
+                "priority": "high", "project_fit_score": 100,
+                "draft_bullets": ["Integrated FMOD audio systems into gameplay features."],
+                "bullet_evidence_priorities": [{
+                    "bullet_index": 0, "supported_requirement_ids": [],
+                    "protected_requirement_ids": [], "unique_required_core_count": 0,
+                    "evidence_value": 1.0, "protect_during_fitting": True, "evidence_priority": 1,
+                }],
+            }],
+        }
+        with patch(
+            "resume_builder.docx_projects_skills_replacer.estimate_skill_line_cost",
+            return_value=1,
+        ):
+            result, _ = self._run_fit(
+                projects=projects, page_density_mode="maximize", adaptive_skills=skills,
+            )
+
+        self.assertTrue(result["fit_one_page"])
+        self.assertEqual(result["page_count"], 1)
+        visible = {item for line in result["tailored_skills_used"]["skill_lines"] for item in line["items"]}
+        self.assertNotIn("Audio systems", visible)
+        rejected = [attempt for attempt in result["attempts"]
+                    if (attempt.get("change_applied") or {}).get("restored_skill") == "Audio systems"]
+        self.assertTrue(rejected)
+        self.assertEqual(rejected[0]["restoration_accepted"], False)
+        self.assertIn("generic Skills overlap", rejected[0]["rejection_reason"])
 
     def test_heavily_overfull_input_is_verified_and_bounded(self) -> None:
         result, observed = self._run_fit()
@@ -336,11 +501,13 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         )
 
         self.assertTrue(result["fit_one_page"])
-        self.assertGreaterEqual(result["restored_change_count"], 1)
         self.assertLessEqual(
             result["restoration_candidates_rendered"],
             8,
         )
+        # Quality-ranked coarse alternatives may already use the space that
+        # this fixture previously exposed only to the restoration pass.
+        self.assertLessEqual(result["restoration_batch_count"], 2)
 
     def test_render_budget_exhaustion_fails_closed(self) -> None:
         result, _ = self._run_fit(render_budget=1)
@@ -350,11 +517,73 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         self.assertTrue(result["render_budget_exhausted"])
         self.assertEqual(result["page_count"], 3)
 
+    def test_real_fit_path_renders_bounded_quality_branches_with_frozen_context(self) -> None:
+        analysis = {
+            "canonical_requirements": [
+                {
+                    "requirement_id": "req_testing",
+                    "text": "Build and maintain regression testing and CI systems",
+                    "importance": "core",
+                    "score_eligible": True,
+                }
+            ]
+        }
+        result, _ = self._run_fit(
+            projects=_projects(bullet_counts=(8, 2)),
+            fit_threshold=4,
+            quality_analysis=analysis,
+        )
+        self.assertTrue(result["fit_one_page"])
+        attempt_types = [row.get("attempt_type") for row in result["attempts"]]
+        self.assertIn("coarse_quality_branch", attempt_types)
+        self.assertLessEqual(result["candidate_states_rendered"], FIT_RENDER_BUDGET)
+        tournament = result["b254e_r3d_reduction_tournament"]
+        self.assertEqual(tournament["context_status"], "authoritative")
+        self.assertGreater(tournament["feasible_one_page_count"], 0)
+        self.assertGreater(tournament["quality_assessment_cache_hits"], 0)
+
+    def test_local_refinement_preserves_cumulative_reductions_for_exact_comparison(self) -> None:
+        from hashlib import sha256
+        from tailoring.phase9f_base_final_aggregate_ui import read_fitted_projects
+
+        def choose_local(candidates, **_):
+            local = [candidate for candidate in candidates
+                     if candidate["rendered"]["attempt_entry"]["attempt_type"] == "local_refinement"]
+            self.assertTrue(local)
+            return local[0]
+
+        def verify(result, root):
+            self.assertTrue(result["fit_one_page"])
+            self.assertGreater(len(result["remaining_active_reductions"]), 1)
+            digest = sha256(Path(result["docx_path"]).read_bytes()).hexdigest()
+            actual, actual_digest = read_fitted_projects(result, application_id=1,
+                generation_id="bounded-test", repo_root=root, pinned_sha256=digest)
+            self.assertEqual(actual_digest, digest)
+            expected = result["tailored_projects_used"]["recommended_projects"]
+            self.assertEqual([row["bullets"] for row in actual], [row["draft_bullets"] for row in expected])
+            self.assertEqual(sum(len(row["bullets"]) for row in actual), 4)
+            broken = {**result, "remaining_active_reductions": result["remaining_active_reductions"][-1:]}
+            with self.assertRaisesRegex(ValueError, "reduction history"):
+                read_fitted_projects(broken, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256=digest)
+            changed = deepcopy(result)
+            changed["tailored_projects_used"]["recommended_projects"][0]["draft_bullets"][0] = "Different wording."
+            with self.assertRaisesRegex(ValueError, "saved final wording"):
+                read_fitted_projects(changed, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256=digest)
+            with self.assertRaisesRegex(ValueError, "hash differs"):
+                read_fitted_projects(result, application_id=1, generation_id="bounded-test",
+                                     repo_root=root, pinned_sha256="0" * 64)
+
+        with patch("resume_builder.docx_projects_skills_replacer._choose_layout_aware_reduction", side_effect=choose_local):
+            self._run_fit(projects=_projects(bullet_counts=(8, 2)), fit_threshold=4,
+                          verify_selected_document=verify)
+
     def test_unavailable_page_count_fails_closed(self) -> None:
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             candidate = root / "candidate.docx"
             candidate.write_bytes(b"docx")
             pdf = root / "candidate.pdf"
@@ -448,7 +677,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
     def test_libreoffice_batch_timeout_returns_no_verified_render(self) -> None:
         with TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             with (
                 patch(
                     "resume_builder.docx_projects_skills_replacer."
@@ -473,7 +702,7 @@ class BoundedPhase6CFittingTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"source")
+            Document().save(source)
             candidate = root / "candidate.docx"
             candidate.write_bytes(b"docx")
 

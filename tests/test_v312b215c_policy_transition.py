@@ -1,6 +1,7 @@
 """Transition proof, negative controls, and real native DOCX recheck."""
 import copy
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +55,144 @@ class PureTransitionTests(unittest.TestCase):
     def test_tampered_fingerprint_rejected(self):
         self.new['canonical_requirement_fingerprint']='0'*64
         with self.assertRaises(ValueError):self.classify()
+
+    def test_b254f_jd_extraction_scope_migration_is_exact_and_registered(self):
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
+            B254F_JD_STRUCTURE_PREVIOUS, B254F_JD_STRUCTURE_CURRENT, P3C2D3, P3C2D4,
+        )
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+
+        raw = 'Requirements\nBuild software\nAdditional information\nExample company'
+        old_rows = [_row(f'old-{i}', f'Historical requirement {i}') for i in range(10)]
+        new_rows = [_row(f'new-{i}', f'Current requirement {i}') for i in range(32)]
+        old = _snapshot(old_rows, raw)
+        new = _snapshot(new_rows, raw)
+        old['jd_profile'] = new['jd_profile'] = {'company': 'Synthetic'}
+        decision = _decision(old)
+        decision['comparison']['stable_analysis_snapshot'].update(
+            scoring_version=P3C2D3,
+            jd_structure_inference_version=B254F_JD_STRUCTURE_PREVIOUS,
+        )
+        new['canonical_requirement_fingerprint'] = canonical_requirement_scope_fingerprint(new_rows)
+        with patch('analysis_stability.stable_evidence_scoring.canonicalise_requirements',
+                   return_value={'requirements': new_rows}) as parser:
+            result = transition.classify_transition(
+                decision=decision, current_jd=new, active_scorer=P3C2D4,
+            )
+        parser.assert_called_once()
+        self.assertEqual((result['previous_count'], result['current_count']), (10, 32))
+        self.assertEqual(result['jd_extraction_transition'], {
+            'from': B254F_JD_STRUCTURE_PREVIOUS, 'to': B254F_JD_STRUCTURE_CURRENT,
+        })
+
+    def test_unregistered_extraction_scope_change_and_scoring_only_scope_change_fail(self):
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import B254F_JD_STRUCTURE_PREVIOUS, P3C2D3, P3C2D4
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+
+        raw = 'Requirements\nBuild software\nAdditional information\nExample company'
+        old_rows = [_row('old', 'Historical requirement')]
+        new_rows = [_row('new', 'Current requirement')]
+        old = _snapshot(old_rows, raw)
+        new = _snapshot(new_rows, raw)
+        old['jd_profile'] = new['jd_profile'] = {'company': 'Synthetic'}
+        decision = _decision(old)
+        decision['comparison']['stable_analysis_snapshot'].update(
+            scoring_version=P3C2D3,
+            jd_structure_inference_version='jd-structure-inference-v1.0.2',
+        )
+        new['canonical_requirement_fingerprint'] = canonical_requirement_scope_fingerprint(new_rows)
+        with patch('analysis_stability.stable_evidence_scoring.canonicalise_requirements',
+                   return_value={'requirements': new_rows}), \
+             self.assertRaisesRegex(ValueError, 'identical canonical scope'):
+            transition.classify_transition(decision=decision, current_jd=new,
+                                           active_scorer=P3C2D4)
+
+        decision['comparison']['stable_analysis_snapshot']['jd_structure_inference_version'] = B254F_JD_STRUCTURE_PREVIOUS
+        new['raw_text'] = 'Requirements changed'
+        with self.assertRaisesRegex(ValueError, 'Exact JD text changed'):
+            transition.classify_transition(decision=decision, current_jd=new,
+                                           active_scorer=P3C2D4)
+
+    def test_scoring_only_transition_accepts_identical_scope(self):
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import B254F_JD_STRUCTURE_CURRENT, P3C2D3, P3C2D4
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+        raw = 'Requirements\nBuild software\nAdditional information\nExample company'
+        old_rows = [_row('same', 'Build software')]
+        old = _snapshot(old_rows, raw)
+        new = _snapshot(old_rows, raw)
+        old['jd_profile'] = new['jd_profile'] = {'company': 'Synthetic'}
+        decision = _decision(old)
+        decision['comparison']['stable_analysis_snapshot'].update(
+            scoring_version=P3C2D3,
+            jd_structure_inference_version=B254F_JD_STRUCTURE_CURRENT,
+        )
+        with patch('analysis_stability.stable_evidence_scoring.canonicalise_requirements',
+                   side_effect=[{'requirements': old_rows}, {'requirements': old_rows}]):
+            result = transition.classify_transition(decision=decision, current_jd=new,
+                                                    active_scorer=P3C2D4)
+        self.assertEqual(result['old_scope_fingerprint'], result['new_scope_fingerprint'])
+
+    def test_app163_saved_scope_reproduces_with_real_current_parser(self):
+        from analysis_stability.stable_evidence_scoring import canonicalise_requirements
+        from analysis_stability.jd_section_inference import JD_STRUCTURE_INFERENCE_VERSION
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import DEFAULT_NATIVE_SCORER
+        bundle_path = Path('.private-replay/b254e/app163-ui-r1-review/app163-debug-bundle.json')
+        if not bundle_path.is_file():
+            self.skipTest('Recovered App163 debug bundle is unavailable')
+        bundle = json.loads(bundle_path.read_text(encoding='utf-8'))
+        report = bundle['analysis_report']
+        historical = report['stable_analysis']
+        raw = report['raw_jd_text']
+        old_rows = historical['canonical_requirements']
+        current_rows = canonicalise_requirements(report['jd_profile'], raw)['requirements']
+        self.assertEqual(historical['jd_structure_inference_version'], 'jd-structure-inference-v1.0.3')
+        self.assertEqual(JD_STRUCTURE_INFERENCE_VERSION, 'jd-structure-inference-v1.0.4')
+        old = _snapshot(old_rows, raw)
+        new = _snapshot(current_rows, raw)
+        old['jd_profile'] = new['jd_profile'] = copy.deepcopy(report['jd_profile'])
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+        new['canonical_requirement_fingerprint'] = canonical_requirement_scope_fingerprint(current_rows)
+        decision = _decision(old)
+        decision['comparison']['stable_analysis_snapshot'].update(
+            historical, scoring_version=historical['scoring_version'],
+        )
+        result = transition.classify_transition(
+            decision=decision, current_jd=new, active_scorer=DEFAULT_NATIVE_SCORER,
+        )
+        self.assertEqual((result['previous_count'], result['current_count']), (10, 32))
+
+    def test_extraction_only_migration_allows_same_scorer_only_for_registered_edge(self):
+        from tailoring.phase9f_scoring_policy_registry_v312b2190 import (
+            B254F_JD_STRUCTURE_PREVIOUS, B254F_JD_STRUCTURE_CURRENT, DEFAULT_NATIVE_SCORER,
+        )
+        from analysis_stability.stable_evidence_scoring import canonicalise_requirements
+        from tailoring.phase9f_starting_source_ranking import canonical_requirement_scope_fingerprint
+        raw = 'Requirements\nBuild software\nAdditional information\nSynthetic organization values'
+        rows = [_row('historical-a', 'Build software'), _row('historical-b', 'Company values')]
+        current_rows = [_row('current-a', 'Build software')]
+        old = _snapshot(rows, raw)
+        new = _snapshot(current_rows, raw)
+        old['jd_profile'] = new['jd_profile'] = {'company': 'Synthetic'}
+        new['canonical_requirement_fingerprint'] = canonical_requirement_scope_fingerprint(current_rows)
+        decision = _decision(old)
+        decision['comparison']['stable_analysis_snapshot'].update(
+            scoring_version=DEFAULT_NATIVE_SCORER,
+            jd_structure_inference_version=B254F_JD_STRUCTURE_PREVIOUS,
+        )
+        with patch('analysis_stability.stable_evidence_scoring.canonicalise_requirements',
+                   return_value={'requirements': current_rows}) as parser:
+            result = transition.classify_transition(
+                decision=decision, current_jd=new, active_scorer=DEFAULT_NATIVE_SCORER,
+            )
+        parser.assert_called_once()
+        self.assertEqual(old['raw_jd_sha256'], new['raw_jd_sha256'])
+        self.assertEqual(old['source_application_link'], new['source_application_link'])
+        self.assertEqual(result['previous_count'], 2)
+        self.assertEqual(result['current_count'], 1)
+        self.assertEqual(result['old_scorer'], result['new_scorer'])
+        self.assertEqual(result['jd_extraction_transition'], {
+            'from': B254F_JD_STRUCTURE_PREVIOUS, 'to': B254F_JD_STRUCTURE_CURRENT,
+        })
     def test_final_hash_generation_and_snapshot_rejected(self):
         generation={'application_id':1,'generation_id':'a','status':'draft','fit_result':{'fit_one_page':True,'page_count':1}}
         prior={'application_id':1,'generation_id':'a','comparison_valid':True,'verified_generation_snapshot_fingerprint':'snap','document_analysis':{'final_document_sha256':'a'*64}}

@@ -56,10 +56,17 @@ def _original_docx_project_depth(path: Path) -> list[int]:
 
 
 def audit_saved_corpus(db_path: str | Path, *, resume_docx: str | Path | None = None,
-                       run_dedupe: bool = True) -> dict[str, Any]:
+                       run_dedupe: bool = True, application_ids: list[int] | None = None,
+                       max_generations_per_application: int | None = None) -> dict[str, Any]:
     db_path = Path(db_path).expanduser().resolve(strict=True)
     if db_path.suffix.lower() not in ('.db', '.sqlite', '.sqlite3'):
         raise ValueError('A SQLite .db/.sqlite file is required')
+    if application_ids is not None and (not isinstance(application_ids, list)
+            or any(type(value) is not int or value <= 0 for value in application_ids)):
+        raise ValueError('application_ids must be a list of positive application IDs')
+    if max_generations_per_application is not None and (
+            type(max_generations_per_application) is not int or max_generations_per_application < 1):
+        raise ValueError('max_generations_per_application must be a positive integer')
     original_hash = _hash(db_path)
     docx = None
     if resume_docx is not None:
@@ -76,20 +83,29 @@ def audit_saved_corpus(db_path: str | Path, *, resume_docx: str | Path | None = 
         if integrity != 'ok':
             raise ValueError('SQLite quick_check failed')
         generations = con.execute('''
-            SELECT v.application_id,v.generation_id,v.projects_json,
+            SELECT v.rowid,v.application_id,v.generation_id,v.projects_json,
                    COALESCE(m.status,'unknown')
             FROM application_tailoring_versions AS v
             LEFT JOIN application_tailoring_generation_meta AS m
               ON m.application_id=v.application_id AND m.generation_id=v.generation_id
-            WHERE v.projects_json IS NOT NULL ORDER BY v.application_id,v.generation_id
+            WHERE v.projects_json IS NOT NULL ORDER BY v.rowid
         ''').fetchall()
         applications = con.execute('SELECT COUNT(*) FROM applications').fetchone()[0]
     finally:
         con.close()
+    if application_ids is not None:
+        allowed_ids = set(application_ids)
+        generations = [row for row in generations if row[1] in allowed_ids]
+    if max_generations_per_application is not None:
+        grouped = {}
+        for row in generations:
+            grouped.setdefault(row[1], []).append(row)
+        generations = [row for app_id in sorted(grouped)
+                       for row in grouped[app_id][-max_generations_per_application:]]
     if len(generations) > 1000:
         raise ValueError('Corpus exceeds bounded 1000-generation limit')
     results = []
-    for appid, genid, source, status in generations:
+    for _, appid, genid, source, status in generations:
         try:
             pool = json.loads(source)
             original = pool.get('adaptive_fit_original_projects') or pool.get('recommended_projects') or []
@@ -105,6 +121,18 @@ def audit_saved_corpus(db_path: str | Path, *, resume_docx: str | Path | None = 
                 'one_bullet_selected':receipt['one_bullet_selected'],
                 'unknown_linkage_projects':receipt['jd_linked_evidence_unknown_projects'],
                 'proxy_utility': receipt['winner']['proxy_utility'],
+                'score_breakdown': receipt['winner'].get('score_breakdown'),
+                'selection_reasons': receipt['winner'].get('selection_reasons'),
+                'score_weights': receipt.get('score_weights'),
+                'weight_calibration': receipt.get('weight_calibration'),
+                'baseline_factor_scores': (receipt.get('baseline') or {}).get('score_breakdown', {}).get('factor_scores'),
+                'top_candidate_comparisons': [{
+                    'selected_count': candidate.get('selected_count'),
+                    'proxy_utility': candidate.get('proxy_utility'),
+                    'hard_required_core_lost': candidate.get('hard_required_core_lost'),
+                    'factor_scores': (candidate.get('score_breakdown') or {}).get('factor_scores'),
+                    'selection_reasons': candidate.get('selection_reasons'),
+                } for candidate in (receipt.get('top_candidates') or [])[:3]],
                 'status':'selection_preview_only',
             }
             if run_dedupe:
@@ -135,10 +163,12 @@ def audit_saved_corpus(db_path: str | Path, *, resume_docx: str | Path | None = 
         raise ValueError('Database bytes changed during read-only regression')
     ok = sum(row['status']=='selection_preview_only' for row in results)
     report = {
-        'version':'portfolio-quality-keith-corpus-v311',
+        'version':'portfolio-quality-keith-corpus-v312b55-explainable',
         'purpose':'read_only_proxy_plus_prefit_rehearsal_not_native_approval',
         'database_sha256':original_hash,'sqlite_integrity':integrity,
         'applications':applications,'generations_checked':len(generations),
+        'application_ids_filter':sorted(set(application_ids)) if application_ids is not None else None,
+        'max_generations_per_application':max_generations_per_application,
         'selection_previews':ok,'held':len(results)-ok,
         'historical_approvals_not_modified':True,
         'report_contains_no_resume_bullet_text':True,

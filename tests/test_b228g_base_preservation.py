@@ -11,7 +11,7 @@ from pypdf import PdfWriter
 
 from analysis_stability.stable_evidence_scoring import SCORING_VERSION
 from tailoring.b228_base_preservation import (
-    VERSION, bind_normal_approval_policy, compare_native_evidence,
+    VERSION, assess_normal_candidate, bind_normal_approval_policy, compare_native_evidence,
     prepare_retained_base_fit, publish_retained_base_fit, recorded_approval_matches,
     verified_duplicate_reduction,
 )
@@ -110,6 +110,97 @@ class CandidateAuthority(TestCase):
         changed = self.root / 'unrelated-edit.docx'
         self._doc(changed, self.wording, skills='Programming: Python')
         self.assertFalse(verified_duplicate_reduction(repeat.read_bytes(), changed))
+
+    def test_equal_job_match_can_pass_only_with_current_nonregressing_content_quality(self):
+        candidate_path = self.root / 'quality-improved.docx'
+        self._doc(candidate_path, self.wording + ' Added a distinct authenticated feature.')
+        candidate_sha = sha256(candidate_path.read_bytes()).hexdigest()
+        quality = {
+            'version': 'b243-test', 'status': 'improved',
+            'base_docx_sha256': self.base_artifact['sha256'],
+            'candidate_docx_sha256': candidate_sha,
+            'exact_project_and_skill_readback': True, 'regression': False,
+            'before_quality_vector': [1, 0], 'after_quality_vector': [2, 0],
+        }
+        verification = {
+            'generation_id': GENERATION, 'application_id': 23,
+            'verification_fingerprint': 'phase8-fingerprint',
+            'verified_generation_snapshot_fingerprint': 'snapshot-fingerprint',
+            'selected_base_analysis': {'stable_analysis': native(51)},
+            'after_stable_analysis': native(51),
+            'document_analysis': {'final_document_sha256': candidate_sha,
+                                  'final': {'canonical_requirement_fingerprint': 'requirements-fingerprint'}},
+            'b254e_content_quality': quality,
+        }
+        generation = {
+            'application_id': 23, 'generation_id': GENERATION, 'status': 'draft',
+            'fit_result': {'generation_id': GENERATION, 'fit_one_page': True,
+                           'fit_status': 'verified_one_page', 'page_count': 1,
+                           'docx_path': str(candidate_path)},
+        }
+        with (
+            patch('tailoring.phase8_auto_verification.phase8_verification_is_current', return_value=True),
+            patch('tailoring.phase9f_native_bonus_v312b220.phase8_native_bonus', return_value={
+                'status': 'verified', 'after_docx_sha256': candidate_sha,
+                'jd_sha256': 'jd-fingerprint', 'native_identity': {'identity': 'same-policy'},
+            }),
+            patch('tailoring.phase9f_v361_approval_floor.assess_phase9f_approval_floor',
+                  return_value={'ready': True, 'reason': 'ok'}),
+        ):
+            accepted = assess_normal_candidate(
+                verification, generation, raw_jd=JD,
+                base_sha256=self.base_artifact['sha256'], base_docx=self.base_artifact['artifact_bytes'],
+            )
+            self.assertTrue(accepted['eligible'], accepted)
+            self.assertEqual(accepted['status'], 'equivalent')
+            self.assertTrue(accepted['content_quality_improved'])
+            self.assertTrue(accepted['content_quality_safe'])
+            self.assertEqual(accepted['decision_reason'], 'verified_content_quality_improvement_at_equivalent_job_match')
+            verification['b254e_content_quality'] = {
+                **quality, 'regression': True,
+            }
+            rejected = assess_normal_candidate(
+                verification, generation, raw_jd=JD,
+                base_sha256=self.base_artifact['sha256'], base_docx=self.base_artifact['artifact_bytes'],
+            )
+        self.assertFalse(rejected['eligible'], rejected)
+        self.assertFalse(rejected['content_quality_safe'])
+
+    def test_changed_document_without_current_whole_resume_quality_is_held(self):
+        candidate_path = self.root / 'quality-unavailable.docx'
+        self._doc(candidate_path, self.wording + ' Added a separate verified feature.')
+        digest = sha256(candidate_path.read_bytes()).hexdigest()
+        verification = {
+            'generation_id': GENERATION, 'application_id': 23,
+            'verification_fingerprint': 'phase8-fingerprint',
+            'verified_generation_snapshot_fingerprint': 'snapshot-fingerprint',
+            'selected_base_analysis': {'stable_analysis': native(51)},
+            'after_stable_analysis': native(52),
+            'document_analysis': {'final_document_sha256': digest,
+                                  'final': {'canonical_requirement_fingerprint': 'requirements-fingerprint'}},
+            'b254e_content_quality': {'status': 'unavailable'},
+        }
+        generation = {
+            'application_id': 23, 'generation_id': GENERATION, 'status': 'draft',
+            'fit_result': {'generation_id': GENERATION, 'fit_one_page': True,
+                           'fit_status': 'verified_one_page', 'page_count': 1,
+                           'docx_path': str(candidate_path)},
+        }
+        with (
+            patch('tailoring.phase8_auto_verification.phase8_verification_is_current', return_value=True),
+            patch('tailoring.phase9f_native_bonus_v312b220.phase8_native_bonus', return_value={
+                'status': 'verified', 'after_docx_sha256': digest,
+                'jd_sha256': 'jd-fingerprint', 'native_identity': {'identity': 'same-policy'},
+            }),
+            patch('tailoring.phase9f_v361_approval_floor.assess_phase9f_approval_floor',
+                  return_value={'ready': True, 'reason': 'ok'}),
+        ):
+            decision = assess_normal_candidate(
+                verification, generation, raw_jd=JD,
+                base_sha256=self.base_artifact['sha256'], base_docx=self.base_artifact['artifact_bytes'],
+            )
+        self.assertFalse(decision['eligible'], decision)
+        self.assertFalse(decision['content_quality_safe'])
 
     def _prepare(self, minimum=2):
         with patch('tailoring.phase9e_blueprint_selection.materialise_phase9e_starting_sections',

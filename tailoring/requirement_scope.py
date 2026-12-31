@@ -132,6 +132,12 @@ def technology_identity_scope(requirement, *, registry=None):
     aliases = {normalise(a) for e in registry.entries if e.get('entry_kind') != 'architecture_pattern' for a in e['aliases']} | {normalise(t) for t in TECHNOLOGY_IDENTITY_CONCEPTS}
     components = structure['components']
     terms = [_identity_entity(c['atomic_focus']) for c in components] if components else [_identity_entity(text)]
+    if components and structure.get('mode') == 'unresolved':
+        identities = [resolve_requirement_text(term, registry=registry) for term in terms]
+        return {**result, 'category': 'MIXED_SCOPE',
+                'reason': 'Named components were found, but their complete AND/OR scope is not established',
+                'identities': identities, 'identity_resolved': False,
+                'knowledge_outcome': 'UNRESOLVED'}
     if not all(normalise(t) in aliases for t in terms):
         return {**result, 'category': 'PARSER_OR_DECOMPOSITION_BLOCKED' if components or re.search(r'\b(and|or|such as|one or more)\b|[,()]', text, re.I) else 'AMBIGUOUS',
                 'reason': 'Complete scope not bounded by native identity structure'}

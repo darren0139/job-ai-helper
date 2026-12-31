@@ -270,8 +270,10 @@ def render_phase9e_application_result(
         except (Phase9EApplicationResultError, ValueError, RuntimeError) as exc:
             st.error(str(exc))
 
+    from tailoring.generation_view_reads import display_generations
+
     legacy = [
-        row for row in list_tailoring_generations(application_id)
+        row for row in display_generations(application_id, full_reader=list_tailoring_generations)
         if str(row.get("generation_kind") or "") == "phase9e_reuse_snapshot"
     ]
     if legacy:

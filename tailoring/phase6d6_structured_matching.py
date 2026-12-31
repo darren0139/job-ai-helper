@@ -16,7 +16,7 @@ import re
 from copy import deepcopy
 from typing import Any
 
-STRUCTURED_MATCH_VERSION = "phase6d6-structured-match-v1.2"
+STRUCTURED_MATCH_VERSION = "phase6d6-structured-match-v1.3"
 
 _LABEL_ORDER = {
     "none": 0,
@@ -624,6 +624,25 @@ def technology_requirement_structure(requirement: dict[str, Any]) -> dict[str, A
     clauses = _split_single_requirement_clause(text, requirement.get("importance") or "core")
     if len(clauses) > 1 and all(c["is_atomic"] for c in clauses):
         return {**result, "components": clauses, "mode": "all", "source": "native_jd_decomposition"}
+    scoped = re.search(r"\bknowledge\s+and\s+experience\s+in\s+(?P<tail>.+)$", text, re.I)
+    if scoped:
+        tail = re.sub(r"\band\s*/\s*or\b", "or", scoped.group("tail"), flags=re.I)
+        tail = re.sub(r"(?i)(\.net\s+\d+(?:\.\d+)*)(?:\s+and\s+above)\b", r"\1", tail)
+        terms, _ = _split_alternatives(tail)
+        if 2 <= len(terms) <= 10:
+            components = []
+            for term in terms:
+                identity_term = re.sub(r"(?i)^\.?net\s+\d+(?:\.\d+)*$", ".NET", term.strip())
+                components.append({
+                    "text": term,
+                    "atomic_focus": identity_term,
+                    "parent_text": text,
+                    "importance": requirement.get("importance"),
+                    "atomic_group_id": requirement.get("atomic_group_id"),
+                    "is_atomic": True,
+                })
+            return {**result, "components": components, "mode": "unresolved",
+                    "source": "native_scoped_terms_unresolved"}
     terms = requirement.get("structured_match_required_terms") or []
     mode = requirement.get("structured_match_group_mode")
     source = "native_structured_match"

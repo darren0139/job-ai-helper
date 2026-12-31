@@ -6,7 +6,7 @@ from pathlib import Path
 from analysis_stability.stable_evidence_scoring import MATCH_VALUES, requirement_is_score_eligible
 from tailoring.phase9f_v37_hard_floor import HARD, compare_evidence_floor
 
-VERSION = 'b228g-native-base-preservation-v1'
+VERSION = 'b228g-native-base-preservation-v2-b254e-content-quality'
 SCORE = 'deterministic_alignment_score'
 RECEIPT_KEY = 'b228_base_preservation'
 APPROVAL_CHECK = 'meaningful_improvement_or_original_base'
@@ -121,6 +121,15 @@ def verified_duplicate_reduction(base_docx, candidate_docx):
     return bool(before and before == after and new_counts < old_counts)
 
 
+def _content_quality_fingerprint(quality):
+    if not isinstance(quality, dict) or quality.get('status') == 'unavailable':
+        return ''
+    import json
+    from hashlib import sha256
+    payload = json.dumps(quality, sort_keys=True, ensure_ascii=False, separators=(',', ':'), default=str)
+    return sha256(payload.encode('utf-8')).hexdigest()
+
+
 def assess_normal_candidate(verification, generation, *, raw_jd, base_sha256, base_docx=None):
     """Check actual-document authority independently from the decision to adopt."""
     from tailoring.phase8_auto_verification import phase8_verification_is_current
@@ -148,9 +157,37 @@ def assess_normal_candidate(verification, generation, *, raw_jd, base_sha256, ba
 
         if sha256(base_docx).hexdigest() == base_sha256 and verified_duplicate_reduction(base_docx, fit['docx_path']):
             comparison.update(status='improved', reason='verified_exact_duplicate_project_bullet_removed')
-    eligible = floor['ready'] and (comparison['status'] == ('equivalent' if unchanged else 'improved'))
+    quality = verification.get('b254e_content_quality') or {}
+    quality_fingerprint = _content_quality_fingerprint(quality)
+    content_quality_improved = (
+        quality.get('status') == 'improved'
+        and quality.get('base_docx_sha256') == base_sha256
+        and quality.get('candidate_docx_sha256') == digest
+        and quality.get('exact_project_and_skill_readback') is True
+        and quality.get('regression') is False
+    )
+    content_quality_safe = (
+        quality.get('status') in {'improved', 'equivalent'}
+        and quality.get('base_docx_sha256') == base_sha256
+        and quality.get('candidate_docx_sha256') == digest
+        and quality.get('exact_project_and_skill_readback') is True
+        and quality.get('regression') is False
+    )
+    meaningful = unchanged and comparison['status'] == 'equivalent'
+    meaningful = meaningful or (content_quality_safe and comparison['status'] in {'equivalent', 'improved'})
+    eligible = floor['ready'] and meaningful
+    decision_reason = (
+        'verified_content_quality_improvement_at_equivalent_job_match'
+        if content_quality_improved and comparison['status'] == 'equivalent'
+        else comparison['reason']
+    )
     return {**comparison, 'approval_floor_ready': floor['ready'], 'approval_floor_reason': floor['reason'],
             'eligible': eligible, 'unchanged_base': unchanged,
+            'decision_reason': decision_reason,
+            'content_quality_improved': content_quality_improved,
+            'content_quality_safe': content_quality_safe or unchanged,
+            'content_quality_status': quality.get('status') or 'unavailable',
+            'content_quality_fingerprint': quality_fingerprint,
             'application_id': generation['application_id'], 'generation_id': gid, 'base_docx_sha256': base_sha256,
             'candidate_docx_sha256': digest, 'jd_sha256': binding['jd_sha256'],
             'canonical_requirement_fingerprint': verification['document_analysis']['final']['canonical_requirement_fingerprint'],
@@ -190,6 +227,9 @@ def recorded_approval_matches(verification, generation):
         'verification_fingerprint': verification.get('verification_fingerprint'),
         'verified_generation_snapshot_fingerprint': verification.get('verified_generation_snapshot_fingerprint'),
     }
+    quality = verification.get('b254e_content_quality') or {}
+    if quality.get('status') != 'unavailable':
+        expected['content_quality_fingerprint'] = _content_quality_fingerprint(quality)
     return (all(value and decision.get(key) == value for key, value in expected.items())
             and phase8_verification_is_current(verification, generation))
 

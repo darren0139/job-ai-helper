@@ -90,6 +90,24 @@ class TailoringGenerationControlTests(unittest.TestCase):
         self.assertFalse(state["lock_projects"])
         self.assertFalse(state["lock_skills"])
 
+    def test_legacy_approval_audits_fitted_docx_before_writing(self):
+        from docx import Document
+
+        path = Path(self.temp_dir.name) / "fitted.docx"
+        doc = Document()
+        doc.add_paragraph("Projects")
+        doc.add_paragraph("Archive")
+        doc.add_paragraph("Built an import index.", style="List Bullet")
+        doc.add_paragraph("Built an import index.", style="List Bullet")
+        doc.add_paragraph("Skills")
+        doc.save(path)
+        base.save_application_tailoring_generation(
+            application_id=2, generation_id="fitted", docx_path=path, fit_result={"fit_one_page": True},
+        )
+        with self.assertRaisesRegex(ValueError, "achievement uniqueness"):
+            control.approve_tailoring_generation(2, "fitted")
+        self.assertNotEqual(control.get_tailoring_generation(2, "fitted")["status"], "approved")
+
     def test_archived_generation_is_not_used_as_cache_hit(self):
         self.save_generation(14, "gen-a")
         control.record_generation_metadata(

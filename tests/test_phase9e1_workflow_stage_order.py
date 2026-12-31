@@ -16,7 +16,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 class Phase9E1WorkflowStageOrderTests(unittest.TestCase):
     def test_main_flow_is_generate_fit_verify_approve_lifecycle(self) -> None:
-        text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
+        from tests.workflow_source import workflow_source
+        text = workflow_source()
         flow = text[text.index('st.header("Tailor Résumé Content")'):]
 
         tailor = flow.index('st.header("Tailor Résumé Content")')

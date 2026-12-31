@@ -101,10 +101,16 @@ class SessionRevision(unittest.TestCase):
         b_doc=self.fixture.root/'b-final.docx';b_pdf=self.fixture.root/'b-final.pdf'
         fitted=execution.run_phase9f_normal_fit(application_id=self.app,generation_id=gb['generation_id'],
             fit_writer=lambda **kw:write_phase9f_document_verification_fit(self.bdocx,b_doc,b_pdf,**kw))
-        with self.assertRaisesRegex(ValueError,'verification|gate|floor'):
-            approve_tailoring_generation(self.app,gb['generation_id'])
+        automatic=fitted.get('phase8_verification') or {}
+        self.assertEqual(automatic.get('status'),'verified',automatic)
+        self.assertEqual(automatic.get('generation_id'),gb['generation_id'])
+        self.assertTrue(automatic.get('verification_id'))
+        from database.tailoring_verification_manager import get_latest_tailoring_verification
+        current_receipt=get_latest_tailoring_verification(self.app,gb['generation_id'])
+        self.assertEqual(current_receipt.get('generation_id'),gb['generation_id'])
         verified=execution.run_or_reuse_phase9f_normal_generation_phase8(application_id=self.app,generation_id=gb['generation_id'])
         self.assertTrue(verified['verification']['approval_ready'],verified['verification'])
+        self.assertEqual(verified['receipt_cache_status'],'hit')
         self.assertTrue(verify_current_phase9f_floor(self.app,gb['generation_id'],fitted['generation'])['ready'])
         b_doc.write_bytes(b_doc.read_bytes()+b' changed bytes')
         with self.assertRaises(ValueError):approve_tailoring_generation(self.app,gb['generation_id'])

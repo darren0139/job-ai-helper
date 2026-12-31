@@ -66,19 +66,18 @@ Strict QA evidence rules:
 - Game-development evidence may support gaming-industry knowledge, but QA must remain unsupported or be described only as transferable exposure when no explicit testing evidence exists.
 
 Category consistency rules:
-- Put SQL under Backend & Database, not Tools.
-- Put PostgreSQL, Supabase, databases, APIs, and access-control technologies under
-  Backend & Database.
-- Put Git, GitHub, Visual Studio, Android Studio, Docker, and development utilities
-  under Tools or Web & App as appropriate.
+- Put programming languages (Python, C++, C#, Java, JavaScript, TypeScript, Kotlin) under Programming.
+- Put frameworks and libraries (React, Jetpack Compose, Spring Boot, Streamlit, Unity Engine, FMOD, Python unittest) under Frameworks & Libraries.
+- Put databases, SQL/SQL Server, and data technologies (SQL, SQL Server, PostgreSQL, SQLite, Supabase, PostgREST, ChromaDB, RAG) under Databases & Data.
+- Put developer tools, CI/CD, containers, and platforms (Git, GitHub, GitHub Actions, Docker, Kubernetes, AWS, Android Studio, MinIO) under Tools & Platforms.
+- Put domain/architectural engineering skills (REST APIs, Microservices, Gameplay scripting, mobile app development) under Technical Skills.
 
-Recommended categories:
+Recommended categories (use only these exact names, in this order, omitting empty categories):
 - Programming
-- AI & Data
-- Backend & Database
-- Web & App
-- Game & Engine
-- Tools
+- Frameworks & Libraries
+- Databases & Data
+- Tools & Platforms
+- Technical Skills
 
 Output only valid JSON matching this schema:
 {

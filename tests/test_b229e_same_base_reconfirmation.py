@@ -2,6 +2,7 @@
 from copy import deepcopy
 from unittest import TestCase, skipUnless
 from unittest.mock import patch
+from contextlib import nullcontext
 
 from analysis_stability import stable_evidence_scoring as scorer
 from database import phase9f_tailoring_execution_manager as execution
@@ -15,6 +16,7 @@ from database.phase9f_application_confirmation_manager import (
 from database.tailoring_generation_control import approve_tailoring_generation, list_tailoring_generations
 from database.tailoring_verification_manager import get_latest_tailoring_verification
 from tailoring import phase9f_starting_source_ranking as ranking
+from tailoring import phase9e_blueprint_selection_ui as phase9e_ui
 from tailoring.phase9f_policy_transition_v312b215c import classify_transition, describe_requirement_changes
 from tailoring.phase9f_scoring_policy_registry_v312b2190 import B229C, NATIVE_POLICY_ACTIVE
 from tests.phase9f_d_test_support import build_scope
@@ -49,6 +51,65 @@ class RequirementChangesTests(TestCase):
         self.assertEqual(rows["Other new work"]["Change"], "Added")
 
 
+class StaleReuseUnchangedCallerTests(TestCase):
+    def test_stale_reuse_unchanged_without_execution_reaches_guarded_recovery(self):
+        exact_jd = {"raw_text": "unchanged exact JD", "canonical_requirements": [
+            _row("new-id", "Build responsive applications"),
+        ]}
+        decision = {
+            "phase9e_version": "phase9e-phase9f-d-exact-binding-v1",
+            "scope_activation_status": "active", "current_scope_status": "stale",
+            "decision_fingerprint": "stale-saved-decision",
+            "stale_reasons": ["The application's canonical JD scope changed."],
+            "current_jd_snapshot": {"raw_text": "unchanged exact JD", "canonical_requirements": [
+                _row("old-id", "Build responsive applications"),
+            ]},
+            "phase9f_d_execution": None,
+            "selection": {"recommended_tailoring": "reuse_unchanged"},
+        }
+        context = {"status": "stale", "can_generate": False, "decision": decision}
+
+        class FakeStreamlit:
+            session_state = {}
+
+            @staticmethod
+            def divider(): pass
+
+            @staticmethod
+            def header(*args, **kwargs): pass
+
+            @staticmethod
+            def caption(*args, **kwargs): pass
+
+            @staticmethod
+            def warning(*args, **kwargs): pass
+
+            @staticmethod
+            def expander(*args, **kwargs): return nullcontext()
+
+        fake_st = FakeStreamlit()
+        old_caller_would_render = (
+            context.get("status") == "stale"
+            and isinstance(decision, dict)
+            and phase9e_ui.phase9f_d_execution_state(decision) is not None
+        )
+        self.assertFalse(old_caller_would_render)
+        with (patch.object(phase9e_ui, "st", fake_st),
+              patch.object(phase9e_ui, "resolve_current_phase9e_generation_context", return_value=context),
+              patch.object(phase9e_ui, "phase9f_d_execution_state", return_value=None),
+              patch("tailoring.phase9f_policy_transition_v312b215c.render_transition_preview") as preview,
+              patch.object(phase9e_ui, "_show_decision"),
+              patch.object(phase9e_ui, "_render_decision_history"),
+              patch.object(phase9e_ui, "_render_application_result_history")):
+            result = phase9e_ui.render_phase9e_blueprint_selection(
+                application_id=160, baseline_report={},
+            )
+
+        self.assertIs(result, context)
+        preview.assert_called_once_with(fake_st, application_id=160, decision=decision)
+        self.assertFalse(result["can_generate"])
+
+
 @skipUnless(NATIVE_POLICY_ACTIVE, "requires the active native scoring policy")
 class SameBaseReconfirmationTests(TestCase):
     def setUp(self):
@@ -67,7 +128,9 @@ class SameBaseReconfirmationTests(TestCase):
                     projects_writer=lambda **kw: phase9f_projects_for_document_verification(kw["resume_profile"]),
                     skills_writer=lambda **kw: phase9f_skills_for_document_verification(kw["resume_profile"]),
                 )["generation"]
-                execution.run_phase9f_normal_fit(
+                # Construct the historical fitted state without the newer
+                # automatic Phase 8 wrapper. Reconfirmation must not verify it.
+                execution._run_phase9f_normal_fit(
                     application_id=app, generation_id=generation["generation_id"],
                     fit_writer=lambda **kw: write_phase9f_document_verification_fit(
                         state["blueprint"]["docx_path"], self.fixture.output_docx, self.fixture.output_pdf, **kw,

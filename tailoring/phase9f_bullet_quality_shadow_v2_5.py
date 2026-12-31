@@ -258,7 +258,7 @@ def render_shadow_bullet_quality_trial(st: Any, *, audit_project: dict[str, Any]
     with tab_pool:
         st.dataframe([{'Source': ' + '.join(r['sources']), 'Bullet text': r['text'], 'Words': r['words'],
                        'Inferred support IDs': ', '.join(r['support_ids']), 'Support proxy': r['signal_points']}
-                      for r in result['candidates']], use_container_width=True, hide_index=True,
+                      for r in result['candidates']], width="stretch", hide_index=True,
                      column_config={'Bullet text': st.column_config.TextColumn(width='large')})
     st.caption('**Decision:** advisory only. Do not call any slate “best possible” without held-out factual/quality labels and rendered one-page fit verification.')
     return True

@@ -144,7 +144,8 @@ class Phase9E1StateAwareWorkflowTests(unittest.TestCase):
         )
 
     def test_main_flow_places_legacy_result_before_optional_migration(self) -> None:
-        text = (REPO_ROOT / "app.py").read_text(encoding="utf-8")
+        from tests.workflow_source import workflow_source
+        text = workflow_source()
         flow_start = text.index(
             "        has_current_legacy_result = False"
         )

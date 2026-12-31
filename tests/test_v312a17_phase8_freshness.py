@@ -22,11 +22,19 @@ class Phase8PolicyFreshness(unittest.TestCase):
     def setUp(self):
         self.generation={'generation_id':'g1','status':'draft',
                          'fit_result': {'fit_one_page':True,'page_count':1}}
-        self.receipt={'phase8_version':PHASE8_VERIFICATION_VERSION,
+        self.receipt={'generation_id':'g1',
+                      'phase8_version':PHASE8_VERIFICATION_VERSION,
                       'approval_gate_version':PHASE8_PREAPPROVAL_GATE_VERSION,
                       'verified_generation_snapshot_fingerprint':'g1_hash',
                       'after_stable_analysis':{'scoring_version':BASE},
                       'job_match_ab': {'status':'comparable'}}
+
+    def test_missing_generation_binding_requires_fresh_verification(self):
+        receipt=deepcopy(self.receipt)
+        receipt.pop('generation_id')
+        self.assertFalse(phase8_verification_is_current(receipt,self.generation))
+        self.assertEqual(phase8_verification_refresh_reason(receipt,self.generation),
+                         'generation_binding_mismatch')
 
     @patch('tailoring.phase8_auto_verification.build_phase8_generation_snapshot_fingerprint',return_value='g1_hash')
     @patch('tailoring.phase8_auto_verification.inspect_job_match_ab_lifecycle',return_value={'state':'both_analyses_available_and_comparable'})

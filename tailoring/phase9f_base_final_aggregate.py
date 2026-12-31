@@ -2,7 +2,7 @@
 from collections import Counter
 from copy import deepcopy
 from hashlib import sha256
-from math import fsum
+from math import fsum, isfinite
 
 from tailoring.phase9f_independent_bullet_scores_v312b214b import (
     HARD, MAX_INSPECTION_POOL, MAX_INSPECTION_PROJECTS, VERSION as LINK_VERSION,
@@ -82,6 +82,98 @@ def _score_inputs(projects, identities, baseline, raw_jd, scoring_version, saved
         for rid, weight in local.items():
             weights[rid] = max(weights.get(rid, 0.0), weight)
     return catalog, weights, inputs
+
+
+def saved_rank_calculations(inputs, *, policy_status, validation_reason=''):
+    """Project the saved requirement decisions and reconcile their stored points.
+
+    The row values come from the saved project ranking. The formula replay uses
+    the same ranking policy constants as production and is marked separately
+    from the persisted ``coverage_points`` value.
+    """
+    from tailoring.stable_tailoring_ranking import (
+        _IMPORTANCE_POINTS, _MATCH_VALUES, PROJECT_RANKING_VERSION,
+        QUALIFICATION_PROJECT_RANKING_VERSION,
+    )
+
+    rows = {}
+    evidence_owners = {}
+    for project, (rank, _weights) in inputs.items():
+        for match in rank.get('requirement_matches') or []:
+            if not isinstance(match, dict):
+                continue
+            rid = clean(match.get('requirement_id'))
+            if not rid:
+                continue
+            for evidence_id in match.get('evidence_ids') or []:
+                if isinstance(evidence_id, str) and evidence_id:
+                    evidence_owners.setdefault((project, evidence_id), []).append(rid)
+
+    for project, (rank, _weights) in inputs.items():
+        by_id = {}
+        formula_compatible = rank.get('ranking_version') in {
+            LEGACY_RANKING_VERSION, PROJECT_RANKING_VERSION, QUALIFICATION_PROJECT_RANKING_VERSION,
+        }
+        qualification_first = rank.get('qualification_first', True) is not False
+        for match in rank.get('requirement_matches') or []:
+            if not isinstance(match, dict):
+                continue
+            rid = clean(match.get('requirement_id'))
+            if not rid:
+                continue
+            importance = clean(match.get('importance')).casefold()
+            label = clean(match.get('match_label')).casefold()
+            base = _IMPORTANCE_POINTS.get(importance) if formula_compatible else None
+            if formula_compatible and base is None and not qualification_first:
+                base = _IMPORTANCE_POINTS['required']
+            fraction = match.get('group_weight_fraction')
+            saved_points = match.get('coverage_points')
+            try:
+                fraction = float(fraction)
+                if not isfinite(fraction):
+                    fraction = None
+            except (TypeError, ValueError):
+                fraction = None
+            try:
+                saved_points = float(saved_points)
+                if not isfinite(saved_points):
+                    saved_points = None
+            except (TypeError, ValueError):
+                saved_points = None
+            multiplier = _MATCH_VALUES.get(label) if formula_compatible else None
+            replay = (round(base * fraction * multiplier, 4)
+                      if base is not None and fraction is not None and multiplier is not None else None)
+            evidence_ids = [value for value in match.get('evidence_ids') or [] if isinstance(value, str) and value]
+            overlaps = sorted({other for evidence_id in evidence_ids
+                               for other in evidence_owners.get((project, evidence_id), []) if other != rid})
+            by_id[rid] = {
+                'project': project,
+                'requirement_id': rid,
+                'requirement_text': clean(match.get('requirement_text') or match.get('text')),
+                'importance': clean(match.get('importance')),
+                'match_label': clean(match.get('match_label')),
+                'group_weight_fraction': fraction,
+                'saved_coverage_points': saved_points,
+                'policy_base_points': base,
+                'policy_match_multiplier': multiplier,
+                'policy_replay_points': replay,
+                'policy_replay_reconciles_saved': (
+                    None if replay is None or saved_points is None
+                    else abs(replay - saved_points) <= 0.0001
+                ),
+                'evidence_ids': evidence_ids,
+                'evidence_snippets': list(match.get('evidence_snippets') or []),
+                'source': clean(match.get('source')),
+                'mapping_similarity': match.get('mapping_similarity'),
+                'evidence_mapping_version': clean(match.get('evidence_mapping_version')),
+                'ranking_version': clean(rank.get('ranking_version')),
+                'overlapping_requirement_ids_on_same_evidence': overlaps,
+                'selection_reason': clean(rank.get('reason')),
+                'calculation_status': policy_status,
+                'policy_validation_reason': validation_reason,
+            }
+        rows[project] = by_id
+    return rows
 
 
 def _points(ids, weights):
@@ -185,11 +277,30 @@ def build_comparison(base, final, projects, baseline, raw_jd, scoring_version, *
         catalog, weights, inputs = {}, {}, {}
         reason = str(exc)
     rows = []
+    diagnostic_inputs = dict(inputs)
+    if not diagnostic_inputs:
+        ranks = projects.get('candidate_project_ranking') or []
+        if isinstance(ranks, list):
+            for identity in identities:
+                rank, _method = mutually_resolve_project(identity, identities, ranks)
+                if rank is not None:
+                    diagnostic_inputs[identity['project']] = (rank, {})
+    rank_calculations = saved_rank_calculations(
+        diagnostic_inputs,
+        policy_status='validated_current' if inputs else 'historical_or_unverified',
+        validation_reason=reason,
+    )
     for (original, current), identity in zip(pairs, identities):
         name = identity['project']
         row = {
             **identity, 'status': 'Retained' if original and current else 'Added' if current else 'Removed',
+            'saved_rank_calculations': rank_calculations.get(name, {}),
         }
+        rank_input = diagnostic_inputs.get(name)
+        row['saved_selection_reason'] = clean(rank_input[0].get('reason')) if rank_input else ''
+        removal_records = projects.get('projects_to_remove_or_deprioritize') or []
+        removal, _removal_method = mutually_resolve_project(identity, identities, removal_records)
+        row['saved_project_decision_reason'] = clean(removal.get('reason')) if removal else ''
         if base is None or final is None:
             row['status'] = 'Comparison unavailable'
         links, issue = {}, reason
@@ -205,5 +316,6 @@ def build_comparison(base, final, projects, baseline, raw_jd, scoring_version, *
         row['final'] = _side(current, original, 'final', links, weights, final_error or issue,
                              missing=final is None, other_missing=base is None)
         rows.append(row)
-    return {'projects': rows, 'catalog': deepcopy(catalog), 'weights': weights, 'metric_version': LINK_VERSION}
+    return {'projects': rows, 'catalog': deepcopy(catalog), 'weights': weights,
+            'metric_version': LINK_VERSION, 'ranking_calculation_source': 'saved_rank_rows_and_shared_policy'}
 

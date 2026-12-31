@@ -22,6 +22,7 @@ from tailoring.final_scoring_seed import (
     build_final_scoring_seed,
     fingerprint_final_scoring_seed,
 )
+from tailoring.final_uniqueness_b249d import VERSION as PROJECT_UNIQUENESS_VERSION
 from tailoring.phase8_claim_lineage import (
     audit_claim_lineage_v2,
 )
@@ -601,6 +602,8 @@ def _verification_fingerprint(
     baseline_report: dict[str, Any],
     generation_state: dict[str, Any],
     raw_jd_text: str,
+    *,
+    audited_docx_sha256: str | None = None,
 ) -> str:
     effective = get_effective_generation_sections(generation_state)
     baseline_requirements = (
@@ -613,6 +616,7 @@ def _verification_fingerprint(
     )
     payload = {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
+        "semantic_uniqueness_policy": PROJECT_UNIQUENESS_VERSION,
         "baseline_resolution_version": (
             PHASE8_BASELINE_RESOLUTION_VERSION
         ),
@@ -633,7 +637,9 @@ def _verification_fingerprint(
     if (baseline_report.get('meta') or {}).get('document_analysis'):
         path = Path(str((generation_state.get('fit_result') or {}).get('docx_path') or ''))
         payload['document_analysis'] = baseline_report['meta']['document_analysis']
-        payload['final_document_sha256'] = hashlib.sha256(path.read_bytes()).hexdigest()
+        payload['final_document_sha256'] = audited_docx_sha256 or hashlib.sha256(path.read_bytes()).hexdigest()
+    elif audited_docx_sha256:
+        payload['final_document_sha256'] = audited_docx_sha256
     encoded = json.dumps(
         payload,
         sort_keys=True,
@@ -716,6 +722,25 @@ def refresh_phase8_readiness(
         from tailoring.b228_base_preservation import APPROVAL_CHECK, recorded_approval_matches
 
         approval_reasons[APPROVAL_CHECK] = recorded_approval_matches(result, generation_state)
+    from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+    document_fit = fitted_document(generation_state)
+    if result.get("document_analysis") or document_fit.get("docx_path"):
+        authority = result.get("document_analysis") or {}
+        audit = audit_fit({**document_fit, "docx_sha256": authority.get("final_document_sha256")
+                           or fit_result.get("docx_sha256")})
+        refreshed["b249d_uniqueness"] = audit
+        approval_reasons["no_confirmed_duplicate_achievements"] = audit["status"] == "checked"
+        from tailoring.technology_display import audit_docx_display, enforce_display_uniqueness
+
+        if enforce_display_uniqueness(fit_result):
+            display = audit_docx_display(document_fit["docx_path"], fit_result,
+                                         expected_sha256=audit["document_sha256"]) if audit.get("document_sha256") else None
+            refreshed["technology_display_audit"] = display
+            approval_reasons["no_duplicate_canonical_skills"] = bool(display is not None and not display["duplicates"])
+        if audit["status"] != "checked" and refreshed.get("verdict") in {"improved", "maintained"}:
+            refreshed["verdict"] = "review_required"
+            refreshed["verdict_message"] = "Project uniqueness audit failed or requires review before approval."
     approval_ready = all(
         bool(value) for value in approval_reasons.values()
     )
@@ -738,12 +763,16 @@ def refresh_phase8_readiness(
 
 
 def document_artifact_is_current(result, generation_state):
-    authority = result.get('document_analysis')
-    if not authority:
-        return True  # Historical profile-based receipts retain their contract.
+    from tailoring.final_uniqueness_b249d import fitted_document
+
+    authority = result.get('document_analysis') or {}
+    audit = result.get('b249d_uniqueness') or {}
+    digest = authority.get('final_document_sha256') or audit.get('document_sha256')
+    if not digest and not authority:
+        return True  # Receipt policy freshness is checked separately.
     try:
-        path = Path(str((generation_state.get('fit_result') or {}).get('docx_path') or ''))
-        return hashlib.sha256(path.read_bytes()).hexdigest() == authority['final_document_sha256']
+        path = Path(str(fitted_document(generation_state).get('docx_path') or ''))
+        return hashlib.sha256(path.read_bytes()).hexdigest() == digest
     except (OSError, KeyError, TypeError):
         return False
 
@@ -753,6 +782,9 @@ def build_phase8_verification(
     baseline_report: dict[str, Any],
     generation_state: dict[str, Any],
     raw_jd_text: str,
+    candidate_keyword_cache=None,
+    selected_base_sha=None,
+    control=None,
 ) -> dict[str, Any]:
     """Verify one fitted generation without making any model/API call."""
     stored_before = baseline_report.get("stable_analysis")
@@ -771,6 +803,8 @@ def build_phase8_verification(
     document_mode = bool((baseline_report.get('meta') or {}).get('document_analysis'))
     document_authority = None
     selected_base = None
+    exact_reference_context = None
+    document_parity = None
     if document_mode:
         from tailoring.document_grounded_analysis import validate_document_report, selected_base_analysis
         selected_base = selected_base_analysis(baseline_report)
@@ -831,8 +865,25 @@ def build_phase8_verification(
             raise ValueError('Fitted DOCX is missing or unreadable') from exc
         if readback_digest != final_digest:
             raise ValueError('Fitted DOCX changed during document readback')
+        from tailoring.stable_document_parity_b237a import (
+            VERSION as PARITY_VERSION, exact_reference, parity_profile, parity,
+        )
+        exact_reference_context = exact_reference(
+            final_resume_text, canonical_jd_text, baseline_report, initial_report, validate_document_report)
+        scoring_report = exact_reference_context[1] if exact_reference_context else baseline_report
+        scoring_kwargs = {}
+        if exact_reference_context:
+            scoring_kwargs["canonical_requirements"] = scoring_report["stable_analysis"]["canonical_requirements"]
+        if candidate_keyword_cache is not None and selected_base_sha:
+            def match_candidate(compute, inputs):
+                return candidate_keyword_cache.match(
+                    compute, inputs, base_sha=selected_base_sha, docx_sha=final_digest,
+                    jd_text=canonical_jd_text, control=control)
+
+            scoring_kwargs["keyword_matcher"] = match_candidate
         final_document = analyze_actual_resume_against_jd(resume_text=final_resume_text,
-            jd_text=canonical_jd_text, jd_profile=baseline_report.get('jd_profile') or {}, resume_profile=final_profile)
+            jd_text=canonical_jd_text, jd_profile=scoring_report.get('jd_profile') or {},
+            resume_profile=parity_profile(exact_reference_context, final_profile), **scoring_kwargs)
         preferred = ((baseline_report.get('meta') or {}).get('jd_user_inputs') or {}).get('preferred_requirement_overrides') or []
         final_document = apply_application_session_jd_user_inputs(final_document, raw_jd_text=canonical_jd_text,
             raw_resume_text=final_resume_text, preferred_requirements=preferred)
@@ -840,6 +891,10 @@ def build_phase8_verification(
         final_document.setdefault('meta', {})['document_analysis'] = final_document.pop('document_analysis')
         seal_document_report(final_document)
         after = final_document['stable_analysis']
+        if exact_reference_context:
+            document_parity = {"version": PARITY_VERSION, "reference": exact_reference_context[0],
+                "source_document_analysis_fingerprint": exact_reference_context[2]["fingerprint"],
+                "raw_native": parity(scoring_report["stable_analysis"], after)}
         document_authority = {'initial': authority, 'final': final_document['meta']['document_analysis'],
             'final_document_sha256': final_digest}
     raw_comparison = compare_stable_analyses(before, after)
@@ -873,6 +928,11 @@ def build_phase8_verification(
         final_document['stable_analysis'] = after
         seal_document_report(final_document)
         document_authority['final'] = final_document['meta']['document_analysis']
+    if document_parity is not None:
+        document_parity["final_native"] = parity(exact_reference_context[1]["stable_analysis"], after)
+    parity_ok = document_parity is None or (
+        document_parity["raw_native"]["status"] == "matched"
+        and document_parity["final_native"]["status"] == "matched")
     final_scoring_seed = build_final_scoring_seed(after)
     final_scoring_seed_fingerprint = (
         fingerprint_final_scoring_seed(final_scoring_seed)
@@ -925,9 +985,14 @@ def build_phase8_verification(
     comparison_valid = bool(
         comparison.get("canonical_requirement_ids_stable")
         and job_match_ab.get("comparable") is True
+        and parity_ok
     )
 
-    if not comparison.get("canonical_requirement_ids_stable"):
+    if not parity_ok:
+        verdict = "invalid_identical_document_parity"
+        verdict_message = ("Identical document text produced conflicting native outcomes. "
+                           "Review B2.37a parity diagnostics; approval is blocked.")
+    elif not comparison.get("canonical_requirement_ids_stable"):
         verdict = "invalid_canonical_mismatch"
         verdict_message = (
             "Verification stopped: the before and after analyses produced "
@@ -974,6 +1039,25 @@ def build_phase8_verification(
         "no_claim_review_risks": claim_risks == 0,
         "score_not_lower": score_delta >= 0,
     }
+    uniqueness = None
+    technology_display = None
+    from tailoring.final_uniqueness_b249d import audit_fit, fitted_document
+
+    document_fit = fitted_document(generation_state)
+    if document_mode or document_fit.get("docx_path"):
+        uniqueness = audit_fit({**document_fit, "docx_sha256": final_digest if document_mode
+                                else fit_result.get("docx_sha256")})
+        if uniqueness.get("document_sha256"):
+            from tailoring.technology_display import audit_docx_display, enforce_display_uniqueness
+
+            technology_display = audit_docx_display(document_fit["docx_path"], fit_result,
+                                                     expected_sha256=uniqueness["document_sha256"])
+            if enforce_display_uniqueness(fit_result):
+                approval_readiness_reasons["no_duplicate_canonical_skills"] = not technology_display["duplicates"]
+        approval_readiness_reasons["no_confirmed_duplicate_achievements"] = uniqueness["status"] == "checked"
+        if uniqueness["status"] != "checked" and verdict in {"improved", "maintained"}:
+            verdict = "review_required"
+            verdict_message = "Project uniqueness audit failed or requires review before approval."
     approval_ready = all(
         bool(value) for value in approval_readiness_reasons.values()
     )
@@ -982,6 +1066,9 @@ def build_phase8_verification(
     return {
         "phase8_version": PHASE8_VERIFICATION_VERSION,
         "document_analysis": document_authority,
+        "b249d_uniqueness": uniqueness,
+        "technology_display_audit": technology_display,
+        "b237a_document_parity": document_parity,
         "selected_base_analysis": selected_base,
         "selected_base_job_match_ab": selected_base_job_match_ab,
         "verification_mode": "zero_cost_deterministic",
@@ -989,6 +1076,7 @@ def build_phase8_verification(
             baseline_report,
             generation_state,
             canonical_jd_text,
+            audited_docx_sha256=final_digest if document_mode else (uniqueness or {}).get("document_sha256"),
         ),
         "verified_generation_snapshot_fingerprint": (
             generation_snapshot_fingerprint

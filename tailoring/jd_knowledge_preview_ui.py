@@ -47,14 +47,17 @@ def render_application_jd_knowledge(st, application_id):
         else:
             st.caption("Ordinary resolver results. This posting has no historical review binding.")
         items = result["requirements"]
+        st.caption("Named technologies show recognized terms; an unresolved compound requirement remains unresolved as a whole.")
         st.dataframe([{
             "Requirement": item["text"], "Importance": item["importance"],
             "Classification": (item["basis"] or item["type"] or "Unclassified").replace("_", " ").title(),
+            "Scoring": "Eligible" if item.get("score_eligible") is True else "Not scored" if item.get("score_eligible") is False else "Unavailable",
             "Knowledge": item["status"].replace("_", " ").title(),
             "Whole requirement": UNDERSTANDING[item["understanding"]],
             "Capabilities": ", ".join(item["capabilities"]),
             "Technologies": ", ".join(item["technologies"]),
-        } for item in items], hide_index=True, width="stretch")
+            "Technology scope": (item.get("technology_scope_status") or "No scoped technology terms").replace("_", " ").title(),
+        } for item in items], hide_index=True, width="stretch", alt="Pinned JD requirement knowledge and technology scope")
         if result["reviews"]:
             with st.expander("Source reviews and exclusions"):
                 st.dataframe([{

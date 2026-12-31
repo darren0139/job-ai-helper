@@ -710,7 +710,7 @@ def render_automatic_bestof(st:Any, *, application_id:int, generation_id:str,
             history=[]
         if history:
             st.caption('Historical comparison records for this fitted DOCX (not current approval or score authority).')
-            st.dataframe(history,hide_index=True,use_container_width=True)
+            st.dataframe(history,hide_index=True,width="stretch")
         _render_source_comparison(st, application_id=application_id, context=context,
                                   run_mode=run_mode, result=result, audit=audit, projects=projects,
                                   independent_scores=independent_scores)

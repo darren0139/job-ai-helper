@@ -1099,6 +1099,9 @@ def build_deterministic_bullet_allocation(
         raise ValueError("Cannot allocate bullets from different qualification scopes")
     allocation_version = "phase6b2-bullet-allocation-qualification-v2" if any(scopes) else BULLET_ALLOCATION_VERSION
     mode = normalise_bullet_allocation_mode(allocation_mode)
+    from tailoring.same_work_admission_b249a import VERSION as achievement_policy, group_records
+
+    allocation_version += "+" + achievement_policy
     maximum = max(
         1,
         int(max_bullets_per_project),
@@ -1115,6 +1118,9 @@ def build_deterministic_bullet_allocation(
             ranking_row,
         ) in enumerate(selected_pairs)
     ]
+
+    for state in states:
+        group_records(state)
 
     if mode == BULLET_ALLOCATION_MODE_ALL_CANONICAL:
         # Explicit all-canonical mode ignores the pre-fit bullet limit for
@@ -1337,7 +1343,8 @@ def build_deterministic_bullet_allocation(
                 ],
                 "canonical_bullet_count": len(
                     state["records"]
-                ),
+                ) + len(state.get("same_work_groups_b249a", [])),
+                "same_work_groups_b249a": state.get("same_work_groups_b249a", []),
                 "max_bullets_per_project": maximum,
                 "bullet_limit_applied": (
                     mode != BULLET_ALLOCATION_MODE_ALL_CANONICAL

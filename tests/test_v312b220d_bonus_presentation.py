@@ -90,8 +90,9 @@ class NativeBonusPresentationTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         source = (root / 'tailoring/phase8_verification_ui.py').read_text(encoding='utf-8')
         self.assertEqual(source.count('bonus = phase8_native_bonus('), 1)
-        self.assertIn('if current:\n            from tailoring.phase9f_native_bonus_v312b220', source)
-        self.assertIn('_render_result(refreshed_latest, native_bonus=bonus)', source)
+        self.assertIn('if current:\n        # Approval rechecks', source)
+        self.assertIn('timed_ui_call("phase8_results_render", _render_result, latest, native_bonus=bonus', source)
+        self.assertEqual(source.count('render_native_bonus(st, bonus,'), 1)
         self.assertIn('show_summary=False', source)
         self.assertLess(source.index('render_native_bonus_summary(st, native_bonus'),
                         source.index('render_phase8_rows(st, _snapshot_rows(final))'))

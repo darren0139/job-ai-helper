@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Any
 
 
-PHASE6C1_OPTIMIZATION_VERSION = "phase6c1-exact-safe-render-v2-format-metadata"
+PHASE6C1_OPTIMIZATION_VERSION = "phase6c1-exact-safe-render-v3-explicit-project-spacing"
 
 
 def _clean_text(value: Any) -> str:

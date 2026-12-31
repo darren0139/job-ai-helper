@@ -31,7 +31,7 @@ def queue_accepted_restore(session, application_id, accepted):
     session[f'b216c2_pending_{application_id}'] = accepted['acceptance_fingerprint']
 
 
-def accepted_draft(application_id, workspace, session, *, receipt_loader, current_gate):
+def accepted_draft(application_id, workspace, session, *, receipt_loader, current_gate, generation_loader=None):
     """Select only the exact receipt reviewed at acceptance. No silent draft switching."""
     decision = workspace.get('phase9e_binding') or {}
     acceptance = decision.get('scoring_policy_transition') or {}
@@ -51,6 +51,10 @@ def accepted_draft(application_id, workspace, session, *, receipt_loader, curren
     if len(matches) != 1 or not current_owned_draft(application_id, workspace, matches[0]):
         return None, 'Accepted draft no longer belongs to the active binding.'
     generation = matches[0]
+    if generation.get("_display_summary"):
+        generation = generation_loader(application_id, gid) if generation_loader is not None else None
+        if not current_owned_draft(application_id, workspace, generation):
+            return None, 'Accepted draft no longer belongs to the active binding.'
     if (generation.get('fit_result') or {}).get('fit_one_page') is not True:
         return None, 'Accepted fitted draft is unavailable.'
     receipt = receipt_loader(application_id, gid) or {}
@@ -74,11 +78,13 @@ def restore_accepted_workspace(st, application_id, workspace):
         return workspace
     session = st.session_state
     try:
+        from database.tailoring_generation_control import get_tailoring_generation
         from database.tailoring_verification_manager import get_latest_tailoring_verification
         from tailoring.phase8_auto_verification import phase8_verification_is_current
         from tailoring.generation_controls_ui import restore_generation_to_session
         generation, reason = accepted_draft(application_id, workspace, session,
-            receipt_loader=get_latest_tailoring_verification, current_gate=phase8_verification_is_current)
+            receipt_loader=get_latest_tailoring_verification, current_gate=phase8_verification_is_current,
+            generation_loader=get_tailoring_generation)
         if generation is not None:
             restore_generation_to_session(application_id, generation)
             workspace = {**workspace, 'loaded_generation':generation, 'loaded_mode':'working_draft'}

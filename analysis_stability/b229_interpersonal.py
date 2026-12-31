@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-VERSION = "v312b229d-interpersonal-evidence-v1"
+VERSION = "v312b229d-interpersonal-evidence-v2"
 
 # The receiver or collaborator must be human. A network topic in the same
 # sentence remains legitimate when the action explicitly involves people.
@@ -91,6 +91,14 @@ _LEAD_REQUEST = re.compile(
     r"\b(?:leadership (?:skills?|experience|ability)|(?:team|people) leadership|"
     r"lead(?:ing)?\s+(?:[\w-]+\s+){0,3}(?:teams?|engineers?|staff)|mentoring skills)\b", re.I,
 )
+_INNOVATION_REQUEST = re.compile(r"\b(?:innovative|innovation|creative|creativity|novelty)\b", re.I)
+_INITIATIVE_REQUEST = re.compile(r"\b(?:proactive|initiative|self[- ]starter|self[- ]motivated)\b", re.I)
+_INNOVATION_EVIDENCE = re.compile(
+    r"\b(?:innovated|innovating|invented|novel|original approach|new approach|created a new)\b", re.I,
+)
+_INITIATIVE_EVIDENCE = re.compile(
+    r"\b(?:proactiv\w*|took the initiative|took initiative|initiated|anticipated|self[- ]starter)\b", re.I,
+)
 
 
 def requirement_facets(row):
@@ -140,6 +148,10 @@ def requirement_facets(row):
         facets.append("leadership")
     if _OWN_REQUEST.search(text):
         facets.append("ownership")
+    if _INNOVATION_REQUEST.search(text):
+        facets.append("innovation")
+    if _INITIATIVE_REQUEST.search(text):
+        facets.append("initiative")
     return tuple(facets)
 
 
@@ -197,6 +209,10 @@ def evaluate(facets, text, *, experience):
             matches.add("leadership")
         if _OWN.search(clause):
             matches.add("ownership")
+        if _INNOVATION_EVIDENCE.search(clause):
+            matches.add("innovation")
+        if _INITIATIVE_EVIDENCE.search(clause):
+            matches.add("initiative")
         if requested <= matches:
             return "direct", "demonstrated_requested_interpersonal_action"
         if requested & matches:

@@ -113,6 +113,30 @@ class EvidenceAwareFitterIntegrationTests(unittest.TestCase):
         )
         self.assertEqual(project["protected_bullet_indexes"], [1])
 
+    def test_restoration_rejects_collectively_covered_summary(self):
+        projects = _tailored_projects()
+        project = projects["recommended_projects"][0]
+        witnesses = [
+            "Created an automated regression testing suite for the project.",
+            "Integrated GitHub Actions CI to validate the project changes.",
+        ]
+        project["draft_bullets"] = witnesses.copy()
+        sync_project_bullet_metadata(project)
+        change = {
+            "change_type": "remove_bullet",
+            "project": project["title"],
+            "removed_bullet": "Built GitHub Actions regression testing and validation for the project.",
+            "removed_bullet_index": 0,
+        }
+        restored, ok, _ = _restore_fitting_change(projects, change)
+        self.assertFalse(ok)
+        self.assertEqual(restored["recommended_projects"][0]["draft_bullets"], witnesses)
+
+        project["draft_bullets"] = witnesses[:1]
+        sync_project_bullet_metadata(project)
+        _, ok, _ = _restore_fitting_change(projects, change)
+        self.assertTrue(ok)
+
 
 if __name__ == "__main__":
     unittest.main()

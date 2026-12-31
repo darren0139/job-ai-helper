@@ -48,6 +48,21 @@ class ApplicationTrackingManagerTests(unittest.TestCase):
         self.assertEqual(rows[0]["company"], "Example Co")
         self.assertEqual(rows[0]["application_id"], 1)
 
+    def test_unchanged_navigation_preserves_workspace_revision(self):
+        manager.init_application_tracking_schema()
+        observer = sqlite3.connect(manager.DB_PATH)
+        try:
+            revision = lambda: observer.execute("PRAGMA data_version").fetchone()[0]
+            original = revision()
+            manager.list_application_tracking_rows()
+            self.assertEqual(revision(), original)
+            observer.execute("UPDATE applications SET job_title='New role' WHERE id=1")
+            observer.commit()
+            self.assertEqual(manager.list_application_tracking_rows()[0]["job_title"], "New role")
+            self.assertNotEqual(revision(), original)
+        finally:
+            observer.close()
+
     def test_manual_job_does_not_create_application_session(self):
         tracked_job_id = manager.add_manual_tracked_job(
             company="Manual Co",

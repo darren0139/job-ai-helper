@@ -418,17 +418,28 @@ def _render_portfolio(st, explorer, key):
             st.markdown('**Omitted from this slate**')
             for name in excluded:
                 st.text(name)
-        fields = {'Proxy utility': 'proxy_utility', 'Coverage units': 'coverage_units', 'Depth units': 'depth_units',
+        fields = {'Weighted portfolio estimate': 'proxy_utility', 'Coverage units': 'coverage_units', 'Depth units': 'depth_units',
                   'Required/Core covered': 'hard_required_core_covered', 'Required/Core lost': 'hard_required_core_lost',
                   'One-bullet projects': 'one_bullet_projects', 'Verified requirements': 'verified_requirement_count',
                   'Uncertain evidence': 'uncertain_evidence'}
         metrics = {label: slate[field] for label, field in fields.items() if slate.get(field) is not None}
         if metrics:
             st.dataframe([metrics], hide_index=True)
-        if (portfolio.get('version') in ('portfolio-quality-selection-v311-preview-1',
-                                         'portfolio-quality-selection-v311-preview-2', 'portfolio-quality-selection-v311-qualification-v2')
-                and type(slate.get('selected_count')) is int):
-            st.caption(f"Project space penalty · {slate['selected_count']} projects × 7 = {slate['selected_count'] * 7} proxy points.")
+        score = slate.get('score_breakdown') or {}
+        factors = score.get('factor_scores') or {}
+        if factors:
+            st.markdown('**Explainable marginal selection factors**')
+            st.dataframe([{
+                'JD relevance': factors.get('jd_relevance'),
+                'Complementary evidence': factors.get('complementary_evidence'),
+                'Technical depth / evidence': factors.get('technical_depth_evidence_strength'),
+                'Recency': factors.get('recency'),
+                'Space efficiency': factors.get('space_efficiency'),
+                'Available weight': score.get('applied_weight_total'),
+            }], hide_index=True)
+            st.caption('Weights are provisional selection utility. The scores do not change Job Match, Core, or evidence scores.')
+            for reason in slate.get('selection_reasons') or []:
+                st.caption('• ' + str(reason))
 
 
 def _bullet_reason(row):

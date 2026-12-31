@@ -1,0 +1,692 @@
+{
+  "schema_version": "b2550-regression-registry-v1",
+  "registry_head": "f41cfcae9bdbf77972b7cc7936e7c0dce39ea6a1",
+  "branch": "feat/resume-optimizer-cache",
+  "entries": [
+    {
+      "protection_id": "REG-R3D-001",
+      "defect_ids": [
+        "B2.54e-R3d",
+        "B3-LOCAL-REFINEMENT-REDUCTION-LINEAGE"
+      ],
+      "description": "R3d bounded quality-aware reduction search preserves quality-aware alternatives during coarse/exact fitting reduction without unbounded search expansion.",
+      "source_paths": [
+        "resume_builder/docx_projects_skills_replacer.py",
+        "resume_builder/fitting_provenance.py",
+        "tailoring/phase9f_base_final_aggregate_ui.py",
+        "tailoring/phase9f_final_evidence_comparison_v2_4.py"
+      ],
+      "test_paths": [
+        "tests/test_phase6c_bounded_fitting.py",
+        "tests/test_b254e_r3_quality_reduction.py",
+        "tests/test_b227a1_base_final_aggregate_cards.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "The a0342c9 CI frozen-source smoke failure is superseded by f41cfca (Stabilize frozen Phase 8 source reuse), which reuses compatible authenticated starting context in memory and updates the smoke test to verify parsed bytes against the authenticated source hash; CI on f41cfca is not yet recorded here.",
+        "Bounded search coverage in focused tests does not constitute native fitting campaign acceptance."
+      ]
+    },
+    {
+      "protection_id": "REG-BASE-PHASE8-002",
+      "defect_ids": [
+        "B2.54e-R3d",
+        "PHASE8-LIFECYCLE",
+        "B3-AUTOMATIC-QUALITY-RECEIPT"
+      ],
+      "description": "Frozen selected Base lifecycle remains readable through verification completion and automatic Phase 8 verification reuses only current, authenticated artifacts.",
+      "source_paths": [
+        "database/phase9f_tailoring_execution_manager.py",
+        "tailoring/phase9f_tailoring_execution.py",
+        "tailoring/phase8_auto_verification.py",
+        "tailoring/phase8_verification.py",
+        "tailoring/b228_base_preservation.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_frozen_source_smoke.py",
+        "tests/test_phase9f_tailoring_execution.py",
+        "tests/test_phase8_auto_verification.py",
+        "tests/test_b228g_base_preservation.py"
+      ],
+      "depends_on": [
+        "REG-UNIQUENESS-003",
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "f41cfca implements compatible in-memory reuse of the authenticated starting document context between normal fitting and automatic Phase 8; the frozen-source smoke test now checks parsed bytes against the authenticated source hash. CI on f41cfca and manual native/browser acceptance remain pending.",
+        "The Phase 9E stale Reuse Unchanged recovery routing defect reported by Codex is distinct from this frozen-source correction; its implemented correction is uncommitted in the worktree, while committed caller-level regression coverage and manual acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-UNIQUENESS-003",
+      "defect_ids": [
+        "B2.49d",
+        "FINAL-READBACK"
+      ],
+      "description": "Exact final document uniqueness verification and readback fail closed when readback is incomplete or unauthenticated.",
+      "source_paths": [
+        "tailoring/final_uniqueness_b249d.py",
+        "tailoring/phase9f_prefit_dedupe_v39.py",
+        "tailoring/phase9f_v364_document_reverify.py",
+        "database/phase9f_tailoring_execution_manager.py"
+      ],
+      "test_paths": [
+        "tests/test_resume_quality_inspector_b254e.py",
+        "tests/test_b250c6_achievement_regressions.py",
+        "tests/test_phase9f_prefit_dedupe_v39.py",
+        "tests/test_document_grounded_analysis.py",
+        "tests/test_evidence_relationships_b252c2.py",
+        "tests/test_phase9f_tailoring_execution.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005"
+      ],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Unit and inspector tests exercise readback helpers and receipts but do not replace native document acceptance runs."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-ADMISSION-004",
+      "defect_ids": [
+        "B2.28a",
+        "B2.49a",
+        "SKILLS-ADMISSION",
+        "B3.5c-2",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
+      ],
+      "description": "Authenticated retained-project Skills admission and restoration retain only evidence-supported declared skills and preserve consistent skill/project support.",
+      "source_paths": [
+        "tailoring/adaptive_skill_selection_v2.py",
+        "tailoring/skill_project_support.py",
+        "tailoring/skills_section_tailor.py",
+        "tailoring/b228h_evidence_pool.py",
+        "resume_builder/adaptive_skill_restoration.py",
+        "tailoring/technology_first_skill_admission.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228h_candidate_search.py"
+      ],
+      "test_paths": [
+        "tests/test_b228a_adaptive_skills_retention.py",
+        "tests/test_b254d_skill_generation_categories.py",
+        "tests/test_adaptive_skills_v2.py",
+        "tests/test_b35c2_joint_skill_admission.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005",
+        "REG-SKILLS-CLASSIFICATION-009"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Deterministic fixture tests do not exercise paid writer output or native layout geometry.",
+        "B3.5c-2 (398d84e): 91 focused/adjacent tests reported passing; native App 27 acceptance and all-path coverage remain unverified.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-SNAPSHOT-005",
+      "defect_ids": [
+        "B2.54e-R3c",
+        "FITTING-IDENTITY"
+      ],
+      "description": "Fitting input snapshot and quality-context identity bind the selected base, frozen inputs, policy versions, and resume profile so incompatible reuse is rejected.",
+      "source_paths": [
+        "resume_builder/fitting_provenance.py",
+        "resume_builder/docx_projects_skills_replacer.py",
+        "database/phase9f_tailoring_execution_manager.py",
+        "resume_builder/immutable_snapshot_docx.py"
+      ],
+      "test_paths": [
+        "tests/test_fitting_input_snapshot.py",
+        "tests/test_phase6c_bounded_fitting.py",
+        "tests/test_phase9f_tailoring_execution.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L1",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "R3d fitting identity and snapshot changes are committed at a0342c9; the uncommitted worktree changes at review HEAD f41cfca are Phase 9E/9F recovery routing UI/test and validation-document edits, not fitting identity changes.",
+        "Identity tests do not prove absence of stale cache reuse across every production artifact type."
+      ]
+    },
+    {
+      "protection_id": "REG-APP-LIFECYCLE-MIGRATION-006",
+      "provisional": true,
+      "defect_ids": [
+        "B2.54f",
+        "B2.54f-CANONICAL-SCOPE-POLICY-MIGRATION",
+        "B2.29e-STALE-REUSE-RECOVERY-ROUTING",
+        "B2.55.0h-2a",
+        "B2.55.0h-2b",
+        "B2.55.0h-3",
+        "B2.55.0h-3b"
+      ],
+      "description": "Provisional application lifecycle and policy migration protection: historical applications with unchanged raw JD text but changed canonical requirement scope remain recoverable through source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility.",
+      "source_paths": [
+        "tailoring/phase9f_scoring_policy_registry_v312b2190.py",
+        "tailoring/phase9f_policy_transition_v312b215c.py",
+        "tailoring/phase9f_application_confirmation.py",
+        "database/phase9f_application_confirmation_manager.py",
+        "database/source_synchronization_b251.py",
+        "tailoring/phase9e_blueprint_selection_ui.py",
+        "database/phase9f_tailoring_execution_manager.py",
+        "tailoring/phase9f_jd_intake.py",
+        "analysis_stability/jd_section_inference.py",
+        "tailoring/phase9f_starting_source_ranking.py",
+        "app.py",
+        "tailoring/evidence_redundancy_audit_ui_b239a.py",
+        "tailoring/phase9f_final_evidence_comparison_v2_4.py",
+        "diagnostics/inspectors/application_lifecycle_inspector.py",
+        "diagnostics/inspectors/live_lifecycle_b2550h2a.py",
+        "database/phase9f_session_revision.py",
+        "tailoring/phase9f_generation_recovery.py",
+        "tailoring/phase9f_generation_recovery_ui.py",
+        "tailoring/evidence_redundancy_audit_b239a.py",
+        "tools/b2550h_browser_acceptance.py",
+        "tools/b2550h_browser_result.py"
+      ],
+      "test_paths": [
+        "tests/test_b229e_same_base_reconfirmation.py",
+        "tests/test_v312b215c_policy_transition.py",
+        "tests/test_b2550h_lifecycle_preflight.py",
+        "tests/test_b2550h2a_live_lifecycle.py",
+        "tests/test_b2550h_generation_recovery.py",
+        "tests/test_b2550h_workspace_integrity.py",
+        "tests/test_b21d_integrated_lifecycle_regression.py",
+        "tests/test_evidence_redundancy_audit_b239a.py",
+        "tests/test_b2550h_browser_result.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005",
+        "REG-BASE-PHASE8-002"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "under_investigation",
+      "coverage_status": "incomplete",
+      "acceptance_status": "not_accepted",
+      "known_limitations": [
+        "Provisional registration only: the B2.55.0h Application Lifecycle and Policy Migration Regression Harness is not implemented. Existing focused tests cover transition classification and selected same-Base reconfirmation paths, not the complete lifecycle matrix.",
+        "Production coverage is incomplete: historical applications, unchanged raw JD with changed canonical scope, source authentication, explicit confirmation, Source Sync, Recheck Policy, Change Tailoring Base, historical preservation and downstream generation eligibility lack an integrated executable regression harness.",
+        "No production database, browser/native fitting campaign, or manual acceptance has validated this lifecycle area. The correlated B2.54f canonical-scope migration correction is uncommitted in the worktree at review HEAD f41cfca; CI and acceptance remain pending.",
+        "B2.55.0h-1 adds passive preflight and partial source audit; authenticated recovery and integrated browser acceptance remain pending.",
+        "H-2a provides read-only persisted identity comparison and artifact inventory. H-2b compares authenticated frozen decisions, registered migrations, permitted evidence and generated payloads before explicit recovery. New recovery drafts require fresh fitting and verification.",
+        "Mandatory live browser, native and stale publication acceptance remain provisional pending recorded scenario outcomes.",
+        "H-3b v2 distinguishes authenticated publication from review-only receipts using production validity checks and matching rejection events; live acceptance and PDF hash authority remain to be verified."
+      ]
+    },
+    {
+      "protection_id": "REG-B2A-007",
+      "defect_ids": [
+        "B2.54e-R3e-B2a",
+        "B3.2a/b",
+        "B3.3a-SEARCH-OVERHEAD",
+        "B3.3b-1-CHECKPOINT-ENCODING",
+        "B3.4c-1a",
+        "B3.4c-1b"
+      ],
+      "description": "Directional restoration, collective redundancy screening and bounded native competition for excluded complementary portfolios.",
+      "source_paths": [
+        "tailoring/phase9f_bullet_redundancy.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/optimizer_search_checkpoint.py",
+        "tailoring/b228_live_joint.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/portfolio_quality_v311.py",
+        "tailoring/stable_tailoring_ranking.py",
+        "tailoring/space_aware_marginal_b239g1.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_bullet_redundancy.py",
+        "tests/test_b254e_conceptual_redundancy.py",
+        "tests/test_evidence_redundancy_audit_b239a.py",
+        "tests/test_b228d5_joint_gap_campaign.py",
+        "tests/test_b228d5_space_reinvestment.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_optimizer_checkpoint_b230b2.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b34c1b_restoration_skip_receipts.py",
+        "tests/test_portfolio_quality_v311.py",
+        "tests/test_space_aware_marginal_b239g1.py"
+      ],
+      "depends_on": [
+        "REG-UNIQUENESS-003",
+        "REG-BASE-PHASE8-002"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Focused redundancy coverage; full conceptual redundancy acceptance pending.",
+        "Frozen App 163 excluded-project candidates passed independent native fitting and read-only Phase 8; integrated campaign adoption and subsequent joint reinvestment remain unverified."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-CLASSIFICATION-009",
+      "defect_ids": [
+        "B3.5c-1",
+        "B3.5c-3b-3b-2d-2d"
+      ],
+      "description": "Authenticated technology classification is shared between admission and display; intrinsic categories retain precedence.",
+      "source_paths": [
+        "tailoring/technology_display.py",
+        "tailoring/technology_first_skill_admission.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_shared_technology_classification.py",
+        "tests/test_b35_registry_preparation.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L1",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "c8044c6: focused classification coverage does not establish native rendering or every caller."
+      ]
+    },
+    {
+      "protection_id": "REG-SKILLS-UTILITY-010",
+      "defect_ids": [
+        "B3.5c-3a",
+        "B3.5c-3b-1",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
+      ],
+      "description": "Separate authenticated admission from incremental selection utility; compare individual exchanges against retained context without changing native scoring.",
+      "source_paths": [
+        "tailoring/b35_skill_utility.py",
+        "tailoring/skill_selection_relevance.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/stable_tailoring_ranking.py",
+        "tailoring/skill_project_support.py"
+      ],
+      "test_paths": [
+        "tests/test_b35c3a_skill_utility.py",
+        "tests/test_b228_skill_selection_relevance.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [
+        "REG-SKILLS-ADMISSION-004",
+        "REG-SKILLS-CLASSIFICATION-009"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "9d6e2cb and c0c51a8: owner reported 34 and 99 passing focused/adjacent tests respectively; whole-slate utility, fresh project-context binding, packing and native acceptance remain pending.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B2C-008",
+      "defect_ids": [
+        "B2.54e-R3e-B2c",
+        "EXPLICIT-PROJECT-SPACING"
+      ],
+      "description": "Explicit project spacing modes own the heading gap and invalidate earlier rendered and fitting identities while preserving source-template mode.",
+      "source_paths": [
+        "resume_builder/docx_projects_skills_replacer.py",
+        "resume_builder/fitting_render_optimizer.py",
+        "resume_builder/fitting_provenance.py"
+      ],
+      "test_paths": [
+        "tests/test_resume_format_style_policy.py",
+        "tests/test_docx_project_bullet_preservation.py",
+        "tests/test_fitting_render_optimizer.py",
+        "tests/test_phase6c_bounded_fitting.py"
+      ],
+      "depends_on": [
+        "REG-SNAPSHOT-005",
+        "REG-SKILLS-ADMISSION-004"
+      ],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled App 26 native explicit-spacing replay recovered 3.95 pt; saved source-template styling and manager acceptance are separate."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-SEARCH-011",
+      "defect_ids": [
+        "B35-SEARCH-IDENTITY",
+        "B35-SCREENING-BUDGET",
+        "B35-EQUIVALENT-CONTEXTS",
+        "B35-COMPOUND-COMPETENCY-COVERAGE",
+        "B35-CHECKPOINT-REVISIT",
+        "B35-OPERATION-ADMISSION"
+      ],
+      "description": "Bind fitted results to the active complete-search policy and preserve bounded search diagnostics and slate context.",
+      "source_paths": [
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/optimizer_quality_b233.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b35_skill_utility.py",
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/stable_tailoring_ranking.py",
+        "database/phase9f_tailoring_execution_manager.py"
+      ],
+      "test_paths": [
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35c3a_skill_utility.py",
+        "tests/test_b35_search_identity.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Repeated screening, ordering, cooperative deadline overrun and OOP eligibility remain pending native acceptance.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-REUSE-012",
+      "defect_ids": [
+        "B35-CACHE-BYPASS",
+        "B35-CACHE-IDENTITY"
+      ],
+      "description": "Bound execution-local caches and verify reuse, isolation, context identity and bypass reporting.",
+      "source_paths": [
+        "tailoring/b35_capacity_settings.py",
+        "tailoring/b35_evidence_profile_reuse.py",
+        "tailoring/capability_taxonomy.py",
+        "tailoring/unified_content_quality_b243.py",
+        "tailoring/technology_display.py",
+        "tailoring/technology_first_skill_admission.py",
+        "taxonomy_discovery/source_authority.py",
+        "taxonomy_discovery/technology_registry.py",
+        "tailoring/evidence_cache_lifecycle.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_capacity_settings.py",
+        "tests/test_b35_evidence_profile_diagnostics.py",
+        "tests/test_b35_evidence_profile_reuse.py",
+        "tests/test_b35_policy_path_reuse.py",
+        "tests/test_b35_prepared_requirement_identity.py",
+        "tests/test_b35_quality_context_reuse.py",
+        "tests/test_b35_registry_preparation.py",
+        "tests/test_b35_requirement_classification_reuse.py",
+        "tests/test_b35_taxonomy_text_reuse.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Native hit rates observed; no controlled benchmark or complete repeated-screening elimination established."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-HEALTH-013",
+      "defect_ids": [
+        "B35-HISTORICAL-TELEMETRY",
+        "B35-SPACE-MEASUREMENT",
+        "B35-POSITIONAL-UI",
+        "B35-APP-SESSION-CAPACITY-CALLER"
+      ],
+      "description": "Expose selected execution health, missing metrics and capacity settings without inferring quality from fill.",
+      "source_paths": [
+        "tailoring/b35_optimization_health.py",
+        "tailoring/b35_health_dashboard.py",
+        "tailoring/b35_screening_profile.py",
+        "tailoring/evidence_cache_management_ui.py",
+        "tailoring/phase9f_navigation_state.py",
+        "tailoring/evidence_cache_management.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_health_dashboard.py",
+        "tests/test_b35_optimization_health.py",
+        "tests/test_b35_screening_profile.py",
+        "tests/test_evidence_cache_management_b252e.py",
+        "tests/test_b228h_complete_search.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L3",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Physical recovery/reinvestment metrics unavailable; representative browser and exact native comparison pending.",
+        "App Session previously omitted the settings editor. Caller-level AppTest and controlled campaign snapshot pass. Actual App 27 browser displayed and accepted typed values, but Save was not processed and sidecar remained absent during bounded full-render stall; browser persistence/default restore not verified."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-PROMOTION-014",
+      "defect_ids": [
+        "B35-UNTRACKED-SOURCE",
+        "B35-DISPOSABLE-ISOLATION"
+      ],
+      "description": "Inspect all promotion source and reject staged private artifacts; enforce disposable storage boundaries.",
+      "source_paths": [
+        "tools/b35_screening_replay.py",
+        "tools/disposable_streamlit.py",
+        "Disposable_Streamlit.cmd",
+        "Mount_Test_Database.ps1",
+        "diagnostics/tools/promotion_preflight.py",
+        "diagnostics/guards/architecture_guards.py",
+        ".github/workflows/ci.yml"
+      ],
+      "test_paths": [
+        "tests/test_b35_screening_replay.py",
+        "diagnostics/tests/test_promotion_preflight.py",
+        "diagnostics/tests/test_b35_disposable_isolation.py",
+        "diagnostics/tests/test_architecture_guards.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L2",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Launcher is not an OS sandbox; representative browser launch remains pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-QUALITY-015",
+      "defect_ids": [
+        "B35-OOP-ELIGIBILITY",
+        "B35-QUALITY-REINVESTMENT",
+        "B35-COMPOUND-COMPETENCY-COVERAGE"
+      ],
+      "description": "Preserve pending directly relevant authenticated Skills and require native geometry plus whole-resume quality evidence.",
+      "source_paths": [
+        "tailoring/b35_joint_skill_admission.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b35_optimization_health.py"
+      ],
+      "test_paths": [
+        "tests/test_b35c2_joint_skill_admission.py",
+        "tests/test_b228d5_space_reinvestment.py",
+        "tests/test_b35_optimization_health.py",
+        "tests/test_b254d_technology_first_policy.py"
+      ],
+      "depends_on": [],
+      "required_validation_level": "L4",
+      "verification_status": "under_investigation",
+      "known_limitations": [
+        "OOP exclusion root cause unresolved; no exact artifact comparison proves improvement.",
+        "Saved App 27 v27 direct competency was excluded by another named facet sharing a non-atomic requirement ID. v4 admission and v28 search correct the controlled selection decision; exact native comparison and quality remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-SPACE-016",
+      "source_paths": [
+        "tailoring/b35_space_ledger.py",
+        "tools/b35_native_space_acceptance.py",
+        "tailoring/b35_packing_telemetry.py",
+        "tailoring/b35_optimization_health.py",
+        "tailoring/b35_health_dashboard.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228_live_joint.py",
+        "tailoring/fit_execution_control.py",
+        "database/phase9f_tailoring_execution_manager.py"
+      ],
+      "test_paths": [
+        "tests/test_b35_space_ledger.py",
+        "tests/test_b35_native_space_acceptance.py",
+        "tests/test_b35_packing_telemetry.py",
+        "tests/test_b35_optimization_health.py",
+        "tests/test_b35_health_dashboard.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py"
+      ],
+      "defect_ids": [
+        "B35-SPACE-PATH-IDENTITY",
+        "B35-PROBE-AGGREGATION",
+        "B35-RESTORATION-DEADLINE",
+        "B35-CHECKPOINT-REVISIT",
+        "B35-OPERATION-ADMISSION"
+      ],
+      "required_validation_level": "L4",
+      "description": "Preserve exact selected segment readback, independent probe scope and restoration deadline limitations.",
+      "depends_on": [
+        "REG-B35-HEALTH-013"
+      ],
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Bounded native selected paths and exact packing readback passed for Apps 27/162. App 163 isolated fresh fit, checkpoint continuation, historical/browser comparison and full L4 acceptance pending; historical missing artifacts remain unknown.",
+        "Ordinary controlled campaign confirmed promising checkpoint slate replacement; v29 requires exact context and native revalidation. Representative compatible checkpoint revisit remains pending.",
+        "No whole-lifecycle totals. Historical restoration deadlines remain unknown. Bounded App 27 and App 162 shared envelope and App 27 browser readback pass; native compatible checkpoint continuation, App 163, stage-specific estimate calibration and full L4 acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-REDUNDANCY-017",
+      "defect_ids": [
+        "B35-REST-CLAIM-EQUIVALENCE",
+        "B35-LITERAL-FUSION-REINVESTMENT"
+      ],
+      "description": "Preserve authenticated consolidation and bounded native outcome readback.",
+      "source_paths": [
+        "tailoring/phase9f_bullet_redundancy.py",
+        "tailoring/project_narrative_b239b.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tools/b35_native_space_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_phase9f_bullet_redundancy.py",
+        "tests/test_b254e_conceptual_redundancy.py",
+        "tests/test_project_narrative_b239b.py",
+        "tests/test_project_narrative_b239b1.py",
+        "tests/test_b35_native_space_acceptance.py",
+        "tests/test_b35_native_literal_fusion.py"
+      ],
+      "depends_on": [
+        "REG-B35-SPACE-016"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled proposal and native fixture passed: standalone recovered 3.00 pt with unchanged line count; distinct reinvestment consumed 14.50 pt against original. Representative App 27/162 v32 constructed zero literal fusion candidates; actual representative fusion adoption, line recovery and quality acceptance remain pending. Screening counts are per pass; missing historical counts remain unknown."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-PACKING-018",
+      "defect_ids": [
+        "B35-SHORT-TRAILING-LINE",
+        "B35-SKILL-PACK-REQUIREMENT-COVERAGE",
+        "B35-SKILL-CATEGORY-GEOMETRY"
+      ],
+      "description": "Protect measured project wrapping opportunities and distinct admitted Skills pack coverage.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "resume_builder/horizontal_skill_packing_b231a.py",
+        "resume_builder/adaptive_skill_restoration.py",
+        "tailoring/claim_wording_b250bc2.py",
+        "tailoring/b228h_candidate_search.py"
+      ],
+      "test_paths": [
+        "tests/test_b228_pdf_layout_geometry.py",
+        "tests/test_horizontal_skill_packing_b231a.py",
+        "tests/test_project_narrative_b239b.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35_native_horizontal_packing.py"
+      ],
+      "depends_on": [
+        "REG-B35-REDUNDANCY-017",
+        "REG-SKILLS-UTILITY-010"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled same-body native short-tail recovery and line-neutral Skills addition verified; representative adoption and Phase 8 acceptance pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-VERTICAL-019",
+      "defect_ids": [
+        "B35-VERTICAL-HEADER-GEOMETRY",
+        "B35-CONTENT-LAYOUT-COMBINATION",
+        "B35-VERTICAL-SETTINGS-LOCK"
+      ],
+      "description": "Require exact measured header opportunities, preserve explicit style locks, and verify compatible content/layout transitions.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "resume_builder/project_header_format.py",
+        "resume_builder/source_template_fidelity_b246.py",
+        "resume_builder/docx_projects_skills_replacer.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/b35_space_ledger.py"
+      ],
+      "test_paths": [
+        "tests/test_b228_pdf_layout_geometry.py",
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b35_space_ledger.py",
+        "tests/test_resume_format_style_policy.py",
+        "tests/test_docx_source_format_preservation_v1.py",
+        "tests/test_b35_native_vertical_packing.py"
+      ],
+      "depends_on": [
+        "REG-B35-PACKING-018",
+        "REG-B2C-008"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled direct-search and production renderer vertical/content geometry passed with explicit spacing unchanged. Manager resolves and locks source Auto; representative layout change and quality acceptance remain pending."
+      ]
+    },
+    {
+      "protection_id": "REG-B35-REINVEST-020",
+      "defect_ids": [
+        "B35-RESTORATION-NATIVE-COST",
+        "B35-RESTORATION-OVERFLOW-CLASSIFICATION",
+        "B35-REINVESTMENT-MARGINAL-EVIDENCE",
+        "B35-RESTORATION-PATH-BINDING"
+      ],
+      "description": "Protect measured reinvestment admission, native overflow classification, meaningful consuming evidence and exact cumulative restoration paths.",
+      "source_paths": [
+        "resume_builder/pdf_layout_geometry.py",
+        "tailoring/b228h_candidate_search.py",
+        "tailoring/joint_gap_campaign_b228d5.py",
+        "tailoring/b228_live_joint.py",
+        "tailoring/b35_space_ledger.py",
+        "tools/b35_native_space_acceptance.py"
+      ],
+      "test_paths": [
+        "tests/test_b228h_complete_search.py",
+        "tests/test_b228d6_live_joint.py",
+        "tests/test_b35_space_ledger.py",
+        "tests/test_b35_native_space_acceptance.py",
+        "tests/test_b35_native_reinvestment.py"
+      ],
+      "depends_on": [
+        "REG-B35-VERTICAL-019",
+        "REG-B35-SPACE-016",
+        "REG-B35-QUALITY-015"
+      ],
+      "required_validation_level": "L4",
+      "verification_status": "partially_verified",
+      "known_limitations": [
+        "Controlled integrated native geometry and exact quality comparison passed. Representative current execution and full quality/Phase 8 acceptance remain distinct; historical missing restoration boundaries are unauthenticated."
+      ]
+    }
+  ]
+}

@@ -10,12 +10,17 @@ from unittest.mock import patch
 SOURCE = Path(__file__).resolve().parents[1] / "tailoring" / "phase9f_final_evidence_comparison_v2_4.py"
 
 class FakeStreamlit:
-    def __init__(self, selected):
+    def __init__(self, selected, closed=()):
         self.selected = selected
         self.expanders = []
+        self.closed = closed
+        self.open = True
     def expander(self, label, **kwargs):
         self.expanders.append(label)
-        return self
+        panel = FakeStreamlit(self.selected, self.closed)
+        panel.expanders = self.expanders
+        panel.open = label not in self.closed
+        return panel
     def popover(self, *args, **kwargs): return self
     def container(self, *args, **kwargs): return self
     def __enter__(self): return self
@@ -62,12 +67,17 @@ class CompactShadowLinkageTests(unittest.TestCase):
             multi.__name__: multi, explorer.__name__: explorer, proxy.__name__: proxy,
         }
         self.ui.build_final_evidence_audit = lambda *args, **kw: self.audit
-    def render(self, selected):
-        st = FakeStreamlit(selected)
+    def render(self, selected, closed=()):
+        st = FakeStreamlit(selected, closed)
         with patch.dict(sys.modules, self.fake_modules):
             result = self.ui.render_final_evidence_audit(st, application_id=149, projects={"receipt": True},
                 fit={}, execution=None, decision=None, generation_id="g1", repo_root=Path("."))
         return st, result
+    def test_closed_panel_does_not_build_audit(self):
+        self.ui.build_final_evidence_audit = lambda *a, **kw: self.fail("Closed panel built audit")
+        _, result = self.render([0], ("Project bullet sources and scoring details",))
+        self.assertFalse(result)
+        self.assertEqual(self.calls, [])
     def test_selected_verified_project_links_only_expected_shadow(self):
         st, result = self.render([0])
         self.assertTrue(result)

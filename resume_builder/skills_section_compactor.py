@@ -12,6 +12,10 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
+from tailoring.technology_display import display_key
+
+VERSION = "skills-section-compactor-v3-b254e-content-priority-restoration"
+
 
 def _clean_text(value: Any) -> str:
     return " ".join(str(value or "").split()).strip()
@@ -20,7 +24,7 @@ def _clean_text(value: Any) -> str:
 def _normalise_key(value: Any) -> str:
     return "".join(
         character.lower()
-        for character in _clean_text(value)
+        for character in display_key(value)
         if character.isalnum() or character in "+#"
     )
 
@@ -111,6 +115,10 @@ def compact_skills_one_step(
     *,
     minimum_items_per_category: int = 1,
     minimum_total_items: int = 8,
+    observed_single_line_categories: frozenset[str] = frozenset(),
+    quality_projects: dict[str, Any] | None = None,
+    quality_resume_profile: dict[str, Any] | None = None,
+    quality_analysis: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], bool, dict[str, Any]]:
     """Remove one lowest-value skill without rewriting any skill name."""
     compacted = deepcopy(tailored_skills)
@@ -130,6 +138,11 @@ def compact_skills_one_step(
 
     candidates: list[dict[str, Any]] = []
     priorities = _priority_map(compacted)
+    ranking = {
+        _normalise_key(row.get("skill")): row
+        for row in compacted.get("deterministic_skill_ranking") or []
+        if isinstance(row, dict) and _normalise_key(row.get("skill"))
+    }
     adaptive = (compacted.get("adaptive_fit_selection") or {}).get("rendered_selection_policy_version")
 
     for category_index, row in enumerate(skill_lines):
@@ -143,6 +156,10 @@ def compact_skills_one_step(
             if _clean_text(item)
         ]
 
+        # Shortening a measured single line cannot free a physical line.
+        # A permitted whole-category removal still has a layout effect.
+        if len(items) > 1 and category in observed_single_line_categories:
+            continue
         for item_index, skill in enumerate(items):
             priority = priorities.get(_normalise_key(skill), {})
             # An unrelated singleton can consume an entire line. Preserve
@@ -153,6 +170,20 @@ def compact_skills_one_step(
             ):
                 continue
             value_score = _retention_score(priority)
+            marginal_finding = None
+            if isinstance(quality_projects, dict):
+                from tailoring.unified_content_quality_b243 import marginally_redundant_capability
+                marginal_finding = marginally_redundant_capability(
+                    skill,
+                    quality_projects,
+                    quality_analysis if isinstance(quality_analysis, dict) else {},
+                    ranking.get(_normalise_key(skill), priority),
+                    resume_profile=quality_resume_profile,
+                )
+                if marginal_finding:
+                    # Selection hint only; required/preferred and concrete
+                    # technologies are protected by the shared evaluator.
+                    value_score = max(0, value_score - 180)
             candidates.append(
                 {
                     "category_index": category_index,
@@ -160,6 +191,8 @@ def compact_skills_one_step(
                     "item_index": item_index,
                     "skill": skill,
                     "skill_priority_score": value_score,
+                    "marginal_capability_overlap": marginal_finding,
+                    "selection_relevance_band": int(priority.get("selection_relevance_band") or 0),
                     "category_item_count": len(items),
                 }
             )
@@ -179,6 +212,7 @@ def compact_skills_one_step(
         candidates,
         key=lambda row: (
             int(row["skill_priority_score"]),
+            row["selection_relevance_band"] if adaptive else 0,
             -int(row["category_item_count"]),
             -len(str(row["skill"]).split()),
             str(row["category"]).lower(),
@@ -204,6 +238,8 @@ def compact_skills_one_step(
         "removed_skill": removed_skill,
         "removed_skill_index": target["item_index"],
         "skill_priority_score": target["skill_priority_score"],
+        "marginal_capability_overlap": deepcopy(target.get("marginal_capability_overlap")),
+        "selection_relevance_band": target["selection_relevance_band"],
         "category_item_count_before": target["category_item_count"],
     }
 
@@ -264,6 +300,16 @@ def restore_skill_change(
         }
 
     rows = restored.get("skill_lines", []) or []
+    if _normalise_key(removed_skill) in {
+        _normalise_key(item) for row in rows if isinstance(row, dict)
+        for item in row.get("items") or []
+    }:
+        return restored, False, {
+            "section": "skills",
+            "change_type": "restore_unavailable",
+            "reason": "The skill is already present.",
+        }
+
     target_row = next(
         (
             row
@@ -291,13 +337,6 @@ def restore_skill_change(
         if _clean_text(item)
     ]
 
-    if _normalise_key(removed_skill) in {_normalise_key(item) for item in items}:
-        return restored, False, {
-            "section": "skills",
-            "change_type": "restore_unavailable",
-            "reason": "The skill is already present.",
-        }
-
     insert_index = int(change.get("removed_skill_index", len(items)) or 0)
     insert_index = max(0, min(insert_index, len(items)))
     items.insert(insert_index, removed_skill)
@@ -321,6 +360,4 @@ def restore_skill_change(
 
 def skill_restoration_quality_gain(change: dict[str, Any]) -> int:
     """Return the value recovered by restoring a removed skill."""
-    return int(change.get("skill_priority_score", 0) or 0) * 10 + len(
-        _clean_text(change.get("removed_skill")).split()
-    )
+    return max(1, int(change.get("skill_priority_score", 0) or 0) * 10)

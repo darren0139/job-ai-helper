@@ -11,7 +11,7 @@ class FinalProxyVisibilityTests(unittest.TestCase):
     def setUpClass(cls):
         cls.source = SOURCE.read_text(encoding='utf-8')
         cls.tree=ast.parse(cls.source,filename=str(SOURCE))
-        cls.fn=next(x for x in cls.tree.body if isinstance(x,ast.FunctionDef) and x.name=='render_final_evidence_audit')
+        cls.fn=next(x for x in cls.tree.body if isinstance(x,ast.FunctionDef) and x.name=='_render_project_details')
     def test_final_audit_is_an_optional_advanced_view(self):
         text=ast.get_source_segment(self.source,self.fn)
         self.assertIn('"Fitting and source audit (advanced)", expanded=False',text)

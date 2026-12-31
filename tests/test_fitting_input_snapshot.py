@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from docx import Document
 from copy import deepcopy
 import hashlib
 from pathlib import Path
@@ -13,9 +14,12 @@ from resume_builder.docx_projects_skills_replacer import (
     prepare_fitting_input_snapshot,
 )
 from resume_builder.evidence_aware_fitting import PHASE6C_FITTING_VERSION
+from tailoring.phase9f_prefit_dedupe_v39 import VERSION as DEDUPE_VERSION
+from tailoring.phase9f_lead_intro_v310 import VERSION as LEAD_VERSION
 from resume_builder.fitting_provenance import (
     PHASE6C_SEARCH_ALGORITHM_VERSION,
     fitting_input_fingerprint,
+    resolve_fitting_search_algorithm_version,
 )
 
 
@@ -103,10 +107,15 @@ class FittingInputSnapshotTests(unittest.TestCase):
         skills: dict | None = None,
         max_projects: int = 1,
         max_bullets: int = 1,
+        quality_analysis: dict | None = None,
     ):
         with TemporaryDirectory() as temporary:
             source = Path(temporary) / "source.docx"
-            source.write_bytes(b"snapshot-source")
+            if hasattr(self, "_fixture_source_bytes"):
+                source.write_bytes(self._fixture_source_bytes)
+            else:
+                Document().save(source)
+                self._fixture_source_bytes = source.read_bytes()
             return prepare_fitting_input_snapshot(
                 saved_resume_docx_path=source,
                 tailored_projects=deepcopy(projects or _projects()),
@@ -130,6 +139,7 @@ class FittingInputSnapshotTests(unittest.TestCase):
                 project_header_layout="auto",
                 project_metadata_style="pipes",
                 source_artifact_identity=None,
+                quality_analysis=quality_analysis,
             )
 
     def test_caller_and_prepared_boundaries_preserve_expected_content(self) -> None:
@@ -151,6 +161,35 @@ class FittingInputSnapshotTests(unittest.TestCase):
             ],
             ["req-a"],
         )
+
+    def test_quality_context_changes_fitting_fingerprint(self) -> None:
+        first = self._prepare(quality_analysis={
+            "canonical_requirements": [{"requirement_id": "req-a", "text": "Python"}],
+        })
+        second = self._prepare(quality_analysis={
+            "canonical_requirements": [{"requirement_id": "req-b", "text": "SQL"}],
+        })
+        self.assertNotEqual(
+            first.fitting_input_snapshot["fitting_input_fingerprint"],
+            second.fitting_input_snapshot["fitting_input_fingerprint"],
+        )
+        self.assertEqual(
+            len(first.fitting_input_snapshot["quality_context_fingerprint"]), 64
+        )
+
+    def test_pre_context_fit_provenance_is_not_current_or_inferred(self) -> None:
+        old = (
+            "phase6c-bounded-coarse-exact-fitting-v1+canonical-skill-priorities-v2"
+            "+single-line-skill-retention-v1+b243-quality-reduction-v1"
+        )
+        self.assertNotEqual(old, PHASE6C_SEARCH_ALGORITHM_VERSION)
+        self.assertEqual(
+            resolve_fitting_search_algorithm_version(
+                {"fitting_search_algorithm_version": old}
+            ),
+            old,
+        )
+        self.assertEqual(resolve_fitting_search_algorithm_version({}), "unknown_legacy")
 
     def test_source_display_fallback_exists_only_in_prepared_state(self) -> None:
         projects = _projects()
@@ -220,7 +259,10 @@ class FittingInputSnapshotTests(unittest.TestCase):
     def test_snapshot_carries_policy_search_and_explicit_minimum_skills(self) -> None:
         snapshot = self._prepare().fitting_input_snapshot
         invocation = snapshot["fitter_invocation"]
-        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION)
+        from tailoring.technology_display import VERSION as DISPLAY_VERSION
+        from resume_builder.project_header_format import VERSION as PROJECT_HEADER_VERSION
+
+        self.assertEqual(snapshot["fitting_policy_version"], PHASE6C_FITTING_VERSION + "+p3c2d1b-native-reduction-protection-v1+p3c2d1b-preparation-v1+" + DEDUPE_VERSION + "+" + LEAD_VERSION + "+" + DISPLAY_VERSION + "+" + PROJECT_HEADER_VERSION)
         self.assertEqual(
             snapshot["fitting_search_algorithm_version"],
             PHASE6C_SEARCH_ALGORITHM_VERSION,
@@ -241,11 +283,34 @@ class FittingInputSnapshotTests(unittest.TestCase):
         self.assertEqual(invocation["project_metadata_style"], "pipes")
         self.assertEqual(
             snapshot["source_artifact"]["sha256"],
-            hashlib.sha256(b"snapshot-source").hexdigest(),
+            hashlib.sha256(self._fixture_source_bytes).hexdigest(),
         )
         self.assertEqual(
-            snapshot["source_artifact"]["byte_size"], len(b"snapshot-source")
+            snapshot["source_artifact"]["byte_size"], len(self._fixture_source_bytes)
         )
+
+    def test_quality_context_identity_includes_resume_profile_metadata(self) -> None:
+        from resume_builder.fitting_provenance import quality_context_fingerprint
+
+        analysis = {
+            "canonical_requirements": [
+                {"requirement_id": "req-core", "text": "Core evidence"}
+            ]
+        }
+        first = quality_context_fingerprint(
+            analysis,
+            {"experience_years": 4, "profile_identity": "profile-a"},
+        )
+        same = quality_context_fingerprint(
+            analysis,
+            {"profile_identity": "profile-a", "experience_years": 4},
+        )
+        changed = quality_context_fingerprint(
+            analysis,
+            {"experience_years": 5, "profile_identity": "profile-a"},
+        )
+        self.assertEqual(first, same)
+        self.assertNotEqual(first, changed)
 
     def test_named_fingerprint_covers_policy_search_settings_source_and_input(self) -> None:
         baseline = self._prepare().fitting_input_snapshot
@@ -284,7 +349,7 @@ class FittingInputSnapshotTests(unittest.TestCase):
         with TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "source.docx"
-            source.write_bytes(b"snapshot-source")
+            Document().save(source)
             output = root / "candidate.docx"
             output.write_bytes(b"docx")
             pdf = root / "candidate.pdf"

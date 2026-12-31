@@ -2,7 +2,9 @@
 import copy
 import unittest
 from unittest.mock import MagicMock
-from resume_builder.adaptive_skill_restoration import restoration_skill_keys, deferred_skill_changes
+from resume_builder.adaptive_skill_restoration import (
+    restoration_skill_keys, deferred_skill_changes, normalized_skill_addition,
+)
 from tools.b228_browser_replay import open_application_from_sidebar
 
 
@@ -18,6 +20,17 @@ def payload(mode, bands):
 
 
 class RestorationShortlist(unittest.TestCase):
+    def test_restoration_uses_rendered_category_and_rejects_display_duplicates(self):
+        before = {"skill_lines": [{"category": "Databases & Data", "items": ["SQLite"]}]}
+        restored = copy.deepcopy(before)
+        restored["skill_lines"].append({"category": "Backend & Database", "items": ["Postgres"]})
+        normalized, addition = normalized_skill_addition(before, restored)
+        self.assertEqual(addition, ("Databases & Data", "PostgreSQL"))
+        self.assertEqual(normalized["skill_lines"][0]["items"], ["SQLite", "PostgreSQL"])
+        duplicate = copy.deepcopy(normalized)
+        duplicate["skill_lines"].append({"category": "Backend & Database", "items": ["Postgres"]})
+        self.assertIsNone(normalized_skill_addition(normalized, duplicate)[1])
+
     def test_rich_pool_does_not_restore_project_only_padding(self):
         for mode in ("balanced", "preserve_supported", "jd_focused"):
             p = payload(mode, [3] * 13 + [1] * 6)
