@@ -108,6 +108,17 @@ TECHNOLOGY_REGISTRY_RESOLUTION_VERSION = "technology-registry-stable-resolution-
 CAPABILITY_EVIDENCE_RESELECTION_POLICY_VERSION = "capability-single-row-reselection-v1"
 NON_REQUIREMENT_FILTER_VERSION = "canonical-non-requirement-filter-v3"
 JD_SEMANTIC_ELIGIBILITY_VERSION = "jd-semantic-eligibility-v1.3"
+
+
+def _jd_structure_inference_version():
+    return ("jd-structure-inference-v1.0.3" if _REVIEW419_LEGACY_PARSER.get()
+            else JD_STRUCTURE_INFERENCE_VERSION)
+
+
+def _jd_semantic_eligibility_version():
+    return ("jd-semantic-eligibility-v1.2" if _REVIEW419_LEGACY_PARSER.get()
+            else JD_SEMANTIC_ELIGIBILITY_VERSION)
+
 CANONICAL_REQUIREMENT_DECOMPOSITION_VERSION = (
     "jd-atomic-requirement-decomposition-v1.1"
 )
@@ -991,7 +1002,7 @@ def classify_jd_statement_semantics(
         "score_eligible": True,
         "tailoring_eligible": True,
         "eligibility_rule": "eligible_candidate_requirement",
-        "semantic_eligibility_version": JD_SEMANTIC_ELIGIBILITY_VERSION,
+        "semantic_eligibility_version": _jd_semantic_eligibility_version(),
     }
     if not normalised:
         return metadata
@@ -2351,7 +2362,7 @@ def _raw_jd_content_spans(raw_jd_text: str) -> list[dict[str, Any]]:
                 "section_heading": pending.get("section_heading", ""),
                 "section_detection": pending.get("section_detection", ""),
                 "section_reason": pending.get("section_reason", ""),
-                "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                "jd_structure_inference_version": _jd_structure_inference_version(),
                 "is_bullet": pending["is_bullet"],
                 "block_index": pending["block_index"],
             }
@@ -2639,7 +2650,7 @@ def _raw_jd_requirement_rows(
                         "section_heading": span.get("section_heading", ""),
                         "section_detection": span.get("section_detection", ""),
                         "reason": "explicit_non_scoring_section",
-                        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                        "jd_structure_inference_version": _jd_structure_inference_version(),
                     }
                 )
             continue
@@ -2726,7 +2737,7 @@ def _raw_jd_requirement_rows(
                         "section_heading": span.get("section_heading", ""),
                         "section_detection": span.get("section_detection", ""),
                         "section_reason": span.get("section_reason", ""),
-                        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+                        "jd_structure_inference_version": _jd_structure_inference_version(),
                         "sentence_index": sentence_index,
                         "sentence_text": sentence,
                     }
@@ -3343,7 +3354,7 @@ def _requirement_sources(
         "rejected_unheaded_spans": rejected_unheaded,
         "unheaded_raw_exclusions": unheaded_raw_exclusions,
         "section_inference": section_inference,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
     }
 
 
@@ -3663,9 +3674,9 @@ def _canonicalise_requirements_impl(
         "merge_debug": merge_debug,
         "filtered_section_headings": filtered_section_headings,
         "filtered_non_requirement_rows": filtered_non_requirement_rows,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
         "non_requirement_filter_version": NON_REQUIREMENT_FILTER_VERSION,
-        "semantic_eligibility_version": JD_SEMANTIC_ELIGIBILITY_VERSION,
+        "semantic_eligibility_version": _jd_semantic_eligibility_version(),
         "canonical_requirement_decomposition_version": (
             CANONICAL_REQUIREMENT_DECOMPOSITION_VERSION
         ),
@@ -5466,7 +5477,7 @@ def build_stable_analysis(
             CAPABILITY_NONE_RECOVERY_POLICY_VERSION
         ),
         "credential_evidence_policy_version": CREDENTIAL_EVIDENCE_POLICY_VERSION,
-        "jd_structure_inference_version": JD_STRUCTURE_INFERENCE_VERSION,
+        "jd_structure_inference_version": _jd_structure_inference_version(),
         "input_fingerprint": stable_analysis_input_fingerprint(
             raw_resume_text, raw_jd_text, taxonomy_version, registry_version, scoring_version, scope
         ),
